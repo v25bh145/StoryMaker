@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
-import type { ResizeHandle } from '@storymaker/framework'
+import { touchingEdges, type ResizeHandle } from '@storymaker/framework'
 import type { Rect } from '@storymaker/manifest'
 import { shellRuntime, shellStore, TITLEBAR_HEIGHT, type GroupView, type TabView } from './shell'
 
@@ -53,11 +53,16 @@ function TabFrame({ tab, active }: { tab: TabView; active: boolean }): ReactElem
 
 export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[] }): ReactElement {
   const focused = useStore(shellStore, (state) => state.focusedId === group.id)
+  const desktop = useStore(shellStore, (state) => state.desktop)
+  const allGroups = useStore(shellStore, (state) => state.groups)
   const mergeTarget = useStore(shellStore, (state) => state.drag?.merge ?? null)
   const draggingTabId = useStore(shellStore, (state) => state.drag?.tabId ?? null)
   const isDropTarget = mergeTarget?.groupId === group.id
   const mergeIndex = isDropTarget ? mergeTarget!.index : null
   const stripRef = useRef<HTMLDivElement>(null)
+  // 双击自己判：标题栏一按下就会盖一层 drag-overlay，第二次点击常常落在遮罩上，
+  // 浏览器派发的 dblclick 到不了 React 的 onDoubleClick。
+  const pressRef = useRef<{ time: number; x: number; y: number } | null>(null)
   const [insertLeft, setInsertLeft] = useState<number | null>(null)
   const active = tabs.find((tab) => tab.id === group.activeTabId) ?? tabs[0]
   if (!active) {
@@ -69,11 +74,23 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
   const maximized = group.displayState === 'maximized'
   const dirty = active.context['focus.dirty'] === true
 
+  /** 同一处 350ms 内再按一次算双击。 */
+  const isDoublePress = (event: React.PointerEvent<Element>): boolean => {
+    const last = pressRef.current
+    const double =
+      last !== null &&
+      event.timeStamp - last.time < 350 &&
+      Math.abs(event.clientX - last.x) < 6 &&
+      Math.abs(event.clientY - last.y) < 6
+    pressRef.current = double ? null : { time: event.timeStamp, x: event.clientX, y: event.clientY }
+    return double
+  }
+
   /**
    * 按住标签拖动：往别组标题栏放就迁进去，往桌面空白放就拆成独立窗口。
    * 落在别的窗口身上又不算标题栏时直接放弃，避免凭空多出一层重叠窗口。
    */
-  const startTabDrag = (tabId: string) => (event: React.PointerEvent<HTMLButtonElement>) => {
+  const startTabDrag = (tabId: string) => (event: React.PointerEvent<HTMLElement>) => {
     // 只认左键：右键要留给标签菜单，起拖会把整屏遮住、菜单事件也落不到标签上。
     if (event.button !== 0) return
     event.stopPropagation()
@@ -128,6 +145,12 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     event.preventDefault()
     event.stopPropagation()
     shellRuntime.focusWindow(group.id)
+    if (mode === 'move' && isDoublePress(event)) {
+      shellRuntime.zoomWindow(group.id, event.clientX, event.clientY)
+      return
+    }
+    // 最大化窗口铺满桌面，不接受拖动：拖它只会把状态弄成「半还原」。
+    if (mode === 'move' && maximized) return
     const origin =
       mode === 'move'
         ? shellRuntime.beginMove(group.id, event.clientX, event.clientY) ?? group.geometry
@@ -135,9 +158,13 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     shellRuntime.setDrag({ windowId: group.id, mode, handle })
     const startX = event.clientX
     const startY = event.clientY
+    // 指针要真的动起来才算拖动：双击最大化时手指的抖动不该改几何。
+    let moved = false
     const onMove = (moveEvent: PointerEvent): void => {
       const dx = moveEvent.clientX - startX
       const dy = moveEvent.clientY - startY
+      if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return
+      moved = true
       if (mode === 'move') {
         const result = shellRuntime.snapMoveRect(group.id, {
           ...origin,
@@ -177,15 +204,18 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     shellRuntime.openContextMenu(active, 'window', event.clientX, event.clientY)
   }
 
+  const otherRects = Object.values(allGroups)
+    .filter((item) => item.id !== group.id)
+    .map((item) => item.geometry)
+  const edges = touchingEdges(group.geometry, otherRects, desktop)
+  // 贴住的那条边不画阴影：把阴影层的裁剪框收到窗口边界上，那一侧就什么都不剩。
+  const clipPath = `inset(${edges.top ? 0 : -80}px ${edges.right ? 0 : -80}px ${
+    edges.bottom ? 0 : -80
+  }px ${edges.left ? 0 : -80}px)`
+
   return (
-    <section
-      className={[
-        'window',
-        focused ? 'window-focused' : '',
-        maximized ? 'window-maximized' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')}
+    <div
+      className={['window-layer', focused ? 'window-layer-focused' : ''].filter(Boolean).join(' ')}
       style={{
         left: group.geometry.x,
         top: group.geometry.y,
@@ -194,6 +224,16 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         zIndex: group.z + 1,
       }}
       data-window-id={group.id}
+    >
+      <div className="window-shadow" style={{ clipPath }} aria-hidden="true" />
+      <section
+      className={[
+        'window',
+        focused ? 'window-focused' : '',
+        maximized ? 'window-maximized' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       data-group-id={group.id}
       onPointerDown={() => {
         if (!focused) shellRuntime.focusWindow(group.id)
@@ -203,7 +243,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         className={isDropTarget ? 'window-titlebar window-titlebar-drop' : 'window-titlebar'}
         style={{ height: TITLEBAR_HEIGHT }}
         onPointerDown={startInteraction('move', null)}
-        onDoubleClick={() => shellRuntime.toggleMaximize(group.id)}
+        
         onContextMenu={onTitlebarContextMenu}
       >
         <div className="window-title">
@@ -243,15 +283,25 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         </div>
       </header>
       {showStrip ? (
-        <div className="window-tabs" role="tablist" aria-label="窗口标签" ref={stripRef}>
+        <div
+          className="window-tabs"
+          role="tablist"
+          aria-label="窗口标签"
+          ref={stripRef}
+          onPointerDown={(event) => {
+            // 标签条空白处也是「栏」：双击按三档规则铺开，双击标签本身不算。
+            if ((event.target as HTMLElement).closest('.window-tab')) return
+            if (isDoublePress(event)) shellRuntime.zoomWindow(group.id, event.clientX, event.clientY)
+          }}
+        >
           {tabs.map((tab) => {
             const isActive = tab.id === active.id
             const tabDirty = tab.context['focus.dirty'] === true
             return (
-              <button
+              <div
                 key={tab.id}
-                type="button"
                 role="tab"
+                tabIndex={0}
                 aria-selected={isActive}
                 className={[
                   'window-tab',
@@ -264,6 +314,11 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                 title={tab.title}
                 onPointerDown={startTabDrag(tab.id)}
                 onClick={() => shellRuntime.activateTab(tab.id)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  shellRuntime.activateTab(tab.id)
+                }}
                 onContextMenu={(event) => {
                   event.preventDefault()
                   event.stopPropagation()
@@ -273,7 +328,22 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                 <span className="window-tab-title">{tab.title}</span>
                 <span className="window-kind">{tab.typeId}</span>
                 {tabDirty ? <span className="window-tab-dirty">•</span> : null}
-              </button>
+                {tabs.length > 1 ? (
+                  <button
+                    type="button"
+                    className="window-tab-close"
+                    title="关闭标签"
+                    aria-label={`关闭 ${tab.title}`}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void shellRuntime.closeWindow(tab.id)
+                    }}
+                  >
+                    ✕
+                  </button>
+                ) : null}
+              </div>
             )
           })}
           {insertLeft !== null ? (
@@ -295,6 +365,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
             />
           ))
         : null}
-    </section>
+      </section>
+    </div>
   )
 }

@@ -3,14 +3,14 @@ import path from 'node:path'
 import type { NativeMenuItem } from '@storymaker/manifest'
 import { expect, folderWorkspace, StoryMakerApp, test } from '../support/fixtures'
 
-const submenu = (items: NativeMenuItem[], label: string): NativeMenuItem[] => {
-  const found = items.find((item) => item.label === label && item.submenu)
-  if (!found?.submenu) throw new Error(`菜单里没有「${label}」子菜单`)
+const windowMenu = (items: NativeMenuItem[]): NativeMenuItem[] => {
+  const found = items.find((item) => item.label === '窗口' && item.submenu)
+  if (!found?.submenu) throw new Error('菜单里没有「窗口」')
   return found.submenu
 }
 
 test.describe('窗口菜单', () => {
-  test('开着的单例置顶打勾，需要参数的类型不出现在新建窗口里', async ({ tmpDir }) => {
+  test('窗口清单按类型分段：单例带对勾、需要参数的类型置灰', async ({ tmpDir }) => {
     const root = path.join(tmpDir, 'root')
     fs.mkdirSync(root, { recursive: true })
     const sm = await StoryMakerApp.launch({
@@ -23,57 +23,68 @@ test.describe('窗口菜单', () => {
     })
     try {
       await sm.waitForReady('g1')
-      const newWindow = submenu(submenu(await sm.menuTemplate(), '窗口'), '新建窗口')
-      expect(newWindow[0]).toMatchObject({
-        label: '文件夹',
-        type: 'checkbox',
-        checked: true,
-        id: 'window.show:folder',
-      })
-      expect(newWindow.map((item) => item.id)).not.toContain('window.new:editor')
+      const items = windowMenu(await sm.menuTemplate())
+      const folderItem = items.find((item) => item.id === 'window.show:folder')
+      expect(folderItem).toMatchObject({ label: '文件夹', type: 'checkbox', checked: true })
+      // editor 打不开（需要 filePath），所以在列表里但置灰。
+      const editorItem = items.find((item) => item.id === 'window.new:editor')
+      expect(editorItem).toMatchObject({ label: '编辑器', enabled: false })
+      // 还没有实例化窗口，所以没有第二段。
+      expect(items.some((item) => item.id?.startsWith('window.focus-tab:'))).toBe(false)
 
       const before = (await sm.windows())[0]!
       await sm.command('window.show:folder')
-      const after = (await sm.windows())[0]!
-      expect(after.id).toBe(before.id)
       expect((await sm.windows()).length).toBe(1)
+      expect((await sm.windows())[0]!.id).toBe(before.id)
 
-      // 全关掉之后，文件夹从「开着的单例」回到「可以新开」那一组。
-      await sm.closeWindow(after.id)
+      // 全关掉之后那一项只剩对勾状态的变化，点击仍然能开回来。
+      await sm.closeWindow(before.id)
       await expect.poll(async () => (await sm.windows()).length).toBe(0)
       await expect
         .poll(async () => {
           try {
-            const menu = submenu(await sm.menuTemplate(), '窗口')
-            return submenu(menu, '新建窗口').map((item) => item.id)
+            return windowMenu(await sm.menuTemplate()).find((item) => item.id === 'window.show:folder')
+              ?.checked
           } catch {
-            return []
+            return 'no-menu'
           }
         })
-        .toEqual(['window.new:folder'])
+        .toBe(false)
 
-      await sm.command('window.new:folder')
+      await sm.command('window.show:folder')
       await expect.poll(async () => (await sm.windows()).length).toBe(1)
-      expect((await sm.windows())[0]!.tabs[0]!.typeId).toBe('folder')
     } finally {
       await sm.dispose()
     }
   })
 
-  test('window.new 走创建路由，window.show 聚焦已有组', async ({ sm }) => {
+  test('实例化窗口列在分隔线之下，点一条就聚焦到那个标签', async ({ sm }) => {
     await sm.createWindow({ typeId: 'editor', params: { filePath: '/tmp/menu-a.md' } })
     await sm.createWindow({ typeId: 'editor', params: { filePath: '/tmp/menu-b.md' } })
     const editor = (await sm.windows({ typeId: 'editor' }))[0]!
-    // 同类型不带 groupId 会并进序号最前的那个组，而不是各开一个新组。
     await expect.poll(async () => editor.tabs.length).toBe(2)
     expect((await sm.windows()).length).toBe(2)
 
-    await sm.command('window.show:editor')
-    expect((await sm.windows()).find((group) => group.focused)?.id).toBe(editor.id)
-
-    await sm.command('window.new:editor')
+    const tabs = (await sm.windowById(editor.id))!.tabs
     await expect
-      .poll(async () => (await sm.windowById(editor.id))!.tabs.length)
-      .toBe(3)
+      .poll(async () =>
+        windowMenu(await sm.menuTemplate())
+          .filter((item) => item.id?.startsWith('window.focus-tab:'))
+          .map((item) => item.id),
+      )
+      .toEqual(tabs.map((tab) => `window.focus-tab:${tab.id}`))
+    // 类型清单和实例清单之间有一条分隔线。
+    const items = windowMenu(await sm.menuTemplate())
+    const instanceIndex = items.findIndex((item) => item.id?.startsWith('window.focus-tab:'))
+    expect(items[instanceIndex - 1]?.type).toBe('separator')
+    await sm.command('window.new:editor')
+    await expect.poll(async () => (await sm.windowById(editor.id))!.tabs.length).toBe(3)
+
+    // 点实例项 = 激活那个标签并聚焦它所在的组。
+    await sm.command(`window.focus-tab:${tabs[0]!.id}`)
+    await expect
+      .poll(async () => (await sm.windowById(editor.id))?.activeTabId)
+      .toBe(tabs[0]!.id)
+    expect((await sm.windowById(editor.id))!.focused).toBe(true)
   })
 })

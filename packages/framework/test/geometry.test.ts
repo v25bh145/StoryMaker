@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   clampRect,
+  expandToFit,
+  freeSpaceAt,
   maximizedRect,
   rectForNewWindow,
   snapMove,
@@ -40,8 +42,8 @@ describe('窗口几何', () => {
     })
   })
 
-  it('最大化保留 8px 留白', () => {
-    expect(maximizedRect(desktop)).toEqual({ x: 8, y: 8, width: 1184, height: 784 })
+  it('最大化铺满整个桌面', () => {
+    expect(maximizedRect(desktop)).toEqual({ x: 0, y: 0, width: 1200, height: 800 })
   })
 
   it('拖窗时吸附到其它窗口的左边缘', () => {
@@ -74,5 +76,37 @@ describe('窗口几何', () => {
   it('拖动左边缘不能小于最小宽度', () => {
     const result = snapResize({ x: 100, y: 100, width: 220, height: 200 }, 'w', desktop, [])
     expect(result.rect.width).toBeGreaterThanOrEqual(220)
+  })
+
+  it('expandToFit 把窗口铺进四周的空白', () => {
+    const rect = { x: 100, y: 100, width: 300, height: 200 }
+    const others = [{ x: 400, y: 0, width: 200, height: 800 }]
+    expect(expandToFit(rect, others, desktop)).toEqual({ x: 0, y: 0, width: 400, height: 800 })
+  })
+
+  it('expandToFit 不被挡在斜对角的窗口限制', () => {
+    const rect = { x: 100, y: 100, width: 300, height: 200 }
+    const others = [{ x: 0, y: 0, width: 50, height: 50 }]
+    expect(expandToFit(rect, others, desktop)).toEqual({ x: 0, y: 0, width: 1200, height: 800 })
+  })
+
+  it('freeSpaceAt 取点击处所在的最大空白', () => {
+    const others = [{ x: 300, y: 40, width: 500, height: 600 }]
+    expect(freeSpaceAt({ x: 100, y: 55 }, others, desktop)).toEqual({
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 800,
+    })
+  })
+
+  it('freeSpaceAt 没被挡住时就是整个桌面', () => {
+    const others = [{ x: 500, y: 500, width: 300, height: 200 }]
+    expect(freeSpaceAt({ x: 100, y: 55 }, others, desktop)).toEqual({
+      x: 0,
+      y: 0,
+      width: 1200,
+      height: 800,
+    })
   })
 })

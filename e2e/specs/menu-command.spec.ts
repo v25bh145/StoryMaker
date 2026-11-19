@@ -12,11 +12,12 @@ test.describe('菜单命令', () => {
       .toBe('maximized')
 
     const maximized = (await sm.windowById(folder.id))!
+    // 最大化铺满整个桌面，不再留 8px 边距。
     expect(maximized.geometry).toEqual({
-      x: 8,
-      y: 8,
-      width: desktop.width - 16,
-      height: desktop.height - 16,
+      x: 0,
+      y: 0,
+      width: desktop.width,
+      height: desktop.height,
     })
 
     await sm.command('app.maximizeFocusedWindow')

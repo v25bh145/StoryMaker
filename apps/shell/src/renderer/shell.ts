@@ -5,8 +5,12 @@ import {
   checkSessionState,
   clampRect,
   evaluateWhen,
+  expandToFit,
+  freeSpaceAt,
   maximizedRect,
+  rectContains,
   rectForNewWindow,
+  rectsIntersect,
   resolveCreateTarget,
   snapMove,
   snapResize,
@@ -40,7 +44,7 @@ import {
 import { buildNativeMenu, type WindowMenuActions } from './menu'
 
 export const TITLEBAR_HEIGHT = 34
-export const MAXIMIZE_INSET = 8
+export const MAXIMIZE_INSET = 0
 const SAVE_DEBOUNCE_MS = 400
 const MENU_DEBOUNCE_MS = 100
 
@@ -983,12 +987,17 @@ export class ShellRuntime {
   maximizeWindow(id: string | null): void {
     if (!id) return
     const group = this.resolveGroup(id)
-    if (!group || group.displayState === 'maximized') return
+    if (!group || group.displayState === 'maximized') {
+      if (group) this.focusWindow(group.id)
+      return
+    }
     this.patchGroup(group.id, {
       displayState: 'maximized',
       restoreGeometry: group.geometry,
       geometry: maximizedRect(this.desktop(), MAXIMIZE_INSET),
     })
+    // 最大化往往是从别的窗口上点下来的：几何变了没被抬到最前，看上去就像只放了半屏。
+    this.focusWindow(group.id)
     const tab = this.activeTab(group)
     if (tab) this.#broadcastWindowEvent('window.geometry', tab)
     this.scheduleMenuRebuild()
@@ -1019,29 +1028,58 @@ export class ShellRuntime {
     else this.maximizeWindow(group.id)
   }
 
-  /** 最大化窗口被拖动时：先还原，返回跟随指针的矩形。 */
-  beginMove(id: string, pointerX: number, pointerY: number): Rect | null {
+  /**
+   * 双击标签栏：把窗口铺进点击处周围的空白。
+   *
+   * 三档规则（用户 2026-11-19 确认）：
+   * - 双击点正下方压着别的组 → 直接铺满整个桌面；
+   * - 没跟别的组重叠 → 扩到能覆盖且互不重叠的最大空间；
+   * - 有重叠但双击点下面是桌面背景 → 扩到双击点所在的那块最大空白。
+   * 已经最大化的窗口，双击回到原来的尺寸。
+   */
+  zoomWindow(id: string, pointX: number, pointY: number): void {
+    console.log('[zoom] call', id, pointX, pointY)
+    const group = this.resolveGroup(id)
+    if (!group) return
+    if (group.displayState === 'maximized') {
+      this.restoreWindow(group.id)
+      return
+    }
+    const others = Object.values(this.store.getState().groups)
+      .filter((other) => other.id !== group.id && other.displayState === 'normal')
+      .sort((a, b) => a.z - b.z)
+    const desktop = this.desktop()
+    const rects = others.map((other) => other.geometry)
+    // 双击点此刻被谁垫在下面：有的话按第 3 档铺满。
+    if (others.some((other) => rectContains(other.geometry, pointX, pointY))) {
+      this.maximizeWindow(group.id)
+      return
+    }
+    const overlapping = others.some((other) => rectsIntersect(other.geometry, group.geometry))
+    const target = overlapping
+      ? freeSpaceAt({ x: pointX, y: pointY }, rects, desktop)
+      : expandToFit(group.geometry, rects, desktop)
+    this.patchGroup(group.id, {
+      geometry: clampRect(target, desktop, this.#minSizeOf(group)),
+      displayState: 'normal',
+      restoreGeometry: undefined,
+    })
+    const tab = this.activeTab(group)
+    if (tab) this.#broadcastWindowEvent('window.geometry', tab)
+    this.scheduleMenuRebuild()
+    this.scheduleSave()
+  }
+
+  /**
+   * 开始拖动：返回拖动起点用的矩形。
+   *
+   * 最大化窗口不参与拖动——它已经铺满桌面，拖它只会让人以为「一拖就变回原尺寸」。
+   * 要改尺寸先还原（双击标题栏或点最大化按钮）。
+   */
+  beginMove(id: string, _pointerX: number, _pointerY: number): Rect | null {
     const group = this.resolveGroup(id)
     if (!group) return null
-    if (group.displayState !== 'maximized') return group.geometry
-    const size = group.restoreGeometry ?? {
-      width: Math.min(760, this.desktop().width - 80),
-      height: Math.min(520, this.desktop().height - 80),
-      x: 0,
-      y: 0,
-    }
-    const rect = clampRect(
-      {
-        x: pointerX - size.width / 2,
-        y: pointerY - 8,
-        width: size.width,
-        height: size.height,
-      },
-      this.desktop(),
-      this.#minSizeOf(group),
-    )
-    this.patchGroup(group.id, { displayState: 'normal', geometry: rect, restoreGeometry: undefined })
-    return rect
+    return group.geometry
   }
 
   otherRects(id: string): Rect[] {
@@ -1567,7 +1605,7 @@ export class ShellRuntime {
 
   #windowActions(): WindowMenuActions {
     const state = this.store.getState()
-    const running: WindowMenuActions['running'] = []
+    const open: string[] = []
     const groups = Object.values(state.groups).sort(
       (a, b) => this.#groupOrder(a.id) - this.#groupOrder(b.id),
     )
@@ -1577,15 +1615,19 @@ export class ShellRuntime {
         if (!tab) continue
         const type = this.#typeMap.get(tab.typeId)
         if (!type?.singleton) continue
-        if (running.some((entry) => entry.typeId === type.id)) continue
-        running.push({ typeId: type.id, label: type.title })
+        if (!open.includes(type.id)) open.push(type.id)
       }
     }
-    const available = [...this.#typeMap.values()]
-      .filter((type) => type.launchable && !running.some((entry) => entry.typeId === type.id))
-      .sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'))
-      .map((type) => ({ typeId: type.id, label: type.title }))
-    return { running, available }
+    // 实例化窗口按组的叠放顺序、组内按标签顺序列出来。
+    const instances = groups.flatMap((group) =>
+      group.tabIds.flatMap((tabId) => {
+        const tab = state.tabs[tabId]
+        if (!tab) return []
+        const type = this.#typeMap.get(tab.typeId)
+        return type?.singleton ? [] : [{ tabId: tab.id, title: tab.title }]
+      }),
+    )
+    return { open, instances }
   }
 
   scheduleMenuRebuild(): void {
@@ -1605,6 +1647,11 @@ export class ShellRuntime {
     }
     if (commandId.startsWith('preset.')) {
       await this.#runPresetCommand(commandId)
+      return
+    }
+    if (commandId.startsWith('window.focus-tab:')) {
+      const tabId = commandId.slice('window.focus-tab:'.length)
+      if (this.getTab(tabId)) this.activateTab(tabId)
       return
     }
     if (commandId.startsWith('window.show:')) {
@@ -1630,6 +1677,7 @@ export class ShellRuntime {
     const builtin = new Set([
       'app.quit',
       'app.closeFocusedWindow',
+      'app.saveActiveTab',
       'app.openFolderWindow',
       'app.maximizeFocusedWindow',
       'app.plugins',
@@ -1674,6 +1722,28 @@ export class ShellRuntime {
       case 'app.closeFocusedWindow': {
         const group = this.focusedGroup()
         if (group) await this.closeWindow(group.id)
+        return
+      }
+      case 'app.saveActiveTab': {
+        const tab = this.focusedWindow()
+        if (!tab) {
+          this.toast('info', '先选择一个窗口')
+          return
+        }
+        try {
+          // 走和「关闭时保存全部」同一条主题：插件不实现就没有 window.save，这里会超时。
+          const result = await this.hub.request<{ saved?: boolean; supported?: boolean }>(
+            'main',
+            `win:${tab.id}`,
+            'window.save',
+            {},
+            { timeoutMs: BEFORE_CLOSE_TIMEOUT_MS + 900 },
+          )
+          if (result?.saved) this.toast('info', `已保存「${tab.title}」`)
+          else this.toast('info', `「${tab.title}」没有可保存的内容`)
+        } catch {
+          this.toast('error', `「${tab.title}」不支持保存`)
+        }
         return
       }
       case 'app.openFolderWindow': {
@@ -1721,15 +1791,15 @@ export class ShellRuntime {
     return this.store.getState().presets
   }
 
-  /** 存一份当前布局，自动取名「布局 N」（N 取没被占用的最小序号）。 */
-  savePreset(): LayoutPreset {
+  /** 存一份当前布局；不给名字时自动取名「布局 N」（N 取没被占用的最小序号）。 */
+  savePreset(name?: string): LayoutPreset {
     const taken = new Set(this.presets.map((preset) => preset.name))
     let index = 1
     while (taken.has(`布局 ${index}`)) index += 1
     const snap = this.snapshot()
     const preset: LayoutPreset = {
       id: crypto.randomUUID(),
-      name: `布局 ${index}`,
+      name: name?.trim() || `布局 ${index}`,
       savedAt: new Date().toISOString(),
       focusedId: snap.focusedId,
       zCounter: snap.zCounter,
@@ -1889,7 +1959,16 @@ export class ShellRuntime {
 
   async #runPresetCommand(commandId: string): Promise<void> {
     if (commandId === 'preset.save') {
-      const preset = this.savePreset()
+      const taken = new Set(this.presets.map((preset) => preset.name))
+      let index = 1
+      while (taken.has(`布局 ${index}`)) index += 1
+      const name = await this.askPrompt({
+        title: '保存为新预设',
+        label: '预设名称',
+        value: `布局 ${index}`,
+      })
+      if (name === null) return
+      const preset = this.savePreset(name)
       this.toast('info', `已保存「${preset.name}」`)
       return
     }
@@ -1914,6 +1993,15 @@ export class ShellRuntime {
       return
     }
     if (action === 'overwrite') {
+      const choice = await window.host.confirm({
+        title: '覆盖预设',
+        message: `用当前布局覆盖「${preset.name}」？`,
+        detail: '原来的窗口摆放会被替换掉。',
+        buttons: ['取消', '覆盖'],
+        cancelId: 0,
+        defaultId: 1,
+      })
+      if (choice !== 1) return
       this.overwritePreset(id)
       this.toast('info', `「${preset.name}」已更新为当前布局`)
       return

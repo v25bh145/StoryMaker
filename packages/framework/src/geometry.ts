@@ -21,8 +21,8 @@ export type ResizeHandle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 export const CASCADE_OFFSET = 28
 /** 级联越界后的回绕起点。 */
 export const WRAP_ORIGIN = 24
-/** 最大化时距桌面边缘的留白。 */
-export const MAXIMIZE_INSET = 8
+/** 最大化时距桌面边缘的留白。0 = 铺满整个桌面。 */
+export const MAXIMIZE_INSET = 0
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), Math.max(min, max))
@@ -78,6 +78,36 @@ export function rectForNewWindow(
   return cascaded
 }
 
+/** 每条边是否贴着桌面边缘或别的窗口：贴边的那侧不画阴影。 */
+export interface TouchEdges {
+  top: boolean
+  right: boolean
+  bottom: boolean
+  left: boolean
+}
+
+export function touchingEdges(
+  rect: Rect,
+  others: readonly Rect[],
+  desktop: DesktopBounds,
+  tolerance = 1,
+): TouchEdges {
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= tolerance
+  const edges: TouchEdges = {
+    top: rect.y <= tolerance,
+    right: rect.x + rect.width >= desktop.width - tolerance,
+    bottom: rect.y + rect.height >= desktop.height - tolerance,
+    left: rect.x <= tolerance,
+  }
+  for (const other of others) {
+    if (near(rect.y, other.y + other.height)) edges.top = true
+    if (near(rect.y + rect.height, other.y)) edges.bottom = true
+    if (near(rect.x, other.x + other.width)) edges.left = true
+    if (near(rect.x + rect.width, other.x)) edges.right = true
+  }
+  return edges
+}
+
 export function maximizedRect(desktop: DesktopBounds, inset = MAXIMIZE_INSET): Rect {
   return {
     x: inset,
@@ -85,6 +115,114 @@ export function maximizedRect(desktop: DesktopBounds, inset = MAXIMIZE_INSET): R
     width: Math.max(0, desktop.width - inset * 2),
     height: Math.max(0, desktop.height - inset * 2),
   }
+}
+
+/** 两个矩形是否相交（贴边不算）。 */
+export function rectsIntersect(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+/** 点是否落在矩形内（含边界）。 */
+export function rectContains(rect: Rect, x: number, y: number): boolean {
+  return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height
+}
+
+/**
+ * 双击标题栏（第 1 档）：把窗口铺进它周围的空白。
+ * 四边各自向外扩到最近的障碍（别的窗口或桌面边缘）。横向扩开之后纵向能抵达的边界可能变化，
+ * 所以迭代几轮直到稳定；调用方要保证 rect 与 others 不重叠，否则四边会被交错约束。
+ */
+export function expandToFit(rect: Rect, others: readonly Rect[], desktop: DesktopBounds): Rect {
+  let current: Rect = { ...rect }
+  for (let pass = 0; pass < 4; pass += 1) {
+    const right = current.x + current.width
+    const bottom = current.y + current.height
+    let left = 0
+    let top = 0
+    let rightLimit = desktop.width
+    let bottomLimit = desktop.height
+    for (const other of others) {
+      const otherRight = other.x + other.width
+      const otherBottom = other.y + other.height
+      const sharesRow = other.y < bottom && otherBottom > current.y
+      const sharesColumn = other.x < right && otherRight > current.x
+      if (sharesRow) {
+        if (otherRight <= current.x) left = Math.max(left, otherRight)
+        if (other.x >= right) rightLimit = Math.min(rightLimit, other.x)
+      }
+      if (sharesColumn) {
+        if (otherBottom <= current.y) top = Math.max(top, otherBottom)
+        if (other.y >= bottom) bottomLimit = Math.min(bottomLimit, other.y)
+      }
+    }
+    const next: Rect = {
+      x: Math.round(left),
+      y: Math.round(top),
+      width: Math.round(Math.max(0, rightLimit - left)),
+      height: Math.round(Math.max(0, bottomLimit - top)),
+    }
+    if (
+      next.x === current.x &&
+      next.y === current.y &&
+      next.width === current.width &&
+      next.height === current.height
+    ) {
+      break
+    }
+    current = next
+  }
+  return current
+}
+
+/**
+ * 双击标题栏（第 2 档）：双击点所在的最大空白矩形。
+ * 以点为锚：先看横着压住这个点、挡在左右两侧的窗口，再看竖着压住、挡在上下两侧的窗口；
+ * 扩开之后宽高变了，可能又碰到新的窗口，所以迭代到稳定。
+ */
+export function freeSpaceAt(
+  point: { x: number; y: number },
+  others: readonly Rect[],
+  desktop: DesktopBounds,
+): Rect {
+  let rect: Rect = { x: point.x, y: point.y, width: 0, height: 0 }
+  for (let pass = 0; pass < 4; pass += 1) {
+    const right = rect.x + rect.width
+    const bottom = rect.y + rect.height
+    let left = 0
+    let top = 0
+    let rightLimit = desktop.width
+    let bottomLimit = desktop.height
+    for (const other of others) {
+      const otherRight = other.x + other.width
+      const otherBottom = other.y + other.height
+      const sharesRow = other.y <= bottom && otherBottom >= rect.y
+      const sharesColumn = other.x <= right && otherRight >= rect.x
+      if (sharesRow) {
+        if (otherRight <= rect.x) left = Math.max(left, otherRight)
+        if (other.x >= right) rightLimit = Math.min(rightLimit, other.x)
+      }
+      if (sharesColumn) {
+        if (otherBottom <= rect.y) top = Math.max(top, otherBottom)
+        if (other.y >= bottom) bottomLimit = Math.min(bottomLimit, other.y)
+      }
+    }
+    const next: Rect = {
+      x: Math.round(left),
+      y: Math.round(top),
+      width: Math.round(Math.max(0, rightLimit - left)),
+      height: Math.round(Math.max(0, bottomLimit - top)),
+    }
+    if (
+      next.x === rect.x &&
+      next.y === rect.y &&
+      next.width === rect.width &&
+      next.height === rect.height
+    ) {
+      break
+    }
+    rect = next
+  }
+  return rect
 }
 
 const uniquePush = (list: number[], value: number): void => {

@@ -19,8 +19,10 @@ export interface WindowMenuEntry {
 
 /** 「窗口 → 新建窗口」的两组候选：开着的单例（打勾、点了提到前面）与能无参新开的类型。 */
 export interface WindowMenuActions {
-  running: WindowMenuEntry[]
-  available: WindowMenuEntry[]
+  /** 已经打开的全局单例窗口的类型 id。 */
+  open: string[]
+  /** 已经打开的实例化窗口，一个标签一条。 */
+  instances: { tabId: string; title: string }[]
 }
 
 export interface WindowPresetEntry {
@@ -51,7 +53,7 @@ export function buildNativeMenu(
   registry: RegistrySnapshot,
   facts: Record<string, unknown>,
   context: NativeMenuContext,
-  windows: WindowMenuActions = { running: [], available: [] },
+  windows: WindowMenuActions = { open: [], instances: [] },
   presets: WindowPresetEntry[] = [],
 ): NativeMenuItem[] {
   const isMac = context.platform === 'darwin'
@@ -173,6 +175,8 @@ export function buildNativeMenu(
     { role: 'paste', label: '粘贴' },
     { type: 'separator' },
     { role: 'selectAll', label: '全选' },
+    { type: 'separator' },
+    builtin('app.saveActiveTab', '保存', 'CmdOrCtrl+S', focused),
   ])
 
   const viewItems = toItems(contributions('view'))
@@ -193,38 +197,70 @@ export function buildNativeMenu(
       item.id !== 'app.openFolderWindow' &&
       item.id !== 'app.plugins',
   )
-  // 「新建窗口」：开着的单例排在最前、打勾（点它是把那个窗口提到前面），
-  // 分隔线之后是能无参打开、当前还没开的类型。
-  const newWindowItems: NativeMenuItem[] = windows.running.map((entry) => ({
-    id: `window.show:${entry.typeId}`,
-    label: entry.label,
-    type: 'checkbox',
-    checked: true,
-  }))
-  for (const entry of windows.available) {
-    newWindowItems.push({ id: `window.new:${entry.typeId}`, label: entry.label })
-  }
-  const presetItems: NativeMenuItem[] = [{ id: 'preset.save', label: '保存当前布局…' }]
-  if (presets.length > 0) {
-    presetItems.push({ type: 'separator' })
-    for (const preset of presets) {
-      presetItems.push({
-        label: preset.label,
-        submenu: [
-          { id: `preset.apply:${preset.id}`, label: '应用此布局' },
-          { type: 'separator' },
-          { id: `preset.rename:${preset.id}`, label: '重命名…' },
-          { id: `preset.overwrite:${preset.id}`, label: '用当前布局覆盖' },
-          { id: `preset.delete:${preset.id}`, label: '删除' },
-        ],
+
+  // 窗口菜单的窗口清单分两段：先按类型（a），再用一条分隔线隔开已打开的实例（b）。
+  // 单例类型点一下是聚焦已开的、没开就新建；可实例化但需要参数的类型置灰。
+  const typeItems: NativeMenuItem[] = []
+  for (const type of [...registry.windowTypes].sort((a, b) =>
+    a.title.localeCompare(b.title, 'zh-Hans-CN'),
+  )) {
+    if (type.singleton) {
+      typeItems.push({
+        id: `window.show:${type.id}`,
+        label: type.title,
+        type: 'checkbox',
+        checked: windows.open.includes(type.id),
+      })
+    } else {
+      typeItems.push({
+        id: `window.new:${type.id}`,
+        label: type.title,
+        enabled: type.launchable === true,
       })
     }
   }
+  const instanceItems: NativeMenuItem[] = windows.instances.map((instance) => ({
+    id: `window.focus-tab:${instance.tabId}`,
+    label: instance.title,
+    type: 'checkbox',
+    checked: true,
+  }))
+
+  // 预设：展示所有预设（进入 / 用当前布局覆盖），以及保存新预设（另存或覆盖某一份）。
+  // 每一项都会在 shell 里弹一次确认或输入框。
+  const presetItems: NativeMenuItem[] = [
+    {
+      label: '展示所有预设',
+      enabled: presets.length > 0,
+      submenu: presets.map((preset) => ({
+        label: preset.label,
+        submenu: [
+          { id: `preset.apply:${preset.id}`, label: '进入预设' },
+          { id: `preset.overwrite:${preset.id}`, label: '用当前布局覆盖' },
+        ],
+      })),
+    },
+    {
+      label: '保存新预设',
+      submenu: [
+        { id: 'preset.save', label: '保存为新预设…' },
+        ...(presets.length > 0
+          ? ([{ type: 'separator' }] as NativeMenuItem[]).concat(
+              presets.map((preset) => ({
+                id: `preset.overwrite:${preset.id}`,
+                label: preset.label,
+              })),
+            )
+          : []),
+      ],
+    },
+  ]
 
   const windowMenu: NativeMenuItem[] = []
-  if (newWindowItems.length > 0) {
-    windowMenu.push({ label: '新建窗口', submenu: newWindowItems }, { type: 'separator' })
-  }
+  if (typeItems.length > 0) windowMenu.push(...typeItems)
+  if (typeItems.length > 0 && instanceItems.length > 0) windowMenu.push({ type: 'separator' })
+  if (instanceItems.length > 0) windowMenu.push(...instanceItems)
+  if (typeItems.length > 0 || instanceItems.length > 0) windowMenu.push({ type: 'separator' })
   windowMenu.push(
     builtin('app.closeFocusedWindow', '关闭窗口', 'CmdOrCtrl+W', focused),
     builtin(
@@ -238,7 +274,7 @@ export function buildNativeMenu(
   if (pluginWindowItems.length > 0) {
     windowMenu.push({ type: 'separator' }, ...pluginWindowItems)
   }
-  windowMenu.push({ type: 'separator' }, { label: '布局预设', submenu: presetItems })
+  windowMenu.push({ type: 'separator' }, { label: '预设', submenu: presetItems })
   if (isMac) {
     windowMenu.push({ type: 'separator' }, builtin('app.plugins', '插件…'))
   }
