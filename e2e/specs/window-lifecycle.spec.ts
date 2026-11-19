@@ -25,7 +25,7 @@ test.describe('窗口生命周期', () => {
   })
 
   test('关掉聚焦窗口后焦点回退到剩下的窗口', async ({ sm, tmpDir }) => {
-    const file = path.join(tmpDir, 'note.md')
+    const file = path.join(tmpDir, 'note.txt')
     fs.writeFileSync(file, '# hello\n')
 
     const editor = await sm.openEditor(file)

@@ -4,7 +4,7 @@ import { expect, test } from '../support/fixtures'
 
 test.describe('组与标签', () => {
   test('window.create 带 groupId 时并入该组，window.query 按组返回有序标签', async ({ sm, tmpDir }) => {
-    const file = path.join(tmpDir, 'grouped.md')
+    const file = path.join(tmpDir, 'grouped.txt')
     fs.writeFileSync(file, '# grouped\n')
 
     const [folder] = await sm.windows()
@@ -39,7 +39,7 @@ test.describe('组与标签', () => {
   })
 
   test('window.query 按 z 升序，window.get 能用标签 id 找回所在组', async ({ sm, tmpDir }) => {
-    const file = path.join(tmpDir, 'second.md')
+    const file = path.join(tmpDir, 'second.txt')
     fs.writeFileSync(file, '# second\n')
 
     const editor = await sm.openEditor(file)

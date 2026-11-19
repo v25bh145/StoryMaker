@@ -389,6 +389,16 @@ export class ShellRuntime {
       const options = (payload ?? {}) as { defaultPath?: string }
       return window.host.openFolder(options)
     })
+    hub.handle('main', 'dialog.openImage', async (payload) => {
+      const options = (payload ?? {}) as { defaultPath?: string }
+      return window.host.openImage(options)
+    })
+    hub.handle('main', 'fs.saveImage', async (payload) => {
+      const input = (payload ?? {}) as { data?: string; sourcePath?: string; extension?: string }
+      const saved = await window.host.saveImage(input)
+      if (!saved) throw busError('E_INVALID', '图片无法保存（格式不支持或文件过大）')
+      return saved
+    })
     hub.handle('main', 'fs.trash', async (payload) => {
       const { path } = (payload ?? {}) as { path?: string }
       if (!path) throw busError('E_INVALID', '缺少 path')

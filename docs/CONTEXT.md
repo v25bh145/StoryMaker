@@ -95,6 +95,18 @@ manifest 里的一条声明：一个窗口类型、一个命令、一个菜单�
 **就绪缓冲（Readiness Buffer）**
 目标还没准备好时（窗口 iframe 未握手、插件未 `activate`），消息暂存在内存队列里，就绪后按序补投；TTL 10s，超时回错误。窗口的就绪信号由 SDK 在**收到 shell 的 `init` 之后**发出，所以 `load` 与就绪的先后是确定的，不会被晚到的 `load` 事件复位。
 
+**Markdown 窗口（Markdown Window）**
+`markdown` 窗口类型：同一个 `.md` 文件的**富文本**视图。它和源码编辑器是两套窗口，去重键分别是 `md:<realpath>` 与 `file:<realpath>`——同一个文件可以两边各开一个，谁先保存谁写盘，另一方靠 mtime 冲突检测（`E_CONFLICT`）发现。窗口类型不写 `launchable`，只能带 `filePath` 打开，不会出现在「窗口 → 新建窗口」里。
+
+**富文本（Rich Text）**
+文档以 ProseMirror 树存在，用户看到的是渲染后的标题、列表、表格，而不是 Markdown 记号。保存时由序列化器写回 Markdown，**因此会规范化**（列表符号、表格对齐空格、强调符写法），这是选真 WYSIWYG 的代价，不是 bug。
+
+**图片目录（Image Directory）**
+`<userData>/resource/image/`。粘贴截图与「插入图片」都先把字节落到这里，文档里写的仍是**绝对路径**，这样换工具打开也读得懂。
+
+**asset:// 协议**
+只读的图片协议，形如 `asset://image?path=<编码后的绝对路径>`。存在原因：插件页的 CSP 是 `img-src 'self' data:` 且 `connect-src 'none'`，`file://` 读不到图片；主进程因此只把这个协议指向图片目录内部，越界路径一律 403。文档里存的不是 `asset://`，是路径——协议只是渲染时的一层转换。
+
 **会话状态（Session State）**
 插件自己决定要保存的不透明 JSON，框架只负责搬运。编辑器存文件与光标，文件夹存根目录与展开节点。
 
@@ -117,6 +129,9 @@ manifest 里的一条声明：一个窗口类型、一个命令、一个菜单�
 
 **测试目录选择（Test Folder Picker）**
 `STORYMAKER_TEST_FOLDERS`（`path.delimiter` 分隔的绝对路径）在测试模式下替换原生的「打开文件夹」对话框：`dialog.openFolder` 不弹窗，按顺序循环返回列表里的下一个目录。e2e 因此能反复走「插件 → main → 回填根目录」的完整往返；不设这个变量时仍然弹真实选择器。
+
+**测试图片（Test Image）**
+`STORYMAKER_TEST_IMAGE` 是测试模式下「插入图片」对话框的替代输入：`dialog.openImage` 不弹窗，直接返回这个路径。
 
 **测试驱动（Test Driver）**
 `e2e/support/driver.ts` 里的 `StoryMakerApp`，e2e 用例唯一的操作入口。它用 Playwright `_electron` 起真实的 Electron 进程，行为一律走总线（`hub.request('test', …)`），读数直接读 `window.query`、`layout.snapshot`、`store`；只有当交互本身是被测对象（拖标题栏、缩放、在插件 iframe 里输入）时才驱动真实指针与键盘。

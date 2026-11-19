@@ -11,7 +11,7 @@ import {
   type WorkspaceSnapshot,
 } from '@storymaker/manifest'
 import { toMenuTemplate } from '../shared/menu-template'
-import { CHANNELS, type BootstrapResult, type MessageOptions } from '../shared/protocol'
+import { CHANNELS, type BootstrapResult, type MessageOptions, type SaveImageInput, type SavedImage } from '../shared/protocol'
 import { PluginHost } from './plugins'
 import { WorkspaceStore } from './workspace-store'
 
@@ -36,6 +36,26 @@ const testFolders = (process.env.STORYMAKER_TEST_FOLDERS ?? '')
 let testFolderCursor = 0
 
 /**
+ * 测试模式下原生图片选择器的替代输入：`STORYMAKER_TEST_IMAGE` 指向一张真实存在的图片。
+ */
+const testImages = (process.env.STORYMAKER_TEST_IMAGE ?? '').split(path.delimiter).filter(Boolean)
+let testImageCursor = 0
+
+/** 图片资源目录：插件文档里写绝对路径，渲染时再换成 asset:// 交给协议层读盘。 */
+const resourceImageDir = (): string => path.join(app.getPath('userData'), 'resource', 'image')
+
+const IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
+
+const assetUrl = (abs: string): string => `asset://image?path=${encodeURIComponent(abs)}`
+
+/**
  * 测试模式下原生确认框的替代输入：`STORYMAKER_TEST_CONFIRM` 是逗号分隔的按钮下标，
  * 每弹一次按顺序取一个（用完后循环）。点不到的原生弹窗靠它驱动。
  */
@@ -56,6 +76,10 @@ protocol.registerSchemesAsPrivileged([
   {
     scheme: 'plugin',
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+  {
+    scheme: 'asset',
+    privileges: { standard: true, secure: true, supportFetchAPI: true },
   },
 ])
 
@@ -83,7 +107,7 @@ const PLUGIN_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  "img-src 'self' data: asset:",
   "font-src 'self'",
   "connect-src 'none'",
 ].join('; ')
@@ -164,6 +188,32 @@ const registerPluginProtocol = (): void => {
       return new Response(data, { status: 200, headers })
     } catch {
       return new Response(`找不到 ${relative}`, { status: 404 })
+    }
+  })
+}
+
+const registerAssetProtocol = (): void => {
+  protocol.handle('asset', async (request) => {
+    const url = new URL(request.url)
+    if (url.hostname !== 'image') return new Response('未知资源类型', { status: 404 })
+    const target = url.searchParams.get('path')
+    if (!target) return new Response('缺少 path', { status: 400 })
+
+    const root = resourceImageDir()
+    const abs = path.resolve(target)
+    if (!abs.startsWith(`${root}${path.sep}`)) return new Response('路径越界', { status: 403 })
+
+    const mime = IMAGE_MIME[path.extname(abs).toLowerCase()]
+    if (!mime) return new Response('不是图片', { status: 415 })
+
+    try {
+      const data = await fs.promises.readFile(abs)
+      return new Response(data, {
+        status: 200,
+        headers: { 'content-type': mime, 'cache-control': 'no-cache' },
+      })
+    } catch {
+      return new Response('找不到图片', { status: 404 })
     }
   })
 }
@@ -263,6 +313,47 @@ const registerIpc = (): void => {
     return result.response
   })
 
+  ipcMain.handle(CHANNELS.openImage, async (_event, options?: { defaultPath?: string }) => {
+    if (TEST && testImages.length > 0) {
+      const picked = testImages[testImageCursor % testImages.length]!
+      testImageCursor += 1
+      return picked
+    }
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const openOptions = {
+      title: '插入图片',
+      properties: ['openFile'] as const,
+      defaultPath: options?.defaultPath,
+      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] }],
+    }
+    const result = parent
+      ? await dialog.showOpenDialog(parent, openOptions as never)
+      : await dialog.showOpenDialog(openOptions as never)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+
+  ipcMain.handle(CHANNELS.saveImage, async (_event, input: SaveImageInput): Promise<SavedImage | null> => {
+    let bytes: Buffer
+    let extension: string
+    if (input.sourcePath) {
+      extension = path.extname(input.sourcePath).toLowerCase()
+      if (!IMAGE_MIME[extension]) return null
+      bytes = await fs.promises.readFile(input.sourcePath)
+    } else {
+      extension = `.${(input.extension ?? 'png').replace(/^\./, '').toLowerCase()}`
+      if (!IMAGE_MIME[extension]) return null
+      bytes = Buffer.from(input.data ?? '', 'base64')
+    }
+    if (bytes.length === 0 || bytes.length > 20 * 1024 * 1024) return null
+
+    const dir = resourceImageDir()
+    await fs.promises.mkdir(dir, { recursive: true })
+    const name = `img-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}${extension}`
+    const abs = path.join(dir, name)
+    await fs.promises.writeFile(abs, bytes)
+    return { path: abs, url: assetUrl(abs) }
+  })
+
   ipcMain.handle(CHANNELS.dialogMessage, async (_event, options: MessageOptions) => {
     const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
     await showMessageBox(parent, {
@@ -344,6 +435,7 @@ app.whenReady().then(async () => {
   pluginHost.load()
   await pluginHost.activate()
   registerPluginProtocol()
+  registerAssetProtocol()
   registerIpc()
   mainWindow = createMainWindow()
 

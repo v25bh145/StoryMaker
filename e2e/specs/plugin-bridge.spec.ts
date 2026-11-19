@@ -9,7 +9,7 @@ function seedWorkspace(root: string) {
 
 test.describe('插件桥', () => {
   test('在 folder 树里点文件 → 经总线让主进程开 editor 窗口', async ({ tmpDir }) => {
-    const file = path.join(tmpDir, 'bridge.md')
+    const file = path.join(tmpDir, 'bridge.txt')
     fs.writeFileSync(file, '# bridge\n')
     const realFile = fs.realpathSync(file)
 

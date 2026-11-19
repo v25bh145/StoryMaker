@@ -4,7 +4,7 @@ import { expect, test } from '../support/fixtures'
 
 test.describe('editor 插件', () => {
   test('输入 → 脏标记 → 命令保存 → 内容落盘', async ({ sm, tmpDir }) => {
-    const file = path.join(tmpDir, 'edit.md')
+    const file = path.join(tmpDir, 'edit.txt')
     fs.writeFileSync(file, 'hello', 'utf8')
 
     const editor = await sm.openEditor(file)

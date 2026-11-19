@@ -4,8 +4,8 @@ import { expect, folderWorkspace, test, StoryMakerApp } from '../support/fixture
 
 test.describe('标签条', () => {
   test('从文件夹打开第二个文件时并进同一个编辑器组，标签条随之出现', async ({ tmpDir }) => {
-    const a = path.join(tmpDir, 'a.md')
-    const b = path.join(tmpDir, 'b.md')
+    const a = path.join(tmpDir, 'a.txt')
+    const b = path.join(tmpDir, 'b.txt')
     fs.writeFileSync(a, '# a\n')
     fs.writeFileSync(b, '# b\n')
 
@@ -22,6 +22,7 @@ test.describe('标签条', () => {
       await expect(tree.locator(`.tree-row[title="${a}"]`)).toBeVisible()
 
       await tree.locator(`.tree-row[title="${a}"]`).click()
+      await expect.poll(async () => (await sm.windows({ typeId: 'editor' })).length).toBe(1)
       const [first] = await sm.windows({ typeId: 'editor' })
       await sm.waitForReady(first!.id)
       // 只有一个标签的组不长标签条。
@@ -39,22 +40,22 @@ test.describe('标签条', () => {
       // 标签标题由插件加载后 setTitle 回写，给它一点时间。
       await expect
         .poll(async () => (await sm.windowById(editor!.id))!.tabs.map((tab) => tab.title))
-        .toEqual(['a.md', 'b.md'])
+        .toEqual(['a.txt', 'b.txt'])
       expect(editor!.tabs[0]!.id).not.toBe(editor!.tabs[1]!.id)
       expect(editor!.activeTabId).toBe(editor!.tabs[1]!.id)
 
       const strip = sm.page.locator(`[data-window-id="${editor!.id}"] .window-tabs`)
       await expect(strip).toBeVisible()
       await expect(strip.locator('.window-tab')).toHaveCount(2)
-      await expect(strip.locator('.window-tab-active .window-tab-title')).toHaveText('b.md')
+      await expect(strip.locator('.window-tab-active .window-tab-title')).toHaveText('b.txt')
     } finally {
       await sm.dispose()
     }
   })
 
   test('点标签切回上一个标签：不重新加载帧，组浮到最上', async ({ tmpDir }) => {
-    const a = path.join(tmpDir, 'one.md')
-    const b = path.join(tmpDir, 'two.md')
+    const a = path.join(tmpDir, 'one.txt')
+    const b = path.join(tmpDir, 'two.txt')
     fs.writeFileSync(a, 'first content\n')
     fs.writeFileSync(b, 'second content\n')
 
@@ -111,8 +112,8 @@ test.describe('标签条', () => {
   })
 
   test('重启后组内标签的顺序与活跃标签保持不变', async ({ tmpDir }) => {
-    const a = path.join(tmpDir, 'keep-a.md')
-    const b = path.join(tmpDir, 'keep-b.md')
+    const a = path.join(tmpDir, 'keep-a.txt')
+    const b = path.join(tmpDir, 'keep-b.txt')
     fs.writeFileSync(a, 'a\n')
     fs.writeFileSync(b, 'b\n')
 
@@ -145,7 +146,7 @@ test.describe('标签条', () => {
       await sm.waitForReady(restored!.id)
       await expect
         .poll(async () => (await sm.windowById(restored!.id))!.tabs.map((tab) => tab.title))
-        .toEqual(['keep-a.md', 'keep-b.md'])
+        .toEqual(['keep-a.txt', 'keep-b.txt'])
     } finally {
       await sm.dispose()
     }

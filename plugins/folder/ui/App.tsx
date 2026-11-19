@@ -125,10 +125,12 @@ export function App(): ReactElement {
     }
     try {
       const real = await sdk.request<string>('plugin:folder', 'folder.realpath', { path: entry.path })
+      const markdown = isMarkdownFile(entry.path)
       await sdk.request('main', 'window.create', {
-        typeId: 'editor',
+        typeId: markdown ? 'markdown' : 'editor',
         params: { filePath: entry.path },
-        dedupeKey: `file:${real}`,
+        // 富文本与源码编辑器各开各的，靠 mtime 冲突检测防抢写。
+        dedupeKey: markdown ? `md:${real}` : `file:${real}`,
       })
     } catch (error) {
       showToast(`打开失败：${errorMessage(error)}`)
@@ -555,6 +557,14 @@ export function App(): ReactElement {
       {toast ? <div className="toast">{toast}</div> : null}
     </div>
   )
+}
+
+const MARKDOWN_EXTENSIONS = ['.md', '.markdown', '.mkd']
+
+/** .md 用富文本的 markdown 窗口，其余文本仍用源码编辑器。 */
+function isMarkdownFile(target: string): boolean {
+  const lower = target.toLowerCase()
+  return MARKDOWN_EXTENSIONS.some((extension) => lower.endsWith(extension))
 }
 
 function errorMessage(error: unknown): string {

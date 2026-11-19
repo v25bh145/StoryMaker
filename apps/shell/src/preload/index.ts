@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { DialogConfirmOptions, Envelope, NativeMenuItem, WindowInfo, WorkspaceSnapshot } from '@storymaker/manifest'
-import { CHANNELS, type BootstrapResult, type HostApi, type MessageOptions } from '../shared/protocol'
+import { CHANNELS, type BootstrapResult, type HostApi, type MessageOptions, type SavedImage } from '../shared/protocol'
 
 const subscribe = <T>(channel: string, listener: (payload: T) => void): (() => void) => {
   const wrapped = (_event: IpcRendererEvent, payload: T): void => listener(payload)
@@ -22,6 +22,8 @@ const api: HostApi = {
   confirm: (options: DialogConfirmOptions) => ipcRenderer.invoke(CHANNELS.dialogConfirm, options) as Promise<number>,
   message: (options: MessageOptions) => ipcRenderer.invoke(CHANNELS.dialogMessage, options) as Promise<void>,
   openFolder: (options) => ipcRenderer.invoke(CHANNELS.openFolder, options) as Promise<string[]>,
+  openImage: (options) => ipcRenderer.invoke(CHANNELS.openImage, options) as Promise<string | null>,
+  saveImage: (input) => ipcRenderer.invoke(CHANNELS.saveImage, input) as Promise<SavedImage | null>,
   reveal: (targetPath: string) => ipcRenderer.invoke(CHANNELS.reveal, targetPath) as Promise<void>,
   trash: (targetPath: string) => ipcRenderer.invoke(CHANNELS.fsTrash, targetPath) as Promise<void>,
   quit: () => ipcRenderer.send(CHANNELS.quit),

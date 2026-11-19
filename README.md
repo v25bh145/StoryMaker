@@ -46,6 +46,7 @@ packages/plugin-sdk/        # 插件 UI 侧客户端（握手、bus、state、me
 packages/manifest/          # manifest 类型、校验、semver、常量
 plugins/folder/             # 内置：文件夹窗口（main.js + ui/）
 plugins/editor/             # 内置：编辑窗口（CodeMirror 6）
+plugins/markdown/           # 内置：Markdown 富文本窗口（TipTap）
 scripts/                    # build-main.mjs、build-plugins.mjs
 e2e/                        # Playwright 端到端测试（support/ 放驱动与 fixture，specs/ 按组一个文件）
 docs/adr/                   # 架构决策记录

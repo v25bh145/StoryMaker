@@ -8,7 +8,7 @@ import {
   type WindowGroupInfo,
 } from '../support/fixtures'
 
-const FILES = ['a.md', 'b.md', 'c.md'] as const
+const FILES = ['a.txt', 'b.txt', 'c.txt'] as const
 
 /** 建一个带三个文件的根目录，并预置成单窗口工作区。 */
 function seedFiles(tmpDir: string) {

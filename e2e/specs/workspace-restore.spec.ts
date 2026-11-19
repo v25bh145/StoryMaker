@@ -7,7 +7,7 @@ const orderByZ = (snapshot: WorkspaceSnapshot): string[] =>
 
 test.describe('会话恢复', () => {
   test('重启后窗口、几何、层级、焦点和插件会话都恢复', async ({ sm, tmpDir }) => {
-    const file = path.join(tmpDir, 'restore.md')
+    const file = path.join(tmpDir, 'restore.txt')
     fs.writeFileSync(file, 'restore me\n')
 
     const editor = await sm.openEditor(file)

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, folderWorkspace, StoryMakerApp, test, type WindowGroupInfo } from '../support/fixtures'
 
-function seed(tmpDir: string, names: string[] = ['a.md', 'b.md', 'c.md']) {
+function seed(tmpDir: string, names: string[] = ['a.txt', 'b.txt', 'c.txt']) {
   const root = path.join(tmpDir, 'root')
   fs.mkdirSync(root, { recursive: true })
   for (const name of names) fs.writeFileSync(path.join(root, name), `# ${name}\n`, 'utf8')
@@ -41,7 +41,7 @@ test.describe('标签菜单与组关闭', () => {
       prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(workspace)),
     })
     try {
-      const editor = await open(sm, root, ['a.md', 'b.md', 'c.md'])
+      const editor = await open(sm, root, ['a.txt', 'b.txt', 'c.txt'])
       const tab = (id: string) =>
         sm.page.locator(`[data-window-id="${editor.id}"] .window-tab[data-tab-id="${id}"]`)
       const items = sm.page.locator('.context-menu .context-item')
@@ -60,7 +60,7 @@ test.describe('标签菜单与组关闭', () => {
       await items.nth(1).click()
       await expect
         .poll(async () => (await sm.windowById(editor.id))!.tabs.map((item) => item.title))
-        .toEqual(['a.md', 'b.md'])
+        .toEqual(['a.txt', 'b.txt'])
 
       // 最后一个标签：右边没人。
       await tab((await sm.windowById(editor.id))!.tabs[1]!.id).click({ button: 'right' })
@@ -78,12 +78,12 @@ test.describe('标签菜单与组关闭', () => {
   })
 
   test('组里没有脏标签时直接关闭，不弹汇总框', async ({ tmpDir }) => {
-    const { root, workspace } = seed(tmpDir, ['a.md', 'b.md'])
+    const { root, workspace } = seed(tmpDir, ['a.txt', 'b.txt'])
     const sm = await StoryMakerApp.launch({
       prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(workspace)),
     })
     try {
-      const editor = await open(sm, root, ['a.md', 'b.md'])
+      const editor = await open(sm, root, ['a.txt', 'b.txt'])
       await sm.page.locator(`[data-window-id="${editor.id}"] [aria-label="关闭"]`).click()
       await expect.poll(async () => (await sm.windows()).length).toBe(1)
       expect((await sm.windows())[0]!.tabs.map((tab) => tab.typeId)).toEqual(['folder'])
@@ -93,41 +93,41 @@ test.describe('标签菜单与组关闭', () => {
   })
 
   test('脏组的汇总框：先取消一个都不关，再选保存全部则落盘并关组', async ({ tmpDir }) => {
-    const { root, workspace } = seed(tmpDir, ['a.md', 'b.md'])
+    const { root, workspace } = seed(tmpDir, ['a.txt', 'b.txt'])
     const sm = await StoryMakerApp.launch({
       env: { STORYMAKER_TEST_CONFIRM: '0,1' },
       prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(workspace)),
     })
     try {
-      const editor = await open(sm, root, ['a.md', 'b.md'])
+      const editor = await open(sm, root, ['a.txt', 'b.txt'])
       await makeDirty(sm, editor.id, editor.tabs[0]!.id, ' first-edit')
       await makeDirty(sm, editor.id, editor.tabs[1]!.id, ' second-edit')
 
       // 第一次弹框返回 0（取消）：组和内容都留着。
       await sm.page.locator(`[data-window-id="${editor.id}"] [aria-label="关闭"]`).click()
       await expect.poll(async () => (await sm.windowById(editor.id))!.tabs.length).toBe(2)
-      expect(fs.readFileSync(path.join(root, 'a.md'), 'utf8')).toBe('# a.md\n')
+      expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('# a.txt\n')
 
       // 第二次返回 1（保存全部并关闭）：两个文件都落盘，组消失。
       await sm.page.locator(`[data-window-id="${editor.id}"] [aria-label="关闭"]`).click()
       await expect.poll(async () => (await sm.windows()).length).toBe(1)
-      expect(fs.readFileSync(path.join(root, 'a.md'), 'utf8')).toContain('first-edit')
-      expect(fs.readFileSync(path.join(root, 'b.md'), 'utf8')).toContain('second-edit')
+      expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toContain('first-edit')
+      expect(fs.readFileSync(path.join(root, 'b.txt'), 'utf8')).toContain('second-edit')
     } finally {
       await sm.dispose()
     }
   })
 
   test('组里有不支持保存的插件：只剩两个选项，选「不保存关闭」不落盘', async ({ tmpDir }) => {
-    const { root, workspace } = seed(tmpDir, ['a.md'])
+    const { root, workspace } = seed(tmpDir, ['a.txt'])
     const sm = await StoryMakerApp.launch({
       env: { STORYMAKER_TEST_CONFIRM: '1' },
       prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(workspace)),
     })
     try {
-      const editor = await open(sm, root, ['a.md'])
+      const editor = await open(sm, root, ['a.txt'])
       // 把编辑器标签并进 folder 组，并把 folder 标签标记成脏：folder 没实现 window.save。
-      await sm.createWindow({ typeId: 'editor', params: { filePath: path.join(root, 'a.md') }, groupId: 'g1' })
+      await sm.createWindow({ typeId: 'editor', params: { filePath: path.join(root, 'a.txt') }, groupId: 'g1' })
       const group = await sm.windowById('g1')
       expect(group!.tabs.map((tab) => tab.typeId)).toEqual(['folder', 'editor'])
       await sm.page.evaluate(() => {
@@ -142,7 +142,7 @@ test.describe('标签菜单与组关闭', () => {
       // 文件没变就说明确实只剩两个选项。
       await sm.page.locator('[data-window-id="g1"] [aria-label="关闭"]').click()
       await expect.poll(async () => (await sm.windows()).length).toBe(1)
-      expect(fs.readFileSync(path.join(root, 'a.md'), 'utf8')).toBe('# a.md\n')
+      expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('# a.txt\n')
     } finally {
       await sm.dispose()
     }

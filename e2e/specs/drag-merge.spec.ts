@@ -9,8 +9,8 @@ interface TabRect {
 
 /** 开两个文件，让编辑器组里有两个标签；返回编辑器组 id。 */
 async function openTwoEditors(sm: StoryMakerApp, tmpDir: string): Promise<string> {
-  const a = path.join(tmpDir, 'a.md')
-  const b = path.join(tmpDir, 'b.md')
+  const a = path.join(tmpDir, 'a.txt')
+  const b = path.join(tmpDir, 'b.txt')
   fs.writeFileSync(a, '# a\n')
   fs.writeFileSync(b, '# b\n')
 
@@ -79,7 +79,7 @@ test.describe('拖拽合并', () => {
       const [merged] = await sm.windows()
       expect(merged!.id).toBe(editorId)
       expect(merged!.tabs.map((tab) => tab.typeId)).toEqual(['folder', 'editor', 'editor'])
-      expect(merged!.tabs.map((tab) => tab.title)).toEqual(['文件夹', 'a.md', 'b.md'])
+      expect(merged!.tabs.map((tab) => tab.title)).toEqual(['文件夹', 'a.txt', 'b.txt'])
     } finally {
       await sm.dispose()
     }
@@ -94,7 +94,7 @@ test.describe('拖拽合并', () => {
 
       await expect.poll(async () => (await sm.windows()).length).toBe(1)
       const [merged] = await sm.windows()
-      expect(merged!.tabs.map((tab) => tab.title)).toEqual(['a.md', '文件夹', 'b.md'])
+      expect(merged!.tabs.map((tab) => tab.title)).toEqual(['a.txt', '文件夹', 'b.txt'])
       expect(merged!.geometry).toEqual(before)
       expect(merged!.focused).toBe(true)
     } finally {
@@ -110,7 +110,7 @@ test.describe('拖拽合并', () => {
 
       await expect.poll(async () => (await sm.windows()).length).toBe(1)
       const [merged] = await sm.windows()
-      expect(merged!.tabs.map((tab) => tab.title)).toEqual(['a.md', 'b.md', '文件夹'])
+      expect(merged!.tabs.map((tab) => tab.title)).toEqual(['a.txt', 'b.txt', '文件夹'])
     } finally {
       await sm.dispose()
     }

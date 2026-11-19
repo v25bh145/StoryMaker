@@ -17,6 +17,8 @@ export const CHANNELS = {
   dialogConfirm: 'host:dialog:confirm',
   dialogMessage: 'host:dialog:message',
   openFolder: 'host:dialog:open-folder',
+  openImage: 'host:dialog:open-image',
+  saveImage: 'host:fs:save-image',
   reveal: 'host:reveal',
   fsTrash: 'host:fs:trash',
   quit: 'host:quit',
@@ -28,6 +30,19 @@ export const CHANNELS = {
 export interface BootstrapResult {
   bootstrap: BootstrapPayload
   warnings: string[]
+}
+
+export interface SaveImageInput {
+  /** 粘贴进来的图片，base64（不含 data: 前缀）。 */
+  data?: string
+  /** 选文件得到的路径；给了它就复制进资源目录。 */
+  sourcePath?: string
+  extension?: string
+}
+
+export interface SavedImage {
+  path: string
+  url: string
 }
 
 export interface MessageOptions {
@@ -48,6 +63,10 @@ export interface HostApi {
   confirm(options: DialogConfirmOptions): Promise<number>
   message(options: MessageOptions): Promise<void>
   openFolder(options?: { defaultPath?: string }): Promise<string[]>
+  /** 选一张图片，取消时返回 null。 */
+  openImage(options?: { defaultPath?: string }): Promise<string | null>
+  /** 把图片落到 `<userData>/resource/image/`，返回绝对路径与可渲染的 asset URL。 */
+  saveImage(input: SaveImageInput): Promise<SavedImage | null>
   reveal(path: string): Promise<void>
   trash(path: string): Promise<void>
   quit(): void
