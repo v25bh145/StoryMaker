@@ -20,6 +20,7 @@ test('选目录超过 5 秒也不超时，根目录照样加进来', async ({ tm
   })
   try {
     const [group] = await app.windows()
+    await app.waitForReady(group.id)
     const frame = app.frame(group.id)
     await expect(frame.locator('.toolbar-count')).toHaveText('0 个位置')
 

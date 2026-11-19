@@ -216,35 +216,19 @@ export function buildNativeMenu(
     checked: true,
   }))
 
-  // 预设：展示所有预设（进入 / 用当前布局覆盖），以及保存新预设（另存或覆盖某一份）。
-  // 每一项都会在 shell 里弹一次确认或输入框。
-  const presetItems: NativeMenuItem[] = [
-    {
-      label: '展示所有预设',
-      enabled: presets.length > 0,
-      submenu: presets.map((preset) => ({
-        label: preset.label,
-        submenu: [
-          { id: `preset.apply:${preset.id}`, label: '进入预设' },
-          { id: `preset.overwrite:${preset.id}`, label: '用当前布局覆盖' },
-        ],
-      })),
-    },
-    {
-      label: '保存新预设',
-      submenu: [
-        { id: 'preset.save', label: '保存为新预设…' },
-        ...(presets.length > 0
-          ? ([{ type: 'separator' }] as NativeMenuItem[]).concat(
-              presets.map((preset) => ({
-                id: `preset.overwrite:${preset.id}`,
-                label: preset.label,
-              })),
-            )
-          : []),
-      ],
-    },
-  ]
+  // 预设：每份预设直接在「预设」下面占一条，二级菜单里进入 / 覆盖 / 删除；
+  // 末尾固定一条「保存为新预设…」。进入、覆盖、删除都会在 shell 里各弹一次确认。
+  const presetItems: NativeMenuItem[] = presets.map((preset) => ({
+    label: preset.label,
+    submenu: [
+      { id: `preset.apply:${preset.id}`, label: '进入预设' },
+      { id: `preset.overwrite:${preset.id}`, label: '用当前布局覆盖' },
+      { type: 'separator' },
+      { id: `preset.delete:${preset.id}`, label: '删除预设…' },
+    ],
+  }))
+  if (presets.length > 0) presetItems.push({ type: 'separator' })
+  presetItems.push({ id: 'preset.save', label: '保存为新预设…' })
 
   const windowMenu: NativeMenuItem[] = []
   if (typeItems.length > 0) windowMenu.push(...typeItems)

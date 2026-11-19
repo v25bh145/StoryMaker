@@ -11,16 +11,16 @@ const presetsMenu = (items: NativeMenuItem[]): NativeMenuItem[] => {
   return presets?.submenu ?? []
 }
 
-const browseMenu = (items: NativeMenuItem[]): NativeMenuItem[] =>
-  findMenu(presetsMenu(items), '展示所有预设')?.submenu ?? []
-
-const saveMenu = (items: NativeMenuItem[]): NativeMenuItem[] =>
-  findMenu(presetsMenu(items), '保存新预设')?.submenu ?? []
+/** 「预设」下面直接用名字列出来（分隔线与保存项没有子菜单）。 */
+const presetNames = (items: NativeMenuItem[]): string[] =>
+  presetsMenu(items)
+    .filter((item) => item.submenu)
+    .map((item) => item.label ?? '')
 
 test.describe('布局预设', () => {
   test('保存、应用、重命名、覆盖、删除，重启后还在', async () => {
-    // 弹窗脚本依次消费：应用时先取消、再应用，覆盖时确认，最后删除时确认。
-    const sm = await StoryMakerApp.launch({ env: { STORYMAKER_TEST_CONFIRM: '0,1,1,1' } })
+    // 弹窗脚本依次消费：应用先取消、再应用，覆盖确认，删除先取消再确认。
+    const sm = await StoryMakerApp.launch({ env: { STORYMAKER_TEST_CONFIRM: '0,1,1,0,1' } })
     try {
       const folder = (await sm.windows())[0]!
       const saving = sm.command('preset.save')
@@ -34,17 +34,20 @@ test.describe('布局预设', () => {
       expect(sm.readWorkspace()!.presets[0]!.name).toBe('布局 1')
       expect(sm.readWorkspace()!.presets[0]!.groups.map((group) => group.id)).toEqual([folder.id])
 
-      await expect
-        .poll(async () => browseMenu(await sm.menuTemplate()).map((item) => item.label))
-        .toContain('布局 1')
-      const actions = findMenu(browseMenu(await sm.menuTemplate()), '布局 1')!.submenu!
-      expect(actions.map((item) => item.label)).toEqual(['进入预设', '用当前布局覆盖'])
-      expect(actions.map((item) => item.id)).toEqual([
+      // 预设直接列在「预设」下面，不再套一层「展示所有预设」。
+      await expect.poll(async () => presetNames(await sm.menuTemplate())).toEqual(['布局 1'])
+      const actions = findMenu(presetsMenu(await sm.menuTemplate()), '布局 1')!.submenu!
+      expect(actions.map((item) => item.id ?? item.type)).toEqual([
         `preset.apply:${presetId}`,
         `preset.overwrite:${presetId}`,
+        'separator',
+        `preset.delete:${presetId}`,
       ])
-      // 保存新预设那一段：另存一项；有预设时再按名字列一份可直接覆盖的清单。
-      expect(saveMenu(await sm.menuTemplate())[0]).toMatchObject({ id: 'preset.save' })
+      expect(actions[3]!.label).toBe('删除预设…')
+      expect(presetsMenu(await sm.menuTemplate()).at(-1)).toMatchObject({
+        id: 'preset.save',
+        label: '保存为新预设…',
+      })
 
       // 打开第二个窗口，布局变成两组。
       await sm.createWindow({
@@ -73,9 +76,7 @@ test.describe('布局预设', () => {
       await renaming
       await sm.saveNow()
       expect(sm.readWorkspace()!.presets[0]!.name).toBe('工作布局')
-      await expect
-        .poll(async () => browseMenu(await sm.menuTemplate()).map((item) => item.label))
-        .toContain('工作布局')
+      await expect.poll(async () => presetNames(await sm.menuTemplate())).toEqual(['工作布局'])
 
       // 覆盖为当前：再开一个编辑器窗口后覆盖，预设变成两组。
       await sm.createWindow({
@@ -87,9 +88,11 @@ test.describe('布局预设', () => {
       await sm.saveNow()
       expect(sm.readWorkspace()!.presets[0]!.groups).toHaveLength(2)
 
-      // 删除：确认后从菜单与文件里消失。
+      // 删除要二次确认：先取消（预设还在），再确认（菜单与文件里都没了）。
       await sm.command(`preset.delete:${presetId}`)
-      await expect.poll(async () => browseMenu(await sm.menuTemplate()).length).toBe(0)
+      await expect.poll(async () => presetNames(await sm.menuTemplate())).toEqual(['工作布局'])
+      await sm.command(`preset.delete:${presetId}`)
+      await expect.poll(async () => presetNames(await sm.menuTemplate())).toEqual([])
       await sm.saveNow()
       expect(sm.readWorkspace()!.presets).toHaveLength(0)
 
@@ -103,9 +106,7 @@ test.describe('布局预设', () => {
       await sm.saveNow()
       expect(sm.readWorkspace()!.presets.map((preset) => preset.name)).toEqual(['布局 1'])
       await sm.restart()
-      await expect
-        .poll(async () => browseMenu(await sm.menuTemplate()).map((item) => item.label))
-        .toContain('布局 1')
+      await expect.poll(async () => presetNames(await sm.menuTemplate())).toEqual(['布局 1'])
       expect(sm.readWorkspace()!.presets).toHaveLength(1)
     } finally {
       await sm.dispose()
