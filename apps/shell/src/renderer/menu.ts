@@ -12,6 +12,22 @@ export interface NativeMenuContext {
   isPackaged: boolean
 }
 
+export interface WindowMenuEntry {
+  typeId: string
+  label: string
+}
+
+/** 「窗口 → 新建窗口」的两组候选：开着的单例（打勾、点了提到前面）与能无参新开的类型。 */
+export interface WindowMenuActions {
+  running: WindowMenuEntry[]
+  available: WindowMenuEntry[]
+}
+
+export interface WindowPresetEntry {
+  id: string
+  label: string
+}
+
 interface Contribution {
   command: string
   label: string
@@ -35,6 +51,8 @@ export function buildNativeMenu(
   registry: RegistrySnapshot,
   facts: Record<string, unknown>,
   context: NativeMenuContext,
+  windows: WindowMenuActions = { running: [], available: [] },
+  presets: WindowPresetEntry[] = [],
 ): NativeMenuItem[] {
   const isMac = context.platform === 'darwin'
   const commands = new Map(registry.commands.map((command) => [command.id, command]))
@@ -175,7 +193,27 @@ export function buildNativeMenu(
       item.id !== 'app.openFolderWindow' &&
       item.id !== 'app.plugins',
   )
-  const windowMenu: NativeMenuItem[] = [
+  // 「新建窗口」：开着的单例排在最前、打勾（点它是把那个窗口提到前面），
+  // 分隔线之后是能无参打开、当前还没开的类型。
+  const newWindowItems: NativeMenuItem[] = windows.running.map((entry) => ({
+    id: `window.show:${entry.typeId}`,
+    label: entry.label,
+    type: 'checkbox',
+    checked: true,
+  }))
+  for (const entry of windows.available) {
+    newWindowItems.push({ id: `window.new:${entry.typeId}`, label: entry.label })
+  }
+  const presetItems: NativeMenuItem[] =
+    presets.length > 0
+      ? presets.map((preset) => ({ id: `preset.apply:${preset.id}`, label: preset.label }))
+      : [{ label: '还没有保存的布局', enabled: false }]
+
+  const windowMenu: NativeMenuItem[] = []
+  if (newWindowItems.length > 0) {
+    windowMenu.push({ label: '新建窗口', submenu: newWindowItems }, { type: 'separator' })
+  }
+  windowMenu.push(
     builtin('app.closeFocusedWindow', '关闭窗口', 'CmdOrCtrl+W', focused),
     builtin(
       'app.maximizeFocusedWindow',
@@ -184,10 +222,11 @@ export function buildNativeMenu(
       focused,
     ),
     builtin('app.openFolderWindow', '文件夹窗口', 'CmdOrCtrl+Shift+F', true),
-  ]
+  )
   if (pluginWindowItems.length > 0) {
     windowMenu.push({ type: 'separator' }, ...pluginWindowItems)
   }
+  windowMenu.push({ type: 'separator' }, { label: '布局预设', submenu: presetItems })
   if (isMac) {
     windowMenu.push({ type: 'separator' }, builtin('app.plugins', '插件…'))
   }

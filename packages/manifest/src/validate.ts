@@ -89,6 +89,7 @@ function readWindowType(raw: unknown, index: number, errors: string[]): WindowTy
     title: raw.title,
     entry: raw.entry,
     singleton: raw.singleton === true,
+    launchable: raw.launchable === true,
     resizable: raw.resizable !== false,
     defaultSize,
     minSize,

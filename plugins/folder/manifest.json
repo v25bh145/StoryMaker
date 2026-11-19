@@ -11,6 +11,7 @@
       "title": "文件夹",
       "entry": "dist/index.html",
       "singleton": true,
+      "launchable": true,
       "defaultSize": { "width": 380, "height": 640 },
       "minSize": { "width": 260, "height": 300 }
     }

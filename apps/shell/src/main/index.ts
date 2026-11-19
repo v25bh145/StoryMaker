@@ -172,6 +172,7 @@ const toMenuItem = (item: NativeMenuItem): MenuItemConstructorOptions => {
     enabled: item.enabled ?? true,
     accelerator: item.accelerator,
     type: item.type === 'submenu' ? 'submenu' : (item.type ?? 'normal'),
+    checked: item.checked,
     role: item.role as MenuItemConstructorOptions['role'],
   }
   const id = item.command ?? item.id

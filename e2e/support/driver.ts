@@ -4,6 +4,7 @@ import type {
   Rect,
   WindowGroupInfo,
   WindowInfo,
+  NativeMenuItem,
   WindowTabInfo,
   WorkspaceSnapshot,
 } from '@storymaker/manifest'
@@ -301,6 +302,11 @@ export class StoryMakerApp {
 
   saveNow(): Promise<boolean> {
     return this.page.evaluate(async () => await window.__sm!.saveNow())
+  }
+
+  /** 最后一次重建出来的原生菜单模板；e2e 用它断言菜单结构与 command id。 */
+  menuTemplate(): Promise<NativeMenuItem[]> {
+    return this.page.evaluate(() => window.__sm!.menuTemplate ?? [])
   }
 
   /** 直接读 `<userData>/workspace.json`；没写过就是 null。 */

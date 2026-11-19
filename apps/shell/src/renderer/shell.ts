@@ -28,6 +28,7 @@ import {
   type RegistrySnapshot,
   type RegistryWindowType,
   type DisplayState,
+  type NativeMenuItem,
   type GroupRecord,
   type TabRecord,
   type WindowGroupInfo,
@@ -35,7 +36,7 @@ import {
   type WindowTabInfo,
   type WorkspaceSnapshot,
 } from '@storymaker/manifest'
-import { buildNativeMenu } from './menu'
+import { buildNativeMenu, type WindowMenuActions } from './menu'
 
 export const TITLEBAR_HEIGHT = 34
 export const MAXIMIZE_INSET = 8
@@ -1514,15 +1515,47 @@ export class ShellRuntime {
 
   rebuildMenu(): void {
     try {
-      const items = buildNativeMenu(this.registry, this.facts(), {
-        platform: this.bootstrap.platform,
-        appName: 'StoryMaker',
-        isPackaged: this.bootstrap.isPackaged,
-      })
+      const items = buildNativeMenu(
+        this.registry,
+        this.facts(),
+        {
+          platform: this.bootstrap.platform,
+          appName: 'StoryMaker',
+          isPackaged: this.bootstrap.isPackaged,
+        },
+        this.#windowActions(),
+      )
+      this.menuTemplate = items
       window.host.setMenu(items)
     } catch (error) {
       console.error('构建菜单失败', error)
     }
+  }
+
+  /** 最后一次构建出来的菜单模板；e2e 用它断言菜单结构与 command id。 */
+  menuTemplate: NativeMenuItem[] = []
+
+  #windowActions(): WindowMenuActions {
+    const state = this.store.getState()
+    const running: WindowMenuActions['running'] = []
+    const groups = Object.values(state.groups).sort(
+      (a, b) => this.#groupOrder(a.id) - this.#groupOrder(b.id),
+    )
+    for (const group of groups) {
+      for (const tabId of group.tabIds) {
+        const tab = state.tabs[tabId]
+        if (!tab) continue
+        const type = this.#typeMap.get(tab.typeId)
+        if (!type?.singleton) continue
+        if (running.some((entry) => entry.typeId === type.id)) continue
+        running.push({ typeId: type.id, label: type.title })
+      }
+    }
+    const available = [...this.#typeMap.values()]
+      .filter((type) => type.launchable && !running.some((entry) => entry.typeId === type.id))
+      .sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'))
+      .map((type) => ({ typeId: type.id, label: type.title }))
+    return { running, available }
   }
 
   scheduleMenuRebuild(): void {
@@ -1534,6 +1567,27 @@ export class ShellRuntime {
   }
 
   async dispatchCommand(commandId: string, args?: Record<string, unknown>): Promise<void> {
+    // 菜单里的窗口项不经过插件：window.new:<typeId> 走创建路由，window.show:<typeId>
+    // 找到已经在跑的窗口并把它提上来（单例类型打勾项就是这条路）。
+    if (commandId.startsWith('window.new:')) {
+      await this.createWindow({ typeId: commandId.slice('window.new:'.length) })
+      return
+    }
+    if (commandId.startsWith('window.show:')) {
+      const typeId = commandId.slice('window.show:'.length)
+      const state = this.store.getState()
+      const groups = Object.values(state.groups).sort(
+        (a, b) => this.#groupOrder(a.id) - this.#groupOrder(b.id),
+      )
+      for (const group of groups) {
+        const tabId = group.tabIds.find((id) => state.tabs[id]?.typeId === typeId)
+        if (!tabId) continue
+        this.activateTab(tabId)
+        return
+      }
+      await this.createWindow({ typeId })
+      return
+    }
     this.closeContextMenu()
     if (commandId.startsWith('tab.')) {
       await this.#runTabCommand(commandId, args ?? {})

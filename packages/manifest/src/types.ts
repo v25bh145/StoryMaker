@@ -167,6 +167,11 @@ export interface WindowTypeManifest {
   entry: string
   singleton?: boolean
   resizable?: boolean
+  /**
+   * 这个类型能不能不带参数打开。菜单里的「新建窗口」只列 `launchable` 为 true 的
+   * 类型：像编辑器这种必须有 filePath 才能活的窗口，只能从别处带着参数开。
+   */
+  launchable?: boolean
   defaultSize: Size
   minSize?: Size
 }
@@ -292,7 +297,7 @@ export interface ToastPayload {
 export interface NativeMenuItem {
   id?: string
   label?: string
-  type?: 'normal' | 'separator' | 'submenu'
+  type?: 'normal' | 'separator' | 'submenu' | 'checkbox'
   role?: string
   accelerator?: string
   enabled?: boolean
