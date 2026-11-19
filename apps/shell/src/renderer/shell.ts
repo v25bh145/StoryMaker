@@ -98,8 +98,10 @@ export interface MergeTarget {
 
 export interface DragState {
   windowId: string
-  mode: 'move' | 'resize'
+  mode: 'move' | 'resize' | 'tab'
   handle: ResizeHandle | null
+  /** 正在拖的标签（只有 mode === 'tab' 时有值）。 */
+  tabId?: string
   /** 拖动中命中别的组标题栏时的投放落点。 */
   merge?: MergeTarget | null
 }
@@ -974,7 +976,7 @@ export class ShellRuntime {
   /** 拖动过程中把投放落点写进 drag 状态，界面据此画高亮与插入线。 */
   setMergeTarget(target: MergeTarget | null): void {
     const { drag } = this.store.getState()
-    if (!drag || drag.mode !== 'move') return
+    if (!drag || (drag.mode !== 'move' && drag.mode !== 'tab')) return
     const current = drag.merge ?? null
     if (current?.groupId === target?.groupId && current?.index === target?.index) return
     this.store.setState({ drag: { ...drag, merge: target } })
@@ -1010,6 +1012,140 @@ export class ShellRuntime {
       return { groupId: group.id, index }
     }
     return null
+  }
+
+  /** 指针落在哪个组身上（含标题栏与内容区）。 */
+  groupAt(clientX: number, clientY: number, excludeGroupId?: string): GroupView | null {
+    const { groups } = this.store.getState()
+    const ordered = Object.values(groups)
+      .filter((group) => group.id !== excludeGroupId)
+      .sort((a, b) => b.z - a.z)
+    for (const group of ordered) {
+      const { x, y, width, height } = group.geometry
+      if (clientX >= x && clientX <= x + width && clientY >= y && clientY <= y + height) {
+        return group
+      }
+    }
+    return null
+  }
+
+  /** 放弃当前拖拽，不改变任何窗口状态。 */
+  cancelDrag(): void {
+    this.store.setState({ drag: null, guides: [] })
+  }
+
+  /**
+   * 把标签从它所在的组里摘出来。
+   *
+   * 组里最后一个标签被摘走时整组消失，焦点按 z 落到剩下的组；标签记录本身
+   * 留在 `tabs` 里，调用方决定它接着去哪。
+   */
+  #detachTab(tabId: string): { groupId: string; index: number; geometry: Rect } | null {
+    const state = this.store.getState()
+    const tab = state.tabs[tabId]
+    if (!tab) return null
+    const group = state.groups[tab.groupId]
+    if (!group) return null
+    const index = group.tabIds.indexOf(tabId)
+    if (index === -1) return null
+
+    const groups = { ...state.groups }
+    const tabIds = group.tabIds.filter((id) => id !== tabId)
+    if (tabIds.length === 0) {
+      delete groups[group.id]
+    } else {
+      const fallback = tabIds[Math.min(index, tabIds.length - 1)]!
+      groups[group.id] = {
+        ...group,
+        tabIds,
+        activeTabId: group.activeTabId === tabId ? fallback : group.activeTabId,
+      }
+    }
+    let focusedId = state.focusedId
+    if (focusedId === group.id && !groups[group.id]) {
+      const next = Object.values(groups).sort((a, b) => b.z - a.z)[0]
+      focusedId = next?.id ?? null
+    }
+    this.store.setState({ groups, focusedId, drag: null, guides: [] })
+    return { groupId: group.id, index, geometry: group.geometry }
+  }
+
+  /**
+   * 把标签移到别的组（或本组的另一个位置）。
+   *
+   * `index` 是相对目标组当前标签顺序的插入位；拖回原位、或插在自己后面都算没动。
+   */
+  moveTab(tabId: string, targetGroupId: string, index: number): boolean {
+    const state = this.store.getState()
+    const tab = state.tabs[tabId]
+    const target = state.groups[targetGroupId]
+    if (!tab || !target) return false
+
+    if (tab.groupId === targetGroupId) {
+      const current = target.tabIds.indexOf(tabId)
+      if (index === current || index === current + 1) {
+        this.store.setState({ drag: null, guides: [] })
+        return false
+      }
+    }
+
+    const origin = this.#detachTab(tabId)
+    if (!origin) return false
+    const next = this.store.getState()
+    const group = next.groups[targetGroupId]
+    const moved = next.tabs[tabId]
+    if (!group || !moved) return false
+
+    const adjusted = origin.groupId === targetGroupId && index > origin.index ? index - 1 : index
+    const insertAt = Math.max(0, Math.min(adjusted, group.tabIds.length))
+    const tabIds = [...group.tabIds]
+    tabIds.splice(insertAt, 0, tabId)
+    this.store.setState({
+      groups: { ...next.groups, [targetGroupId]: { ...group, tabIds, activeTabId: tabId } },
+      tabs: { ...next.tabs, [tabId]: { ...moved, groupId: targetGroupId } },
+    })
+    this.activateTab(tabId)
+    this.scheduleMenuRebuild()
+    this.#mirrorWindows()
+    return true
+  }
+
+  /**
+   * 把标签拆成独立组：新组的左上角落在 `(x, y)`，尺寸沿用原组。
+   */
+  splitTab(tabId: string, x: number, y: number): boolean {
+    const state = this.store.getState()
+    const tab = state.tabs[tabId]
+    if (!tab) return false
+    const origin = this.#detachTab(tabId)
+    if (!origin) return false
+
+    const next = this.store.getState()
+    const moved = next.tabs[tabId]
+    if (!moved) return false
+    const geometry = clampRect(
+      { x, y, width: origin.geometry.width, height: origin.geometry.height },
+      this.desktop(),
+      moved.minSize,
+    )
+    const groupId = `g${++this.#gseq}`
+    const group: GroupView = {
+      id: groupId,
+      geometry,
+      displayState: 'normal',
+      z: ++this.#z,
+      activeTabId: tabId,
+      tabIds: [tabId],
+    }
+    this.store.setState({
+      groups: { ...next.groups, [groupId]: group },
+      tabs: { ...next.tabs, [tabId]: { ...moved, groupId } },
+      zCounter: this.#z,
+    })
+    this.focusWindow(groupId, { raise: false })
+    this.scheduleMenuRebuild()
+    this.#mirrorWindows()
+    return true
   }
 
   /**

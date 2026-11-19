@@ -365,6 +365,35 @@ export class StoryMakerApp {
     await this.page.mouse.down()
   }
 
+  /** 按住某个标签不松手，用于拆出/迁移。 */
+  async beginTabDrag(groupId: string, tabId: string): Promise<void> {
+    const locator = this.page.locator(
+      `[data-window-id="${groupId}"] .window-tab[data-tab-id="${tabId}"]`,
+    )
+    const box = await locator.boundingBox()
+    if (!box) throw new Error(`标签 ${tabId} 不可见`)
+    await this.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await this.page.mouse.down()
+  }
+
+  /**
+   * 直接调运行时把标签移到目标组。
+   *
+   * 标签条在只剩一个标签时收起，所以「最后一个标签」没法用指针拖，
+   * 这条路径只能从控制面触发。
+   */
+  async moveTab(tabId: string, groupId: string, index: number): Promise<boolean> {
+    return this.page.evaluate(
+      ([tabId, targetId, at]) => {
+        const sm = window.__sm as unknown as {
+          moveTab: (tab: string, group: string, index: number) => boolean
+        }
+        return sm.moveTab(tabId, targetId, at)
+      },
+      [tabId, groupId, index] as [string, string, number],
+    )
+  }
+
   /** 拖动中把指针移到目标坐标。 */
   async moveWindowDrag(x: number, y: number): Promise<void> {
     await this.page.mouse.move(x, y, { steps: 8 })

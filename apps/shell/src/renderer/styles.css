@@ -203,6 +203,10 @@ body {
   text-overflow: ellipsis;
 }
 
+.window-tab-dragging {
+  opacity: 0.55;
+}
+
 .window-tab-insert {
   position: absolute;
   top: 2px;

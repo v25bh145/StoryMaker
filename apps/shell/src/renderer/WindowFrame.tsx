@@ -54,6 +54,7 @@ function TabFrame({ tab, active }: { tab: TabView; active: boolean }): ReactElem
 export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[] }): ReactElement {
   const focused = useStore(shellStore, (state) => state.focusedId === group.id)
   const mergeTarget = useStore(shellStore, (state) => state.drag?.merge ?? null)
+  const draggingTabId = useStore(shellStore, (state) => state.drag?.tabId ?? null)
   const isDropTarget = mergeTarget?.groupId === group.id
   const mergeIndex = isDropTarget ? mergeTarget!.index : null
   const stripRef = useRef<HTMLDivElement>(null)
@@ -67,6 +68,39 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
   const showStrip = tabs.length > 1 || isDropTarget
   const maximized = group.displayState === 'maximized'
   const dirty = active.context['focus.dirty'] === true
+
+  /**
+   * 按住标签拖动：往别组标题栏放就迁进去，往桌面空白放就拆成独立窗口。
+   * 落在别的窗口身上又不算标题栏时直接放弃，避免凭空多出一层重叠窗口。
+   */
+  const startTabDrag = (tabId: string) => (event: React.PointerEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    // 按下即激活：拖动时整屏会盖一层 drag-overlay，click 事件落不到标签上，
+    // 所以不能指望 onClick 来完成切换。
+    shellRuntime.activateTab(tabId)
+    const onMove = (moveEvent: PointerEvent): void => {
+      shellRuntime.setMergeTarget(
+        shellRuntime.mergeTargetAt(moveEvent.clientX, moveEvent.clientY, group.id),
+      )
+    }
+    const onUp = (upEvent: PointerEvent): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      const target = shellRuntime.store.getState().drag?.merge ?? null
+      if (target) {
+        shellRuntime.moveTab(tabId, target.groupId, target.index)
+        return
+      }
+      if (!shellRuntime.groupAt(upEvent.clientX, upEvent.clientY)) {
+        shellRuntime.splitTab(tabId, upEvent.clientX, upEvent.clientY)
+        return
+      }
+      shellRuntime.cancelDrag()
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    shellRuntime.setDrag({ windowId: group.id, mode: 'tab', handle: null, tabId, merge: null })
+  }
 
   useLayoutEffect(() => {
     const strip = stripRef.current
@@ -217,10 +251,16 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                className={isActive ? 'window-tab window-tab-active' : 'window-tab'}
+                className={[
+                  'window-tab',
+                  isActive ? 'window-tab-active' : '',
+                  draggingTabId === tab.id ? 'window-tab-dragging' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 data-tab-id={tab.id}
                 title={tab.title}
-                onPointerDown={(event) => event.stopPropagation()}
+                onPointerDown={startTabDrag(tab.id)}
                 onClick={() => shellRuntime.activateTab(tab.id)}
               >
                 <span className="window-tab-title">{tab.title}</span>
