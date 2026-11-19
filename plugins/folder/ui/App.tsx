@@ -2,6 +2,8 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
 import { bridge } from '@storymaker/plugin-sdk'
 
+const PAGE_SIZE = 500
+
 type EntryKind = 'directory' | 'file' | 'broken' | 'other'
 
 interface Entry {
@@ -62,6 +64,7 @@ export function App(): ReactElement {
   const [roots, setRoots] = useState<string[]>([])
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [children, setChildren] = useState<Record<string, Entry[]>>({})
+  const [hasMore, setHasMore] = useState<Record<string, boolean>>({})
   const [loading, setLoading] = useState<Record<string, boolean>>({})
   const [selected, setSelected] = useState<string | null>(null)
   const [showHidden, setShowHidden] = useState(false)
@@ -76,14 +79,22 @@ export function App(): ReactElement {
     window.setTimeout(() => setToast((current) => (current === message ? null : current)), 2600)
   }, [])
 
-  const load = useCallback(async (dir: string) => {
+  // 一次只读一层；单层超过一页（PAGE_SIZE）时由「加载更多」继续取下一页。
+  const load = useCallback(async (dir: string, append = false) => {
+    const offset = append ? stateRef.current.children[dir]?.length ?? 0 : 0
     setLoading((current) => ({ ...current, [dir]: true }))
     try {
       const result = await sdk.request<Entry[]>('plugin:folder', 'folder.readDir', {
         path: dir,
         showHidden: stateRef.current.showHidden,
+        offset,
+        limit: PAGE_SIZE,
       })
-      setChildren((current) => ({ ...current, [dir]: result }))
+      setChildren((current) => ({
+        ...current,
+        [dir]: append ? [...(current[dir] ?? []), ...result] : result,
+      }))
+      setHasMore((current) => ({ ...current, [dir]: result.length === PAGE_SIZE }))
     } catch (error) {
       showToast(`读取失败：${errorMessage(error)}`)
     } finally {
@@ -428,7 +439,21 @@ export function App(): ReactElement {
         </div>
       )
       return isOpen ? [row, ...renderEntries(entry.path, depth + 1)] : [row]
-    })
+    }).concat(
+      hasMore[dir]
+        ? [
+            <button
+              key={`${dir}:more`}
+              type="button"
+              className="tree-hint tree-more"
+              style={{ paddingLeft: depth * 14 + 26 }}
+              onClick={() => void load(dir, true)}
+            >
+              加载更多…
+            </button>,
+          ]
+        : [],
+    )
   }
 
   if (fatal) {

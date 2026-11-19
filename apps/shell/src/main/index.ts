@@ -322,32 +322,41 @@ app.on('window-all-closed', () => {
   app.quit()
 })
 
+let finished = false
+let quittingStarted = false
+
+/** 退出前必须等插件把 watcher 关干净，FSEvents 在 Node 析构中回调会直接 abort。 */
+const shutdown = async (): Promise<void> => {
+  if (finished) return
+  finished = true
+  flushResolve = null
+  try {
+    await pluginHost?.dispose()
+  } catch (error) {
+    log('插件清理失败', error)
+  }
+  app.exit(0)
+}
+
 app.on('before-quit', (event) => {
-  if (quitting) return
+  if (quitting || quittingStarted) return
   event.preventDefault()
   quitting = true
+  quittingStarted = true
 
   const win = mainWindow
   if (!win || win.isDestroyed()) {
-    app.exit(0)
+    void shutdown()
     return
   }
 
-  let finished = false
-  const finish = (): void => {
-    if (finished) return
-    finished = true
-    flushResolve = null
-    void pluginHost?.dispose()
-    app.exit(0)
+  flushResolve = () => {
+    void shutdown()
   }
-  flushResolve = finish
   win.webContents.send(CHANNELS.flush)
-  setTimeout(finish, BEFORE_CLOSE_TIMEOUT_MS)
-})
-
-app.on('will-quit', () => {
-  pluginHost?.dispose().catch((error) => log('插件清理失败', error))
+  setTimeout(() => {
+    void shutdown()
+  }, BEFORE_CLOSE_TIMEOUT_MS)
 })
 
 process.on('uncaughtException', (error) => {
@@ -359,7 +368,9 @@ if (SMOKE) {
     console.log(line)
   })
   ipcMain.on('host:smoke:done', () => {
-    setTimeout(() => app.exit(0), 150)
+    setTimeout(() => {
+      void shutdown()
+    }, 150)
   })
 }
 

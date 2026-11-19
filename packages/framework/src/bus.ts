@@ -193,7 +193,14 @@ export class BusHub {
     this.#log(envelope, 'recv')
 
     if (envelope.kind === 'reply') {
-      this.#settle(envelope)
+      // 本中枢发起的请求由 #pending 结算；其余回复属于某个远端端点（iframe / 插件桥），
+      // 必须继续路由过去，否则窗口发出的请求永远等不到回复。
+      const correlationId = envelope.correlationId
+      if (correlationId && this.#pending.has(correlationId)) {
+        this.#settle(envelope)
+        return
+      }
+      this.#route(envelope)
       return
     }
     if (envelope.kind === 'event') {

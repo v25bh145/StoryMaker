@@ -134,4 +134,30 @@ describe('BusHub', () => {
     hub.unregisterEndpoint('win:a')
     await expect(pending).rejects.toMatchObject({ code: 'E_NO_TARGET' })
   })
+
+  it('端点发出的请求，其回复会路由回发起端点', async () => {
+    const hub = new BusHub({ readyTtlMs: 1_000 })
+    const delivered: Envelope[] = []
+    hub.registerEndpoint('win:a', (envelope) => delivered.push(envelope), { ready: true })
+    hub.registerEndpoint(
+      'plugin:p',
+      (envelope) => {
+        hub.receive(reply(envelope, { pong: envelope.payload }))
+      },
+      { ready: true },
+    )
+
+    hub.receive({
+      id: 'win:a#1',
+      ts: Date.now(),
+      from: 'win:a',
+      to: 'plugin:p',
+      kind: 'request',
+      topic: 'ping',
+      payload: 7,
+    })
+
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0]).toMatchObject({ kind: 'reply', to: 'win:a', payload: { pong: 7 } })
+  })
 })

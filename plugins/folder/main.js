@@ -11,7 +11,8 @@ const path = require('node:path')
 const chokidar = require('chokidar')
 
 const SKIP_SEGMENTS = new Set(['.git', 'node_modules', '.DS_Store', '.Trash'])
-const MAX_ENTRIES = 2000
+const PAGE_SIZE = 500
+const MAX_PAGE_SIZE = 2000
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'json', 'jsonc', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx',
   'css', 'scss', 'less', 'html', 'htm', 'xml', 'svg', 'yml', 'yaml', 'toml', 'ini',
@@ -80,19 +81,27 @@ module.exports = {
       await watcher.close()
     }
 
+    // 一次只读一层；目录很大时分页返回，避免 10000+ 条目一次塞进 UI。
     const readDir = async (payload) => {
       const target = String(payload && payload.path ? payload.path : '')
       if (!target) throw fail('E_INVALID', '缺少 path')
       const showHidden = payload && payload.showHidden === true
+      const offset = Math.max(0, Number(payload && payload.offset) || 0)
+      const limit = Math.min(MAX_PAGE_SIZE, Math.max(1, Number(payload && payload.limit) || PAGE_SIZE))
       let dirents
       try {
         dirents = await fsp.readdir(target, { withFileTypes: true })
       } catch (error) {
         throw fail('E_IO', `读取目录失败：${error.message}`)
       }
-      const visible = dirents.filter((dirent) => showHidden || !dirent.name.startsWith('.'))
+      const visible = dirents
+        .filter((dirent) => showHidden || !dirent.name.startsWith('.'))
+        .sort((a, b) => {
+          const byRank = (a.isDirectory() ? 0 : 1) - (b.isDirectory() ? 0 : 1)
+          return byRank !== 0 ? byRank : a.name.localeCompare(b.name, 'zh-Hans-CN')
+        })
       const entries = []
-      for (const dirent of visible.slice(0, MAX_ENTRIES)) {
+      for (const dirent of visible.slice(offset, offset + limit)) {
         const full = path.join(target, dirent.name)
         const entry = { name: dirent.name, path: full, kind: await entryKind(full, dirent) }
         if (entry.kind === 'file') {
@@ -107,11 +116,6 @@ module.exports = {
         entry.text = entry.kind === 'file' && TEXT_EXTENSIONS.has(path.extname(dirent.name).slice(1).toLowerCase())
         entries.push(entry)
       }
-      entries.sort((a, b) => {
-        const rank = (entry) => (entry.kind === 'directory' ? 0 : 1)
-        const byRank = rank(a) - rank(b)
-        return byRank !== 0 ? byRank : a.name.localeCompare(b.name, 'zh-Hans-CN')
-      })
       return entries
     }
 

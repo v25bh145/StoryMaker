@@ -205,6 +205,21 @@ body {
   font-size: 11.5px;
 }
 
+.tree-more {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--accent);
+}
+
+.tree-more:hover {
+  background: var(--row-hover);
+}
+
 .empty {
   display: flex;
   flex-direction: column;
