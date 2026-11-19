@@ -765,12 +765,90 @@ export class ShellRuntime {
     this.#mirrorWindows()
   }
 
+  /**
+   * 关窗口。传标签 id 只关那个标签；传组 id 关整组——整组有未保存内容时
+   * 只问一次（取消 / 保存全部并关闭 / 不保存关闭），而不是让每个插件各弹一遍。
+   */
   async closeWindow(id: string, force = false): Promise<void> {
     const group = this.resolveGroup(id)
     if (!group) return
     const direct = this.getTab(id)
-    const targets = direct && direct.groupId === group.id ? [direct] : this.tabsOf(group)
-    await this.closeTabs(targets, force)
+    if (direct && direct.groupId === group.id) {
+      await this.closeTabs([direct], force)
+      return
+    }
+    const tabs = this.tabsOf(group)
+    // 单标签组保持插件自己的关闭确认，行为与分组之前一致。
+    if (tabs.length <= 1) {
+      await this.closeTabs(tabs, force)
+      return
+    }
+    if (force) {
+      await this.closeTabs(tabs, true)
+      return
+    }
+    const dirty = tabs.filter((tab) => tab.context['focus.dirty'] === true)
+    if (dirty.length === 0) {
+      await this.closeTabs(tabs)
+      return
+    }
+
+    const savable = await this.canSaveAll(dirty)
+    const buttons = savable ? ['取消', '保存全部并关闭', '不保存关闭'] : ['取消', '不保存关闭']
+    const choice = await window.host.confirm({
+      title: '关闭窗口',
+      message: `这一组还有 ${dirty.length} 个未保存的内容`,
+      detail: dirty.map((tab) => tab.title).join('\n'),
+      buttons,
+      cancelId: 0,
+      defaultId: 1,
+    })
+    const discardIndex = savable ? 2 : 1
+    if (savable && choice === 1) {
+      for (const tab of dirty) {
+        try {
+          const result = await this.hub.request<{ saved?: boolean }>(
+            'main',
+            `win:${tab.id}`,
+            'window.save',
+            {},
+            { timeoutMs: BEFORE_CLOSE_TIMEOUT_MS + 900 },
+          )
+          if (result?.saved === false) throw new Error('保存失败')
+        } catch {
+          // 保存失败就地中止：组和内容都留着，只把失败的标签报出来。
+          this.toast('error', `「${tab.title}」保存失败，已取消关闭`)
+          return
+        }
+      }
+      await this.closeTabs(tabs, true)
+      return
+    }
+    if (choice === discardIndex) await this.closeTabs(tabs, true)
+  }
+
+  /**
+   * 这些标签是否都支持 `window.save`。
+   *
+   * 用 `dryRun` 探针问一遍：没实现这个主题的插件会抛 E_UNKNOWN_TOPIC，
+   * 这时「保存全部并关闭」不该出现——按下去也只会失败。
+   */
+  async canSaveAll(tabs: TabView[]): Promise<boolean> {
+    for (const tab of tabs) {
+      try {
+        const result = await this.hub.request<{ supported?: boolean }>(
+          'main',
+          `win:${tab.id}`,
+          'window.save',
+          { dryRun: true },
+          { timeoutMs: 800 },
+        )
+        if (result?.supported !== true) return false
+      } catch {
+        return false
+      }
+    }
+    return true
   }
 
   async closeTabs(tabs: TabView[], force = false): Promise<void> {
@@ -1331,6 +1409,48 @@ export class ShellRuntime {
 
   /* ------------------------------ 右键菜单 ------------------------------ */
 
+  /** 标签右键菜单：关闭当前 / 右侧 / 左侧 / 其他，越界项不可点。 */
+  openTabMenu(tabId: string, x: number, y: number): void {
+    const tab = this.getTab(tabId)
+    const group = tab ? this.getGroup(tab.groupId) : null
+    if (!tab || !group) return
+    const index = group.tabIds.indexOf(tabId)
+    const last = group.tabIds.length - 1
+    const entries: ContextMenuEntry[] = [
+      { kind: 'item', command: 'tab.close-current', label: '关闭当前', enabled: true },
+      { kind: 'separator', id: 'sep-tab-1' },
+      { kind: 'item', command: 'tab.close-right', label: '关闭右侧', enabled: index < last },
+      { kind: 'item', command: 'tab.close-left', label: '关闭左侧', enabled: index > 0 },
+      { kind: 'item', command: 'tab.close-others', label: '关闭其他', enabled: last > 0 },
+    ]
+    this.store.setState({ contextMenu: { x, y, entries, args: { tabId } } })
+  }
+
+  async #runTabCommand(commandId: string, args: Record<string, unknown>): Promise<void> {
+    const tab = this.getTab(String(args.tabId ?? ''))
+    if (!tab) return
+    const group = this.getGroup(tab.groupId)
+    if (!group) return
+    const index = group.tabIds.indexOf(tab.id)
+    const pick = (ids: string[]): TabView[] =>
+      ids.map((id) => this.getTab(id)).filter((item): item is TabView => Boolean(item))
+    if (commandId === 'tab.close-current') {
+      await this.closeTabs([tab])
+      return
+    }
+    if (commandId === 'tab.close-right') {
+      await this.closeTabs(pick(group.tabIds.slice(index + 1)))
+      return
+    }
+    if (commandId === 'tab.close-left') {
+      await this.closeTabs(pick(group.tabIds.slice(0, index)))
+      return
+    }
+    if (commandId === 'tab.close-others') {
+      await this.closeTabs(pick(group.tabIds.filter((id) => id !== tab.id)))
+    }
+  }
+
   openContextMenu(
     view: TabView | null,
     scope: string,
@@ -1415,6 +1535,10 @@ export class ShellRuntime {
 
   async dispatchCommand(commandId: string, args?: Record<string, unknown>): Promise<void> {
     this.closeContextMenu()
+    if (commandId.startsWith('tab.')) {
+      await this.#runTabCommand(commandId, args ?? {})
+      return
+    }
     const builtin = new Set([
       'app.quit',
       'app.closeFocusedWindow',

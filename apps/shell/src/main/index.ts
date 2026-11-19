@@ -33,6 +33,16 @@ const testFolders = (process.env.STORYMAKER_TEST_FOLDERS ?? '')
   .filter(Boolean)
 let testFolderCursor = 0
 
+/**
+ * 测试模式下原生确认框的替代输入：`STORYMAKER_TEST_CONFIRM` 是逗号分隔的按钮下标，
+ * 每弹一次按顺序取一个（用完后循环）。点不到的原生弹窗靠它驱动。
+ */
+const scriptedConfirms = (process.env.STORYMAKER_TEST_CONFIRM ?? '')
+  .split(',')
+  .map((item) => Number(item.trim()))
+  .filter((value) => Number.isInteger(value) && value >= 0)
+let confirmCursor = 0
+
 let mainWindow: BrowserWindow | null = null
 let pluginHost: PluginHost | null = null
 let workspaceStore: WorkspaceStore | null = null
@@ -244,6 +254,12 @@ const registerIpc = (): void => {
   })
 
   ipcMain.handle(CHANNELS.dialogConfirm, async (_event, options: DialogConfirmOptions) => {
+    if (TEST && scriptedConfirms.length > 0) {
+      const response = scriptedConfirms[confirmCursor % scriptedConfirms.length]!
+      confirmCursor += 1
+      console.log(`[test] dialog.confirm -> ${response}（${options.buttons.join(' / ')}）`)
+      return response
+    }
     const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
     const result = await showMessageBox(parent, {
       type: 'question',

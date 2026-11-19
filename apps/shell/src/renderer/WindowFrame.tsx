@@ -74,6 +74,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
    * 落在别的窗口身上又不算标题栏时直接放弃，避免凭空多出一层重叠窗口。
    */
   const startTabDrag = (tabId: string) => (event: React.PointerEvent<HTMLButtonElement>) => {
+    // 只认左键：右键要留给标签菜单，起拖会把整屏遮住、菜单事件也落不到标签上。
+    if (event.button !== 0) return
     event.stopPropagation()
     // 按下即激活：拖动时整屏会盖一层 drag-overlay，click 事件落不到标签上，
     // 所以不能指望 onClick 来完成切换。
@@ -262,6 +264,11 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                 title={tab.title}
                 onPointerDown={startTabDrag(tab.id)}
                 onClick={() => shellRuntime.activateTab(tab.id)}
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  shellRuntime.openTabMenu(tab.id, event.clientX, event.clientY)
+                }}
               >
                 <span className="window-tab-title">{tab.title}</span>
                 <span className="window-kind">{tab.typeId}</span>

@@ -292,12 +292,22 @@ export function App(): ReactElement {
 
   useEffect(() => {
     if (phase !== 'ready') return
-    const off = sdk.onRequest('window.command', async (payload) => {
+    const offCommand = sdk.onRequest('window.command', async (payload) => {
       const commandId = (payload as { commandId?: string } | null)?.commandId
       if (commandId === 'editor.save') await save()
       return { ok: true }
     })
-    return off
+    // 组关闭时的「保存全部并关闭」走这里；dryRun 是能力探针，不落盘。
+    const offSave = sdk.onRequest('window.save', async (payload) => {
+      if ((payload as { dryRun?: boolean } | null)?.dryRun === true) return { supported: true }
+      const ok = await save()
+      if (!ok) throw new Error('保存失败')
+      return { saved: true }
+    })
+    return () => {
+      offCommand()
+      offSave()
+    }
   }, [phase, save])
 
   useEffect(() => {
