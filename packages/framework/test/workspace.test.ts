@@ -214,4 +214,24 @@ describe('workspace 持久化', () => {
     expect(checkSessionState({ a: 1 })).toEqual({ ok: true, value: { a: 1 } })
     expect(checkSessionState('x'.repeat(256 * 1024 + 1)).ok).toBe(false)
   })
+
+  it('预设跟工作区一起序列化，解析后原样回来', () => {
+    const groups = [group('g1', 1, [tab('w1')])]
+    const preset = {
+      id: 'p1',
+      name: '布局 1',
+      savedAt: new Date('2026-01-01T00:00:00.000Z').toISOString(),
+      focusedId: 'g1',
+      zCounter: 1,
+      groups: buildWorkspace(groups, 'g1', 1).groups,
+    }
+    const snapshot = buildWorkspace(groups, 'g1', 1, new Date('2026-01-01T00:00:00.000Z'), [preset])
+    const parsed = parseWorkspace(serializeWorkspace(snapshot))
+    expect(parsed.ok).toBe(true)
+    expect(parsed.workspace).toBeDefined()
+    const workspace = parsed.workspace!
+    expect(workspace.presets).toHaveLength(1)
+    expect(workspace.presets[0]).toMatchObject({ id: 'p1', name: '布局 1', focusedId: 'g1' })
+    expect(workspace.presets[0]!.groups[0]!.tabs.map((item) => item.id)).toEqual(['w1'])
+  })
 })

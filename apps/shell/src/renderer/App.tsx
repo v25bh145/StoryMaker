@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import { useStore } from 'zustand'
 import { ContextMenu } from './ContextMenu'
+import { PromptDialog } from './PromptDialog'
 import { WindowFrame } from './WindowFrame'
 import { shellRuntime, shellStore } from './shell'
 
@@ -88,6 +89,8 @@ export function App(): ReactElement {
       ) : null}
 
       <ContextMenu />
+
+      <PromptDialog />
 
       {toast ? (
         <button

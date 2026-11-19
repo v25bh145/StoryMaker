@@ -204,10 +204,22 @@ export function buildNativeMenu(
   for (const entry of windows.available) {
     newWindowItems.push({ id: `window.new:${entry.typeId}`, label: entry.label })
   }
-  const presetItems: NativeMenuItem[] =
-    presets.length > 0
-      ? presets.map((preset) => ({ id: `preset.apply:${preset.id}`, label: preset.label }))
-      : [{ label: '还没有保存的布局', enabled: false }]
+  const presetItems: NativeMenuItem[] = [{ id: 'preset.save', label: '保存当前布局…' }]
+  if (presets.length > 0) {
+    presetItems.push({ type: 'separator' })
+    for (const preset of presets) {
+      presetItems.push({
+        label: preset.label,
+        submenu: [
+          { id: `preset.apply:${preset.id}`, label: '应用此布局' },
+          { type: 'separator' },
+          { id: `preset.rename:${preset.id}`, label: '重命名…' },
+          { id: `preset.overwrite:${preset.id}`, label: '用当前布局覆盖' },
+          { id: `preset.delete:${preset.id}`, label: '删除' },
+        ],
+      })
+    }
+  }
 
   const windowMenu: NativeMenuItem[] = []
   if (newWindowItems.length > 0) {

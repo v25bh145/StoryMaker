@@ -28,6 +28,7 @@ import {
   type RegistrySnapshot,
   type RegistryWindowType,
   type DisplayState,
+  type LayoutPreset,
   type NativeMenuItem,
   type GroupRecord,
   type TabRecord,
@@ -122,6 +123,16 @@ export interface ShellState {
   drag: DragState | null
   guides: Guide[]
   warnings: string[]
+  /** 布局预设，跟工作区一起落盘。 */
+  presets: LayoutPreset[]
+  /** 需要用户输入文字的模态框（重命名预设用）。 */
+  prompt: PromptState | null
+}
+
+export interface PromptState {
+  title: string
+  label: string
+  value: string
 }
 
 const initialDesktop = (): { width: number; height: number } => ({
@@ -143,6 +154,8 @@ export const shellStore = createStore<ShellState>(() => ({
   drag: null,
   guides: [],
   warnings: [],
+  presets: [],
+  prompt: null,
 }))
 
 interface CreateWindowInput {
@@ -320,6 +333,20 @@ export class ShellRuntime {
       return { ok: true }
     })
     hub.handle('main', 'layout.snapshot', async () => this.snapshot())
+    hub.handle('main', 'layout.presets.list', async () => this.presets)
+    hub.handle('main', 'layout.presets.save', async () => this.savePreset())
+    hub.handle('main', 'layout.presets.apply', async (payload) => {
+      const { id } = (payload ?? {}) as { id?: string }
+      return { applied: id ? await this.applyPreset(id) : false }
+    })
+    hub.handle('main', 'layout.presets.rename', async (payload) => {
+      const { id, name } = (payload ?? {}) as { id?: string; name?: string }
+      return { renamed: Boolean(id && name && this.renamePreset(id, name)) }
+    })
+    hub.handle('main', 'layout.presets.delete', async (payload) => {
+      const { id } = (payload ?? {}) as { id?: string }
+      return { deleted: Boolean(id && this.deletePreset(id)) }
+    })
     hub.handle('main', 'command.execute', async (payload) => {
       const { commandId, args } = payload as { commandId: string; args?: Record<string, unknown> }
       await this.dispatchCommand(commandId, args)
@@ -650,7 +677,9 @@ export class ShellRuntime {
   }
 
   #restoreWorkspace(snapshot: WorkspaceSnapshot | null): boolean {
-    if (!snapshot || snapshot.groups.length === 0) return false
+    if (!snapshot) return false
+    if (snapshot.presets.length > 0) this.store.setState({ presets: snapshot.presets })
+    if (snapshot.groups.length === 0) return false
     const desktop = this.desktop()
     const sorted = [...snapshot.groups].sort((a, b) => a.z - b.z)
     let restored = 0
@@ -1524,6 +1553,7 @@ export class ShellRuntime {
           isPackaged: this.bootstrap.isPackaged,
         },
         this.#windowActions(),
+        this.presets.map((preset) => ({ id: preset.id, label: preset.name })),
       )
       this.menuTemplate = items
       window.host.setMenu(items)
@@ -1571,6 +1601,10 @@ export class ShellRuntime {
     // 找到已经在跑的窗口并把它提上来（单例类型打勾项就是这条路）。
     if (commandId.startsWith('window.new:')) {
       await this.createWindow({ typeId: commandId.slice('window.new:'.length) })
+      return
+    }
+    if (commandId.startsWith('preset.')) {
+      await this.#runPresetCommand(commandId)
       return
     }
     if (commandId.startsWith('window.show:')) {
@@ -1681,6 +1715,244 @@ export class ShellRuntime {
 
   /* ------------------------------ 持久化 ------------------------------ */
 
+  /* ------------------------------ 布局预设 ------------------------------ */
+
+  get presets(): LayoutPreset[] {
+    return this.store.getState().presets
+  }
+
+  /** 存一份当前布局，自动取名「布局 N」（N 取没被占用的最小序号）。 */
+  savePreset(): LayoutPreset {
+    const taken = new Set(this.presets.map((preset) => preset.name))
+    let index = 1
+    while (taken.has(`布局 ${index}`)) index += 1
+    const snap = this.snapshot()
+    const preset: LayoutPreset = {
+      id: crypto.randomUUID(),
+      name: `布局 ${index}`,
+      savedAt: new Date().toISOString(),
+      focusedId: snap.focusedId,
+      zCounter: snap.zCounter,
+      groups: snap.groups,
+    }
+    this.store.setState((state) => ({ presets: [...state.presets, preset] }))
+    this.scheduleMenuRebuild()
+    this.scheduleSave()
+    return preset
+  }
+
+  renamePreset(id: string, name: string): boolean {
+    const next = name.trim()
+    if (!next) return false
+    const preset = this.presets.find((item) => item.id === id)
+    if (!preset) return false
+    this.store.setState((state) => ({
+      presets: state.presets.map((item) => (item.id === id ? { ...item, name: next } : item)),
+    }))
+    this.scheduleMenuRebuild()
+    this.scheduleSave()
+    return true
+  }
+
+  /** 用当前窗口覆盖预设内容，名字与 id 不变。 */
+  overwritePreset(id: string): boolean {
+    if (!this.presets.some((item) => item.id === id)) return false
+    const snap = this.snapshot()
+    this.store.setState((state) => ({
+      presets: state.presets.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              savedAt: new Date().toISOString(),
+              focusedId: snap.focusedId,
+              zCounter: snap.zCounter,
+              groups: snap.groups,
+            }
+          : item,
+      ),
+    }))
+    this.scheduleMenuRebuild()
+    this.scheduleSave()
+    return true
+  }
+
+  deletePreset(id: string): boolean {
+    if (!this.presets.some((item) => item.id === id)) return false
+    this.store.setState((state) => ({ presets: state.presets.filter((item) => item.id !== id) }))
+    this.scheduleMenuRebuild()
+    this.scheduleSave()
+    return true
+  }
+
+  /** 应用预设前先确认：这会关掉当前所有窗口。 */
+  async applyPreset(id: string): Promise<boolean> {
+    const preset = this.presets.find((item) => item.id === id)
+    if (!preset) return false
+    const choice = await window.host.confirm({
+      title: '应用布局',
+      message: `用「${preset.name}」替换当前窗口？`,
+      detail: '当前打开的窗口会被关掉，没保存的修改不会保留。',
+      buttons: ['取消', '应用'],
+      cancelId: 0,
+      defaultId: 1,
+    })
+    if (choice !== 1) return false
+    this.#replaceWithPreset(preset)
+    return true
+  }
+
+  /**
+   * 用预设重建全部窗口。
+   *
+   * id 一律重新分配：预设里的组/标签 id 可能和当前窗口撞车，直接沿用会让
+   * 端点注册和 React 的 key 都乱掉。几何、叠放、标签顺序与活跃标签照抄。
+   */
+  #replaceWithPreset(preset: LayoutPreset): void {
+    const before = this.store.getState()
+    for (const tabId of Object.keys(before.tabs)) {
+      this.hub.unregisterEndpoint(`win:${tabId}`)
+      this.#frames.delete(tabId)
+      this.#initSent.delete(tabId)
+      this.#loaded.delete(tabId)
+      this.#broadcastWindowEvent('window.closed', before.tabs[tabId]!)
+    }
+    this.store.setState({ groups: {}, tabs: {}, focusedId: null, drag: null, guides: [] })
+    this.#seq = 0
+    this.#gseq = 0
+    this.#z = 0
+
+    const desktop = this.desktop()
+    const groupMap = new Map<string, string>()
+    for (const persisted of [...preset.groups].sort((a, b) => a.z - b.z)) {
+      const tabs: TabView[] = []
+      for (const persistedTab of persisted.tabs) {
+        const type = this.#typeMap.get(persistedTab.typeId)
+        if (!type || type.pluginId !== persistedTab.pluginId) continue
+        if (!this.#pluginEnabled(persistedTab.pluginId)) continue
+        tabs.push(
+          this.#insertTab({
+            id: `w${++this.#seq}`,
+            typeId: type.id,
+            pluginId: persistedTab.pluginId,
+            title: persistedTab.title || type.title,
+            dedupeKey: persistedTab.dedupeKey ?? undefined,
+            sessionState: persistedTab.sessionState ?? null,
+            minSize: type.minSize ?? MIN_WINDOW_SIZE,
+            resizable: type.resizable !== false,
+            context: {},
+          }),
+        )
+      }
+      if (tabs.length === 0) continue
+      const minSize = tabs.reduce(
+        (size, tab) => ({
+          width: Math.max(size.width, tab.minSize.width),
+          height: Math.max(size.height, tab.minSize.height),
+        }),
+        MIN_WINDOW_SIZE,
+      )
+      const maximized = persisted.displayState === 'maximized'
+      const base = persisted.geometry
+      const geometry = maximized
+        ? maximizedRect(desktop, MAXIMIZE_INSET)
+        : clampRect(base, desktop, minSize)
+      const groupId = `g${++this.#gseq}`
+      groupMap.set(persisted.id, groupId)
+      const group: GroupView = {
+        id: groupId,
+        geometry,
+        displayState: maximized ? 'maximized' : 'normal',
+        z: persisted.z,
+        restoreGeometry: maximized ? persisted.restoreGeometry ?? base : undefined,
+        activeTabId: tabs.some((tab) => tab.id === persisted.activeTabId)
+          ? tabs.find((tab) => tab.id === persisted.activeTabId)!.id
+          : tabs[0]!.id,
+        tabIds: tabs.map((tab) => tab.id),
+      }
+      this.store.setState((state) => {
+        const nextTabs = { ...state.tabs }
+        for (const tab of tabs) nextTabs[tab.id] = { ...nextTabs[tab.id]!, groupId }
+        return { groups: { ...state.groups, [groupId]: group }, tabs: nextTabs }
+      })
+      this.#z = Math.max(this.#z, persisted.z)
+    }
+
+    this.#z = Math.max(this.#z, preset.zCounter)
+    this.store.setState({ zCounter: this.#z })
+    const focused = preset.focusedId ? groupMap.get(preset.focusedId) : undefined
+    const target = focused ?? Object.values(this.store.getState().groups).sort((a, b) => b.z - a.z)[0]?.id
+    if (target) this.focusWindow(target, { raise: false, silent: true })
+    this.scheduleMenuRebuild()
+    this.scheduleSave()
+    this.#mirrorWindows()
+  }
+
+  async #runPresetCommand(commandId: string): Promise<void> {
+    if (commandId === 'preset.save') {
+      const preset = this.savePreset()
+      this.toast('info', `已保存「${preset.name}」`)
+      return
+    }
+    const [action, id] = (() => {
+      const rest = commandId.slice('preset.'.length)
+      const colon = rest.indexOf(':')
+      return colon < 0 ? [rest, ''] : [rest.slice(0, colon), rest.slice(colon + 1)]
+    })() as [string, string]
+    const preset = this.presets.find((item) => item.id === id)
+    if (!preset) return
+    if (action === 'apply') {
+      await this.applyPreset(id)
+      return
+    }
+    if (action === 'rename') {
+      const name = await this.askPrompt({
+        title: '重命名布局',
+        label: '布局名称',
+        value: preset.name,
+      })
+      if (name && this.renamePreset(id, name)) this.toast('info', `已改名为「${name.trim()}」`)
+      return
+    }
+    if (action === 'overwrite') {
+      this.overwritePreset(id)
+      this.toast('info', `「${preset.name}」已更新为当前布局`)
+      return
+    }
+    if (action === 'delete') {
+      const choice = await window.host.confirm({
+        title: '删除布局',
+        message: `删除「${preset.name}」？`,
+        detail: '当前窗口不会受影响。',
+        buttons: ['取消', '删除'],
+        cancelId: 0,
+        defaultId: 1,
+      })
+      if (choice === 1) {
+        this.deletePreset(id)
+        this.toast('info', `已删除「${preset.name}」`)
+      }
+    }
+  }
+
+  /* ------------------------------- 输入弹窗 ------------------------------- */
+
+  #promptResolve: ((value: string | null) => void) | null = null
+
+  askPrompt(options: PromptState): Promise<string | null> {
+    this.#promptResolve?.(null)
+    return new Promise((resolve) => {
+      this.#promptResolve = resolve
+      this.store.setState({ prompt: options })
+    })
+  }
+
+  resolvePrompt(value: string | null): void {
+    const resolve = this.#promptResolve
+    this.#promptResolve = null
+    this.store.setState({ prompt: null })
+    resolve?.(value)
+  }
+
   snapshot(): WorkspaceSnapshot {
     const { groups, tabs, focusedId } = this.store.getState()
     const records: GroupRecord[] = Object.values(groups)
@@ -1707,7 +1979,7 @@ export class ShellRuntime {
             context: tab.context,
           })),
       }))
-    return buildWorkspace(records, focusedId, this.#z)
+    return buildWorkspace(records, focusedId, this.#z, new Date(), this.presets)
   }
 
   scheduleSave(): void {

@@ -90,6 +90,7 @@ export function buildWorkspace(
   focusedId: string | null,
   zCounter: number,
   savedAt: Date = new Date(),
+  presets: LayoutPreset[] = [],
 ): WorkspaceSnapshot {
   const persisted = [...groups].sort((a, b) => a.z - b.z).map(toPersistedGroup)
   return {
@@ -98,7 +99,7 @@ export function buildWorkspace(
     zCounter,
     focusedId: persisted.some((group) => group.id === focusedId) ? focusedId : null,
     groups: persisted,
-    presets: [],
+    presets,
   }
 }
 
