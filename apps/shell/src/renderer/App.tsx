@@ -43,7 +43,10 @@ export function App(): ReactElement {
     )
   }
 
-  const ordered = Object.values(windows).sort((a, b) => a.z - b.z)
+  // 顺序必须稳定：按 z 重排会让 React 移动 DOM 节点，而 iframe 一旦被移动
+  // （哪怕只是同一父节点内 insertBefore）就会重新加载文档，插件界面整屏闪一下。
+  // 叠放顺序由 zIndex 决定，不依赖 DOM 顺序。
+  const ordered = Object.values(windows)
 
   return (
     <div
