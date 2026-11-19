@@ -939,6 +939,7 @@ export class ShellRuntime {
     const builtin = new Set([
       'app.quit',
       'app.closeFocusedWindow',
+      'app.openFolderWindow',
       'app.maximizeFocusedWindow',
       'app.plugins',
       'app.about',
@@ -982,6 +983,17 @@ export class ShellRuntime {
       case 'app.closeFocusedWindow':
         if (focused) await this.closeWindow(focused.id)
         return
+      case 'app.openFolderWindow': {
+        const existing = Object.values(this.store.getState().windows).find(
+          (view) => view.typeId === 'folder',
+        )
+        if (existing) this.focusWindow(existing.id)
+        else {
+          const { id } = await this.createWindow({ typeId: 'folder' })
+          this.focusWindow(id)
+        }
+        return
+      }
       case 'app.maximizeFocusedWindow':
         this.toggleMaximize(focused?.id ?? null)
         return

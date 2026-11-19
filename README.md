@@ -33,6 +33,10 @@ pnpm start            # 启动应用
 | `pnpm run test:smoke` | 启动 Electron 跑冒烟流程，输出 `SMOKE_OK` 才算通过 |
 | `pnpm run verify` | typecheck → test → build → smoke |
 
+> 没有 HMR：改完源码要 `pnpm run build`，再把应用**完全退出**（⌘Q）重新 `pnpm start`。只关窗口不会重载主进程和渲染层。
+>
+> 文件夹窗口关掉后，可以从菜单「窗口 → 文件夹窗口」（⌘⇧F）重新打开，不必重启应用。
+
 ## 结构
 
 ```text

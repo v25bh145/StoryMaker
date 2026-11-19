@@ -170,7 +170,10 @@ export function buildNativeMenu(
   const windowItems = toItems(contributions('window'))
   const pluginWindowItems = windowItems.filter(
     (item) =>
-      item.id !== 'app.closeFocusedWindow' && item.id !== 'app.maximizeFocusedWindow' && item.id !== 'app.plugins',
+      item.id !== 'app.closeFocusedWindow' &&
+      item.id !== 'app.maximizeFocusedWindow' &&
+      item.id !== 'app.openFolderWindow' &&
+      item.id !== 'app.plugins',
   )
   const windowMenu: NativeMenuItem[] = [
     builtin('app.closeFocusedWindow', '关闭窗口', 'CmdOrCtrl+W', focused),
@@ -180,6 +183,7 @@ export function buildNativeMenu(
       'CmdOrCtrl+Alt+M',
       focused,
     ),
+    builtin('app.openFolderWindow', '文件夹窗口', 'CmdOrCtrl+Shift+F', true),
   ]
   if (pluginWindowItems.length > 0) {
     windowMenu.push({ type: 'separator' }, ...pluginWindowItems)
