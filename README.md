@@ -1,0 +1,73 @@
+# StoryMaker
+
+一个用 Electron 写的前端框架：窗口、顶部菜单、右键菜单都是**注册式**的，扩展以**插件包**的形式在运行时安装；窗口在桌面画布上自由摆放，布局与每个窗口的会话状态自动保存、下次原样恢复；窗口之间只通过一条**内存总线**通信，控制面的地址是 `main`。
+
+> **状态：v1 已实现。** 单元测试、类型检查、构建与 Electron 冒烟测试均可通过。设计与决策记录仍然在 `SPEC.md` 与 `docs/adr/` 里，代码是照着它们写的。
+
+## 快速开始
+
+需要 Node ≥ 20、pnpm，以及能运行 Electron 的桌面环境。
+
+```bash
+pnpm install          # 安装依赖（Electron 二进制由 postinstall 下载）
+pnpm run build        # 构建 main/preload、渲染层、插件 UI
+pnpm start            # 启动应用
+```
+
+首次启动会自动打开一个文件夹窗口。在文件夹窗口里点「添加文件夹」把目录加进树，点文本文件就会在编辑窗口里打开它。
+
+## 命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `pnpm start` | 启动应用（需先 build） |
+| `pnpm run build` | 依次构建 main/preload、shell 渲染层、插件 UI |
+| `pnpm test` | Vitest 单元测试（总线、when、几何、注册表、workspace、文本判定） |
+| `pnpm run typecheck` | `tsc --noEmit` |
+| `pnpm run test:smoke` | 启动 Electron 跑冒烟流程，输出 `SMOKE_OK` 才算通过 |
+| `pnpm run verify` | typecheck → test → build → smoke |
+
+## 结构
+
+```text
+apps/shell/                 # 主窗口：Electron main/preload + React 渲染层（桌面、窗口管理器、总线中枢、右键菜单）
+packages/framework/         # 窗口模型、总线、when、几何、注册表、workspace（无 React）
+packages/plugin-sdk/        # 插件 UI 侧客户端（握手、bus、state、menu、onBeforeClose）
+packages/manifest/          # manifest 类型、校验、semver、常量
+plugins/folder/             # 内置：文件夹窗口（main.js + ui/）
+plugins/editor/             # 内置：编辑窗口（CodeMirror 6）
+scripts/                    # build-main.mjs、build-plugins.mjs、smoke.mjs
+docs/adr/                   # 架构决策记录
+```
+
+插件在运行时从 `<userData>/plugins/<id>/` 加载；开发模式下也会扫描仓库的 `plugins/`，并支持 `--plugin-dir=<path>` 与 `STORYMAKER_PLUGIN_DIR`。每个插件包包含 `manifest.json`、`main.js`（主进程侧，可用完整 Node）和构建后的 UI 入口。
+
+## 与 SPEC 的一处偏离
+
+SPEC §5 里插件的 UI 入口写在包根目录（`index.html`），本实现把它放在 `dist/index.html`，manifest 的 `entry` 写成 `dist/index.html`。原因是 UI 源码在 `ui/`、构建产物在 `dist/`，如果产物直接写到包根目录，会覆盖源码的 `index.html`。协议与沙箱行为不变。
+
+## 文档
+
+| 文件 | 内容 |
+| --- | --- |
+| [SPEC.md](SPEC.md) | 完整设计：架构、总线协议、manifest、窗口模型、持久化、菜单、内置插件、安全、测试、里程碑、风险 |
+| [CONTEXT.md](CONTEXT.md) | 术语表与六条不变量。**先读这个**，它定义了后面所有文档里每个词的意思 |
+
+## 决策记录
+
+| ADR | 决策 |
+| --- | --- |
+| [0001](docs/adr/0001-in-app-window-system.md) | 窗口是应用内对象，不是原生多窗口 |
+| [0002](docs/adr/0002-desktop-is-the-main-window.md) | 主窗口就是桌面，控制面住在 shell |
+| [0003](docs/adr/0003-floating-layout-with-snapping.md) | 自由浮动 + 8px 吸附，布局只存几何 |
+| [0004](docs/adr/0004-minimal-window-chrome.md) | 只有关闭与最大化，没有最小化与任务栏 |
+| [0005](docs/adr/0005-runtime-plugins-trust-on-install.md) | 插件运行时安装，主进程模块拿完整 Node，安装即信任 |
+| [0006](docs/adr/0006-in-memory-bus-with-readiness-buffer.md) | 总线在内存里：事件 + RPC + 就绪缓冲，不持久化 |
+| [0007](docs/adr/0007-auto-session-restore-opaque-state.md) | 自动会话恢复，插件状态不透明，不存草稿 |
+| [0008](docs/adr/0008-native-top-menu-dom-context-menu.md) | 顶部菜单原生，右键菜单自绘 |
+| [0009](docs/adr/0009-builtin-plugin-scope.md) | 内置插件做到「顺手可用」，不做 IDE |
+| [0010](docs/adr/0010-tech-stack.md) | 技术栈与包结构 |
+
+## 不做的事
+
+原生多窗口、停靠布局、命名工作区、草稿持久化、插件沙箱、代码签名、多标签编辑器、全局搜索、终端、云同步。每一条在 `SPEC.md` §1.2 与对应 ADR 里都给了理由。

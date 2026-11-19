@@ -1,0 +1,7 @@
+{
+  "name": "@storymaker/plugin-folder",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "内置：文件夹窗口"
+}

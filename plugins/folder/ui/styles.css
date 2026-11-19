@@ -1,0 +1,281 @@
+:root {
+  color-scheme: light;
+  --ink: #232a38;
+  --muted: #7b8496;
+  --line: #e6e9f0;
+  --accent: #3a6df0;
+  --accent-soft: rgba(58, 109, 240, 0.12);
+  --row: 24px;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 12.5px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: #fff;
+  color: var(--ink);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.folder-app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  background: #fbfcfe;
+  flex: none;
+}
+
+.tool-button {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: #3b4658;
+  font-size: 12px;
+  cursor: default;
+}
+
+.tool-button:hover {
+  background: #f2f5fb;
+}
+
+.tool-button.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.tool-button.primary:hover {
+  background: #2f5fe0;
+}
+
+.tool-button.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.toolbar-spacer {
+  flex: 1;
+}
+
+.toolbar-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 12px;
+  outline: none;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--row);
+  padding-right: 8px;
+  cursor: default;
+  white-space: nowrap;
+  border-radius: 4px;
+  margin: 0 4px;
+}
+
+.tree-row:hover {
+  background: #f4f6fa;
+}
+
+.tree-row.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(58, 109, 240, 0.28);
+}
+
+.tree-row.broken .entry-name {
+  color: #b0484d;
+}
+
+.tree-row.root {
+  font-weight: 600;
+}
+
+.chevron {
+  width: 12px;
+  flex: none;
+  color: #9aa3b4;
+  font-size: 10px;
+  transition: transform 0.12s ease;
+}
+
+.chevron.open {
+  transform: rotate(90deg);
+}
+
+.chevron.leaf {
+  transform: none;
+}
+
+.entry-icon {
+  font-size: 12.5px;
+  line-height: 1;
+  flex: none;
+}
+
+.entry-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.entry-tag {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #eceff5;
+  color: #8a93a6;
+  font-size: 9.5px;
+}
+
+.row-close {
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #98a1b3;
+  font-size: 13px;
+  line-height: 1;
+  cursor: default;
+  visibility: hidden;
+}
+
+.tree-row:hover .row-close {
+  visibility: visible;
+}
+
+.row-close:hover {
+  background: #e7ebf2;
+  color: #3b4658;
+}
+
+.rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
+}
+
+.tree-hint {
+  height: 22px;
+  line-height: 22px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 56px 24px 0;
+  text-align: center;
+}
+
+.empty-mark {
+  font-size: 30px;
+  opacity: 0.7;
+}
+
+.empty-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.empty-hint {
+  max-width: 240px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 24px;
+  padding: 0 10px;
+  border-top: 1px solid var(--line);
+  background: #fbfcfe;
+  color: var(--muted);
+  font-size: 10.5px;
+  flex: none;
+}
+
+.status-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.status-hint {
+  flex: none;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%);
+  max-width: 86%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(35, 42, 56, 0.92);
+  color: #fff;
+  font-size: 11.5px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.fatal {
+  padding: 20px;
+  color: #b0484d;
+  font-size: 12px;
+  white-space: pre-wrap;
+  user-select: text;
+}

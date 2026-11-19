@@ -1,0 +1,366 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell, type MenuItemConstructorOptions } from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
+import {
+  BEFORE_CLOSE_TIMEOUT_MS,
+  FRAMEWORK_VERSION,
+  type DialogConfirmOptions,
+  type Envelope,
+  type NativeMenuItem,
+  type WindowInfo,
+  type WorkspaceSnapshot,
+} from '@storymaker/manifest'
+import { CHANNELS, type BootstrapResult, type MessageOptions } from '../shared/protocol'
+import { PluginHost } from './plugins'
+import { WorkspaceStore } from './workspace-store'
+
+const SMOKE = process.env.STORYMAKER_SMOKE === '1'
+if (SMOKE) app.disableHardwareAcceleration()
+
+let mainWindow: BrowserWindow | null = null
+let pluginHost: PluginHost | null = null
+let workspaceStore: WorkspaceStore | null = null
+let bootstrapResult: BootstrapResult | null = null
+let latestSnapshot: WorkspaceSnapshot | null = null
+let quitting = false
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'plugin',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+])
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+const PLUGIN_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'none'",
+].join('; ')
+
+const log = (...args: unknown[]): void => {
+  console.log('[storymaker]', ...args)
+}
+
+const devPluginDirs = (): string[] => {
+  const dirs: string[] = []
+  if (!app.isPackaged) {
+    const repoRoot = path.resolve(app.getAppPath(), '..', '..')
+    const repoPlugins = path.join(repoRoot, 'plugins')
+    if (fs.existsSync(repoPlugins)) dirs.push(repoPlugins)
+  }
+  for (const arg of process.argv) {
+    if (arg.startsWith('--plugin-dir=')) dirs.push(path.resolve(arg.slice('--plugin-dir='.length)))
+  }
+  const fromEnv = process.env.STORYMAKER_PLUGIN_DIR
+  if (fromEnv) {
+    for (const part of fromEnv.split(path.delimiter)) {
+      if (part.trim()) dirs.push(path.resolve(part))
+    }
+  }
+  return dirs
+}
+
+const readBootstrap = (): BootstrapResult => {
+  if (bootstrapResult) return bootstrapResult
+  const store = workspaceStore!
+  const read = store.read()
+  const plugins = pluginHost!.result
+  bootstrapResult = {
+    bootstrap: {
+      frameworkVersion: FRAMEWORK_VERSION,
+      registry: plugins.registry,
+      workspace: read.workspace,
+      plugins: plugins.plugins,
+      paths: {
+        userData: app.getPath('userData'),
+        plugins: path.join(app.getPath('userData'), 'plugins'),
+        repoPlugins: path.resolve(app.getAppPath(), '..', '..', 'plugins'),
+      },
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+    },
+    warnings: [...plugins.warnings, ...read.warnings],
+  }
+  return bootstrapResult
+}
+
+const registerPluginProtocol = (): void => {
+  protocol.handle('plugin', async (request) => {
+    const url = new URL(request.url)
+    const pluginId = url.hostname
+    const dir = pluginHost?.dirOf(pluginId)
+    if (!dir) return new Response(`plugin ${pluginId} 不存在`, { status: 404 })
+
+    let relative = decodeURIComponent(url.pathname)
+    if (!relative || relative === '/') {
+      const types = pluginHost?.result.registry.windowTypes.filter((type) => type.pluginId === pluginId) ?? []
+      relative = `/${types[0]?.entry ?? 'index.html'}`
+    }
+
+    const root = path.resolve(dir)
+    const abs = path.resolve(root, `.${relative}`)
+    if (abs !== root && !abs.startsWith(`${root}${path.sep}`)) {
+      return new Response('路径越界', { status: 403 })
+    }
+
+    try {
+      const data = await fs.promises.readFile(abs)
+      const headers: Record<string, string> = {
+        'content-type': MIME[path.extname(abs).toLowerCase()] ?? 'application/octet-stream',
+        'content-security-policy': PLUGIN_CSP,
+        'cache-control': 'no-cache',
+      }
+      return new Response(data, { status: 200, headers })
+    } catch {
+      return new Response(`找不到 ${relative}`, { status: 404 })
+    }
+  })
+}
+
+const toMenuItem = (item: NativeMenuItem): MenuItemConstructorOptions => {
+  const options: MenuItemConstructorOptions = {
+    label: item.label,
+    enabled: item.enabled ?? true,
+    accelerator: item.accelerator,
+    type: item.type === 'submenu' ? 'submenu' : (item.type ?? 'normal'),
+    role: item.role as MenuItemConstructorOptions['role'],
+  }
+  const id = item.command ?? item.id
+  if (id) options.id = id
+  if (item.submenu) options.submenu = item.submenu.map(toMenuItem)
+  if (!item.role && id && item.type !== 'separator') {
+    options.click = () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(CHANNELS.menuCommand, id)
+      }
+    }
+  }
+  return options
+}
+
+const applyMenu = (items: NativeMenuItem[]): void => {
+  const template = items.map(toMenuItem)
+  Menu.setApplicationMenu(template.length > 0 ? Menu.buildFromTemplate(template) : null)
+}
+
+const createMainWindow = (): BrowserWindow => {
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 900,
+    minHeight: 600,
+    title: 'StoryMaker',
+    backgroundColor: '#e9edf3',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'index.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
+    },
+  })
+
+  window.once('ready-to-show', () => window.show())
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event, url) => {
+    const current = window.webContents.getURL()
+    if (url !== current) event.preventDefault()
+  })
+  window.webContents.on('console-message', (_event, level, message, line, source) => {
+    if (SMOKE || level >= 2) log(`renderer[${level}] ${message} (${source}:${line})`)
+  })
+  window.webContents.on('did-fail-load', (_event, code, description, url) => {
+    log(`页面加载失败 ${code} ${description} ${url}`)
+  })
+  window.webContents.on('render-process-gone', (_event, details) => {
+    log(`渲染进程退出：${details.reason} (${details.exitCode})`)
+  })
+  window.webContents.on('preload-error', (_event, preloadPath, error) => {
+    log(`preload 失败 ${preloadPath}: ${error.message}`)
+  })
+
+  const target = path.join(__dirname, '..', 'renderer', 'index.html')
+  void window
+    .loadFile(target, SMOKE ? { query: { smoke: '1' } } : undefined)
+    .catch((error) => log('渲染层加载失败', error))
+  return window
+}
+
+const showMessageBox = (
+  parent: BrowserWindow | undefined,
+  options: Electron.MessageBoxOptions,
+): Promise<Electron.MessageBoxReturnValue> =>
+  parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)
+
+const registerIpc = (): void => {
+  ipcMain.handle(CHANNELS.bootstrap, () => readBootstrap())
+
+  ipcMain.handle(CHANNELS.workspaceSave, (_event, snapshot: WorkspaceSnapshot) => {
+    latestSnapshot = snapshot
+    return workspaceStore!.write(snapshot)
+  })
+
+  ipcMain.handle(CHANNELS.dialogConfirm, async (_event, options: DialogConfirmOptions) => {
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const result = await showMessageBox(parent, {
+      type: 'question',
+      title: options.title,
+      message: options.message,
+      detail: options.detail,
+      buttons: options.buttons,
+      cancelId: options.cancelId,
+      defaultId: options.defaultId,
+      noLink: true,
+    })
+    return result.response
+  })
+
+  ipcMain.handle(CHANNELS.dialogMessage, async (_event, options: MessageOptions) => {
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    await showMessageBox(parent, {
+      type: options.type ?? 'info',
+      title: options.title,
+      message: options.message,
+      buttons: ['好'],
+      noLink: true,
+    })
+  })
+
+  ipcMain.handle(CHANNELS.openFolder, async (_event, options?: { defaultPath?: string }) => {
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const result = parent
+      ? await dialog.showOpenDialog(parent, {
+          title: '添加文件夹',
+          properties: ['openDirectory', 'multiSelections'],
+          defaultPath: options?.defaultPath,
+        })
+      : await dialog.showOpenDialog({
+          title: '添加文件夹',
+          properties: ['openDirectory', 'multiSelections'],
+          defaultPath: options?.defaultPath,
+        })
+    return result.canceled ? [] : result.filePaths
+  })
+
+  ipcMain.handle(CHANNELS.reveal, (_event, targetPath: string) => {
+    shell.showItemInFolder(targetPath)
+  })
+
+  ipcMain.handle(CHANNELS.fsTrash, async (_event, targetPath: string) => {
+    await shell.trashItem(targetPath)
+  })
+
+  ipcMain.on(CHANNELS.menuSet, (_event, items: NativeMenuItem[]) => {
+    if (Array.isArray(items)) applyMenu(items)
+  })
+
+  ipcMain.on(CHANNELS.pluginBus, (_event, envelope: Envelope) => {
+    pluginHost?.handleFromRenderer(envelope)
+  })
+
+  ipcMain.on(CHANNELS.windowsUpdate, (_event, windows: WindowInfo[]) => {
+    if (Array.isArray(windows)) pluginHost?.setWindows(windows)
+  })
+
+  ipcMain.on(CHANNELS.quit, () => app.quit())
+
+  ipcMain.on(CHANNELS.flushDone, () => {
+    flushResolve?.()
+  })
+}
+
+let flushResolve: (() => void) | null = null
+
+app.whenReady().then(async () => {
+  workspaceStore = new WorkspaceStore(app.getPath('userData'))
+  pluginHost = new PluginHost({
+    devPluginDirs: devPluginDirs(),
+    userDataDir: app.getPath('userData'),
+    sendToRenderer: (envelope) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(CHANNELS.pluginBus, envelope)
+    },
+    log,
+  })
+
+  pluginHost.load()
+  await pluginHost.activate()
+  registerPluginProtocol()
+  registerIpc()
+  mainWindow = createMainWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) mainWindow = createMainWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  app.quit()
+})
+
+app.on('before-quit', (event) => {
+  if (quitting) return
+  event.preventDefault()
+  quitting = true
+
+  const win = mainWindow
+  if (!win || win.isDestroyed()) {
+    app.exit(0)
+    return
+  }
+
+  let finished = false
+  const finish = (): void => {
+    if (finished) return
+    finished = true
+    flushResolve = null
+    void pluginHost?.dispose()
+    app.exit(0)
+  }
+  flushResolve = finish
+  win.webContents.send(CHANNELS.flush)
+  setTimeout(finish, BEFORE_CLOSE_TIMEOUT_MS)
+})
+
+app.on('will-quit', () => {
+  pluginHost?.dispose().catch((error) => log('插件清理失败', error))
+})
+
+process.on('uncaughtException', (error) => {
+  log('未捕获异常：', error)
+})
+
+if (SMOKE) {
+  ipcMain.on(CHANNELS.smoke, (_event, line: string) => {
+    console.log(line)
+  })
+  ipcMain.on('host:smoke:done', () => {
+    setTimeout(() => app.exit(0), 150)
+  })
+}
+
+export { latestSnapshot }

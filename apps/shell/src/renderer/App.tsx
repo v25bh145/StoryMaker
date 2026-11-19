@@ -1,0 +1,95 @@
+import { useCallback } from 'react'
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
+import { useStore } from 'zustand'
+import { ContextMenu } from './ContextMenu'
+import { WindowFrame } from './WindowFrame'
+import { shellRuntime, shellStore } from './shell'
+
+export function App(): ReactElement {
+  const phase = useStore(shellStore, (state) => state.phase)
+  const error = useStore(shellStore, (state) => state.error)
+  const windows = useStore(shellStore, (state) => state.windows)
+  const guides = useStore(shellStore, (state) => state.guides)
+  const drag = useStore(shellStore, (state) => state.drag)
+  const toast = useStore(shellStore, (state) => state.toast)
+  const warnings = useStore(shellStore, (state) => state.warnings)
+
+  const onDesktopPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) shellRuntime.clearFocus()
+  }, [])
+
+  const onDesktopContextMenu = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
+    event.preventDefault()
+    shellRuntime.openContextMenu(null, 'desktop', event.clientX, event.clientY)
+  }, [])
+
+  if (phase === 'loading') {
+    return (
+      <div className="splash">
+        <div className="splash-mark">▦</div>
+        <div className="splash-title">StoryMaker</div>
+        <div className="splash-hint">正在装载插件…</div>
+      </div>
+    )
+  }
+
+  if (phase === 'error') {
+    return (
+      <div className="splash">
+        <div className="splash-title">启动失败</div>
+        <pre className="fatal-detail">{error}</pre>
+      </div>
+    )
+  }
+
+  const ordered = Object.values(windows).sort((a, b) => a.z - b.z)
+
+  return (
+    <div
+      className="desktop"
+      onPointerDown={onDesktopPointerDown}
+      onContextMenu={onDesktopContextMenu}
+    >
+      {ordered.map((view) => (
+        <WindowFrame key={view.id} view={view} />
+      ))}
+
+      {guides.map((guide, index) =>
+        guide.axis === 'x' ? (
+          <div
+            key={`x-${index}-${guide.position}`}
+            className="snap-guide snap-guide-x"
+            style={{ left: guide.position }}
+          />
+        ) : (
+          <div
+            key={`y-${index}-${guide.position}`}
+            className="snap-guide snap-guide-y"
+            style={{ top: guide.position }}
+          />
+        ),
+      )}
+
+      {drag ? <div className="drag-overlay" /> : null}
+
+      {warnings.length > 0 ? (
+        <div className="warning-strip" title={warnings.join('\n')}>
+          {warnings.length} 条插件警告
+        </div>
+      ) : null}
+
+      <ContextMenu />
+
+      {toast ? (
+        <button
+          type="button"
+          className={toast.kind === 'error' ? 'toast toast-error' : 'toast'}
+          onClick={() => shellRuntime.dismissToast()}
+        >
+          {toast.message}
+        </button>
+      ) : null}
+    </div>
+  )
+}

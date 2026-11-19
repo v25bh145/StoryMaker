@@ -1,0 +1,232 @@
+'use strict'
+
+/**
+ * 文件夹插件主进程模块。
+ * 只做文件系统能力：读目录、建/删/改名、监听变化；界面状态由 UI 侧保存。
+ */
+
+const fs = require('node:fs')
+const fsp = fs.promises
+const path = require('node:path')
+const chokidar = require('chokidar')
+
+const SKIP_SEGMENTS = new Set(['.git', 'node_modules', '.DS_Store', '.Trash'])
+const MAX_ENTRIES = 2000
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'json', 'jsonc', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx',
+  'css', 'scss', 'less', 'html', 'htm', 'xml', 'svg', 'yml', 'yaml', 'toml', 'ini',
+  'py', 'rb', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'php',
+  'sh', 'bash', 'zsh', 'fish', 'sql', 'graphql', 'vue', 'svelte', 'gitignore',
+  'env', 'lock', 'log', 'csv', 'tsv',
+])
+
+const fail = (code, message) => Object.assign(new Error(message), { code })
+
+const isSkipped = (target) => String(target).split(path.sep).some((segment) => SKIP_SEGMENTS.has(segment))
+
+const entryKind = async (fullPath, dirent) => {
+  if (dirent.isDirectory()) return 'directory'
+  if (dirent.isFile()) return 'file'
+  if (dirent.isSymbolicLink()) {
+    try {
+      const stat = await fsp.stat(fullPath)
+      return stat.isDirectory() ? 'directory' : 'file'
+    } catch {
+      return 'broken'
+    }
+  }
+  return 'other'
+}
+
+const assertName = (name) => {
+  const value = String(name ?? '').trim()
+  if (!value || value === '.' || value === '..') throw fail('E_INVALID', '名称不能为空')
+  if (value.includes('/') || value.includes('\\')) throw fail('E_INVALID', '名称不能包含路径分隔符')
+  if (value.includes('\0')) throw fail('E_INVALID', '名称不合法')
+  return value
+}
+
+module.exports = {
+  activate(ctx) {
+    /** @type {Map<string, import('chokidar').FSWatcher>} */
+    const watchers = new Map()
+
+    const broadcast = (topic, payload) => {
+      const windows = ctx.windows.list()
+      for (const window of windows) ctx.bus.emit(`win:${window.id}`, topic, payload)
+    }
+
+    const watchRoot = (root) => {
+      if (!root || watchers.has(root)) return
+      const watcher = chokidar.watch(root, {
+        ignoreInitial: true,
+        depth: 24,
+        ignored: (target) => isSkipped(target),
+        awaitWriteFinish: { stabilityThreshold: 120, pollInterval: 60 },
+      })
+      watcher.on('all', (event, changed) => {
+        broadcast('folder.changed', { root, event, path: changed })
+      })
+      watcher.on('error', (error) => {
+        ctx.log(`监听 ${root} 失败：${error.message}`)
+      })
+      watchers.set(root, watcher)
+    }
+
+    const stopWatching = async (root) => {
+      const watcher = watchers.get(root)
+      if (!watcher) return
+      watchers.delete(root)
+      await watcher.close()
+    }
+
+    const readDir = async (payload) => {
+      const target = String(payload && payload.path ? payload.path : '')
+      if (!target) throw fail('E_INVALID', '缺少 path')
+      const showHidden = payload && payload.showHidden === true
+      let dirents
+      try {
+        dirents = await fsp.readdir(target, { withFileTypes: true })
+      } catch (error) {
+        throw fail('E_IO', `读取目录失败：${error.message}`)
+      }
+      const visible = dirents.filter((dirent) => showHidden || !dirent.name.startsWith('.'))
+      const entries = []
+      for (const dirent of visible.slice(0, MAX_ENTRIES)) {
+        const full = path.join(target, dirent.name)
+        const entry = { name: dirent.name, path: full, kind: await entryKind(full, dirent) }
+        if (entry.kind === 'file') {
+          try {
+            const stat = await fsp.stat(full)
+            entry.size = stat.size
+            entry.mtimeMs = stat.mtimeMs
+          } catch {
+            entry.kind = 'broken'
+          }
+        }
+        entry.text = entry.kind === 'file' && TEXT_EXTENSIONS.has(path.extname(dirent.name).slice(1).toLowerCase())
+        entries.push(entry)
+      }
+      entries.sort((a, b) => {
+        const rank = (entry) => (entry.kind === 'directory' ? 0 : 1)
+        const byRank = rank(a) - rank(b)
+        return byRank !== 0 ? byRank : a.name.localeCompare(b.name, 'zh-Hans-CN')
+      })
+      return entries
+    }
+
+    const addRoots = async () => {
+      const selected = await ctx.bus.request('main', 'dialog.openFolder', {})
+      const paths = Array.isArray(selected) ? selected.filter((item) => typeof item === 'string') : []
+      if (paths.length === 0) return { added: 0 }
+      for (const root of paths) {
+        let stat
+        try {
+          stat = await fsp.stat(root)
+        } catch (error) {
+          throw fail('E_IO', `无法访问 ${root}：${error.message}`)
+        }
+        if (!stat.isDirectory()) throw fail('E_INVALID', `${root} 不是文件夹`)
+      }
+      for (const root of paths) watchRoot(root)
+      broadcast('folder.roots.added', { paths })
+      return { added: paths.length }
+    }
+
+    const handles = {
+      'folder.readDir': readDir,
+      'folder.addRoot': addRoots,
+      'folder.watch': async (payload) => {
+        const root = String((payload && payload.root) || '')
+        if (root) watchRoot(root)
+        return { ok: true }
+      },
+      'folder.unwatch': async (payload) => {
+        const root = String((payload && payload.root) || '')
+        if (root) await stopWatching(root)
+        return { ok: true }
+      },
+      'folder.realpath': async (payload) => {
+        const target = String((payload && payload.path) || '')
+        if (!target) throw fail('E_INVALID', '缺少 path')
+        return fsp.realpath(target)
+      },
+      'folder.createFile': async (payload) => {
+        const parent = String((payload && payload.parent) || '')
+        const name = assertName(payload && payload.name)
+        const target = path.join(parent, name)
+        try {
+          const handle = await fsp.open(target, 'wx')
+          await handle.close()
+        } catch (error) {
+          if (error && error.code === 'EEXIST') throw fail('E_CONFLICT', `${name} 已存在`)
+          throw fail('E_IO', `新建文件失败：${error.message}`)
+        }
+        return { path: target }
+      },
+      'folder.createDir': async (payload) => {
+        const parent = String((payload && payload.parent) || '')
+        const name = assertName(payload && payload.name)
+        const target = path.join(parent, name)
+        try {
+          await fsp.mkdir(target)
+        } catch (error) {
+          if (error && error.code === 'EEXIST') throw fail('E_CONFLICT', `${name} 已存在`)
+          throw fail('E_IO', `新建文件夹失败：${error.message}`)
+        }
+        return { path: target }
+      },
+      'folder.rename': async (payload) => {
+        const target = String((payload && payload.path) || '')
+        const name = assertName(payload && payload.name)
+        if (!target) throw fail('E_INVALID', '缺少 path')
+        const next = path.join(path.dirname(target), name)
+        if (next === target) return { path: target }
+        try {
+          await fsp.access(next)
+          throw fail('E_CONFLICT', `${name} 已存在`)
+        } catch (error) {
+          if (error && error.code === 'E_CONFLICT') throw error
+        }
+        try {
+          await fsp.rename(target, next)
+        } catch (error) {
+          throw fail('E_IO', `重命名失败：${error.message}`)
+        }
+        return { path: next }
+      },
+      'folder.delete': async (payload) => {
+        const targets = Array.isArray(payload && payload.paths) ? payload.paths : []
+        if (targets.length === 0) throw fail('E_INVALID', '没有要删除的条目')
+        for (const target of targets) {
+          await ctx.bus.request('main', 'fs.trash', { path: String(target) })
+        }
+        return { deleted: targets.length }
+      },
+      'folder.reveal': async (payload) => {
+        const target = String((payload && payload.path) || '')
+        if (!target) throw fail('E_INVALID', '缺少 path')
+        await ctx.bus.request('main', 'fs.reveal', { path: target })
+        return { ok: true }
+      },
+      'folder.home': async () => process.env.HOME || process.env.USERPROFILE || '/',
+    }
+
+    for (const [topic, handler] of Object.entries(handles)) {
+      ctx.bus.onRequest(topic, handler)
+    }
+
+    ctx.bus.onRequest('command.execute', async (payload) => {
+      const commandId = payload && payload.commandId
+      if (commandId === 'folder.addRoot') return addRoots()
+      throw fail('E_UNKNOWN_TOPIC', `未实现的命令：${String(commandId)}`)
+    })
+
+    ctx.onDispose(async () => {
+      for (const watcher of watchers.values()) await watcher.close()
+      watchers.clear()
+    })
+
+    ctx.log('文件夹插件已激活')
+  },
+}

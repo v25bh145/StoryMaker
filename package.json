@@ -1,0 +1,50 @@
+{
+  "name": "storymaker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Electron in-app window framework with pluginable windows, menus and a message bus",
+  "scripts": {
+    "start": "electron apps/shell",
+    "build": "pnpm run build:main && pnpm run build:renderer && pnpm run build:plugins",
+    "build:main": "node scripts/build-main.mjs",
+    "build:renderer": "vite build --config apps/shell/vite.config.ts",
+    "build:plugins": "node scripts/build-plugins.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:smoke": "node scripts/smoke.mjs",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "verify": "pnpm run typecheck && pnpm test && pnpm run build && pnpm run test:smoke"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.7.1",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.9",
+    "@codemirror/lang-javascript": "^6.2.2",
+    "@codemirror/lang-json": "^6.0.1",
+    "@codemirror/lang-markdown": "^6.3.1",
+    "@codemirror/lang-python": "^6.1.6",
+    "@codemirror/language": "^6.10.8",
+    "@codemirror/search": "^6.5.8",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.35.0",
+    "chokidar": "^3.6.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.2.1",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  },
+  "main": "apps/shell/dist/main/index.cjs"
+}

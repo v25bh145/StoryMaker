@@ -1,0 +1,12 @@
+node_modules/
+dist/
+apps/shell/dist/
+plugins/*/dist/
+test-results/
+playwright-report/
+.out/
+*.log
+.DS_Store
+*.tmp
+
+.tools/

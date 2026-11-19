@@ -1,0 +1,7 @@
+{
+  "name": "@storymaker/plugin-editor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "内置：编辑窗口"
+}
