@@ -16,13 +16,13 @@ test.describe('editor 插件', () => {
 
     // 脏标记是插件经 setContext 写回 main 的上下文
     await expect.poll(async () => (await sm.contextOf(editor.id))['focus.dirty']).toBe(true)
-    await expect.poll(async () => (await sm.windowById(editor.id))!.title).toContain('•')
+    await expect.poll(async () => (await sm.activeTab(editor.id))!.title).toContain('•')
 
     // 走菜单同一条路：command.execute → focused-ui → 窗口里的 window.command
     await sm.command('editor.save')
 
     await expect.poll(() => fs.readFileSync(file, 'utf8')).toBe('hello world')
     await expect.poll(async () => (await sm.contextOf(editor.id))['focus.dirty']).toBe(false)
-    await expect.poll(async () => (await sm.windowById(editor.id))!.title).not.toContain('•')
+    await expect.poll(async () => (await sm.activeTab(editor.id))!.title).not.toContain('•')
   })
 })

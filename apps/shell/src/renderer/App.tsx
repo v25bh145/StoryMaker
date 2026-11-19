@@ -8,7 +8,8 @@ import { shellRuntime, shellStore } from './shell'
 export function App(): ReactElement {
   const phase = useStore(shellStore, (state) => state.phase)
   const error = useStore(shellStore, (state) => state.error)
-  const windows = useStore(shellStore, (state) => state.windows)
+  const groups = useStore(shellStore, (state) => state.groups)
+  const tabs = useStore(shellStore, (state) => state.tabs)
   const guides = useStore(shellStore, (state) => state.guides)
   const drag = useStore(shellStore, (state) => state.drag)
   const toast = useStore(shellStore, (state) => state.toast)
@@ -46,7 +47,7 @@ export function App(): ReactElement {
   // 顺序必须稳定：按 z 重排会让 React 移动 DOM 节点，而 iframe 一旦被移动
   // （哪怕只是同一父节点内 insertBefore）就会重新加载文档，插件界面整屏闪一下。
   // 叠放顺序由 zIndex 决定，不依赖 DOM 顺序。
-  const ordered = Object.values(windows)
+  const ordered = Object.values(groups)
 
   return (
     <div
@@ -54,8 +55,12 @@ export function App(): ReactElement {
       onPointerDown={onDesktopPointerDown}
       onContextMenu={onDesktopContextMenu}
     >
-      {ordered.map((view) => (
-        <WindowFrame key={view.id} view={view} />
+      {ordered.map((group) => (
+        <WindowFrame
+          key={group.id}
+          group={group}
+          tabs={group.tabIds.map((id) => tabs[id]).filter((tab) => Boolean(tab))}
+        />
       ))}
 
       {guides.map((guide, index) =>

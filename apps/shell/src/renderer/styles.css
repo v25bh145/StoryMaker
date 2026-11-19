@@ -157,6 +157,11 @@ body {
   background: #fff;
 }
 
+/* 非活跃标签仍挂在 DOM 里（保活），只是不显示。 */
+.window-body iframe[hidden] {
+  display: none;
+}
+
 /* -------------------------------- 缩放手柄 -------------------------------- */
 
 .resize-handle {

@@ -1,7 +1,7 @@
 /** StoryMaker 共享类型：manifest、注册表、总线、窗口、持久化。 */
 
 export const FRAMEWORK_VERSION = '0.1.0'
-export const WORKSPACE_VERSION = 1
+export const WORKSPACE_VERSION = 2
 export const MAX_SESSION_STATE_BYTES = 256 * 1024
 export const MAX_PLUGIN_MESSAGE_QUEUE = 1000
 export const READY_TTL_MS = 10_000
@@ -62,6 +62,7 @@ export interface Size {
 
 export type DisplayState = 'normal' | 'maximized'
 
+/** 插件视角的「窗口」：标签即窗口，几何/叠放取自它所在的组。插件不需要知道组的存在。 */
 export interface WindowInfo {
   id: string
   typeId: string
@@ -75,25 +76,76 @@ export interface WindowInfo {
   ready: boolean
 }
 
-export interface WindowRecord extends WindowInfo {
-  restoreGeometry?: Rect
+/** 控制面看到的标签。 */
+export interface WindowTabInfo {
+  id: string
+  typeId: string
+  pluginId: string
+  title: string
+  dedupeKey?: string
+  ready: boolean
+}
+
+/** 控制面看到的组：几何、叠放与焦点都以组为单位。 */
+export interface WindowGroupInfo {
+  id: string
+  geometry: Rect
+  displayState: DisplayState
+  z: number
+  focused: boolean
+  activeTabId: string
+  tabs: WindowTabInfo[]
+}
+
+export interface TabRecord {
+  id: string
+  typeId: string
+  pluginId: string
+  title: string
+  dedupeKey?: string
   minSize: Size
   resizable: boolean
   sessionState: unknown
   context: Record<string, unknown>
 }
 
-export interface PersistedWindow {
+export interface GroupRecord {
+  id: string
+  geometry: Rect
+  displayState: DisplayState
+  z: number
+  restoreGeometry?: Rect
+  activeTabId: string
+  tabs: TabRecord[]
+}
+
+export interface PersistedTab {
   id: string
   typeId: string
   pluginId: string
   title: string
+  dedupeKey: string | null
+  sessionState: unknown
+}
+
+export interface PersistedGroup {
+  id: string
   geometry: Rect
   displayState: DisplayState
   z: number
-  dedupeKey: string | null
-  sessionState: unknown
+  activeTabId: string
+  tabs: PersistedTab[]
   restoreGeometry?: Rect | null
+}
+
+/** 布局预设：一份完整的组快照，应用时整份替换当前布局。 */
+export interface LayoutPreset {
+  id: string
+  name: string
+  savedAt: string
+  focusedId: string | null
+  zCounter: number
+  groups: PersistedGroup[]
 }
 
 export interface WorkspaceSnapshot {
@@ -101,7 +153,8 @@ export interface WorkspaceSnapshot {
   savedAt?: string
   zCounter: number
   focusedId: string | null
-  windows: PersistedWindow[]
+  groups: PersistedGroup[]
+  presets: LayoutPreset[]
 }
 
 /* ------------------------------- manifest ------------------------------- */

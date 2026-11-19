@@ -1,27 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, test, StoryMakerApp, type WorkspaceSnapshot } from '../support/fixtures'
+import { expect, test, folderWorkspace, StoryMakerApp } from '../support/fixtures'
 
 /** 预置一个 folder 窗口，根目录里放一个文本文件。 */
-function seedWorkspace(root: string): WorkspaceSnapshot {
-  return {
-    version: 1,
-    zCounter: 1,
-    focusedId: 'w1',
-    windows: [
-      {
-        id: 'w1',
-        typeId: 'folder',
-        pluginId: 'folder',
-        title: '文件夹',
-        geometry: { x: 40, y: 40, width: 420, height: 640 },
-        displayState: 'normal',
-        z: 1,
-        dedupeKey: null,
-        sessionState: { stateVersion: 1, roots: [root], expanded: { [root]: true }, selected: null, showHidden: false },
-      },
-    ],
-  }
+function seedWorkspace(root: string) {
+  return folderWorkspace({ roots: [root] })
 }
 
 /** 在桌面右下角的空白处右键，弹出桌面作用域菜单。 */

@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
+import { useStore } from 'zustand'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import type { ResizeHandle } from '@storymaker/framework'
 import type { Rect } from '@storymaker/manifest'
-import { shellRuntime, TITLEBAR_HEIGHT, type WindowView } from './shell'
+import { shellRuntime, shellStore, TITLEBAR_HEIGHT, type GroupView, type TabView } from './shell'
 
 const HANDLES: ResizeHandle[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
@@ -21,18 +22,44 @@ function resizeRect(origin: Rect, handle: ResizeHandle, dx: number, dy: number):
   return next
 }
 
-export function WindowFrame({ view }: { view: WindowView }): ReactElement {
+/**
+ * 一个标签的 iframe。非活跃标签用 hidden 关掉而不是卸载：
+ * 卸载会让插件重新加载、丢掉界面状态，切回来还得重新握手。
+ */
+function TabFrame({ tab, active }: { tab: TabView; active: boolean }): ReactElement {
   const frameRef = useRef<HTMLIFrameElement>(null)
-  const maximized = view.displayState === 'maximized'
-  const dirty = view.context['focus.dirty'] === true
 
   useEffect(() => {
     const frame = frameRef.current
-    if (frame) shellRuntime.attachFrame(view.id, frame)
+    if (frame) shellRuntime.attachFrame(tab.id, frame)
     return () => {
-      if (frame) shellRuntime.detachFrame(view.id, frame)
+      if (frame) shellRuntime.detachFrame(tab.id, frame)
     }
-  }, [view.id])
+  }, [tab.id])
+
+  return (
+    <iframe
+      ref={frameRef}
+      className="window-frame"
+      data-tab-id={tab.id}
+      hidden={!active}
+      title={tab.title}
+      src={tab.url}
+      sandbox="allow-scripts allow-same-origin allow-forms"
+      onLoad={() => shellRuntime.frameLoaded(tab.id)}
+    />
+  )
+}
+
+export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[] }): ReactElement {
+  const focused = useStore(shellStore, (state) => state.focusedId === group.id)
+  const active = tabs.find((tab) => tab.id === group.activeTabId) ?? tabs[0]
+  if (!active) {
+    // 组里一个标签都没有时不该渲染；留个占位避免崩溃。
+    return <section className="window" data-window-id={group.id} hidden />
+  }
+  const maximized = group.displayState === 'maximized'
+  const dirty = active.context['focus.dirty'] === true
 
   const startInteraction = (mode: 'move' | 'resize', handle: ResizeHandle | null) => (
     event: ReactPointerEvent,
@@ -40,37 +67,37 @@ export function WindowFrame({ view }: { view: WindowView }): ReactElement {
     if (event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
-    shellRuntime.focusWindow(view.id)
+    shellRuntime.focusWindow(group.id)
     const origin =
       mode === 'move'
-        ? shellRuntime.beginMove(view.id, event.clientX, event.clientY) ?? view.geometry
-        : view.geometry
-    shellRuntime.setDrag({ windowId: view.id, mode, handle })
+        ? shellRuntime.beginMove(group.id, event.clientX, event.clientY) ?? group.geometry
+        : group.geometry
+    shellRuntime.setDrag({ windowId: group.id, mode, handle })
     const startX = event.clientX
     const startY = event.clientY
     const onMove = (moveEvent: PointerEvent): void => {
       const dx = moveEvent.clientX - startX
       const dy = moveEvent.clientY - startY
       if (mode === 'move') {
-        const result = shellRuntime.snapMoveRect(view.id, {
+        const result = shellRuntime.snapMoveRect(group.id, {
           ...origin,
           x: origin.x + dx,
           y: origin.y + dy,
         })
-        shellRuntime.applyRect(view.id, result.rect, result.guides)
+        shellRuntime.applyRect(group.id, result.rect, result.guides)
       } else if (handle) {
         const result = shellRuntime.snapResizeRect(
-          view.id,
+          group.id,
           resizeRect(origin, handle, dx, dy),
           handle,
         )
-        shellRuntime.applyRect(view.id, result.rect, result.guides)
+        shellRuntime.applyRect(group.id, result.rect, result.guides)
       }
     }
     const onUp = (): void => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
-      shellRuntime.commitInteraction(view.id)
+      shellRuntime.commitInteraction(group.id)
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -79,43 +106,44 @@ export function WindowFrame({ view }: { view: WindowView }): ReactElement {
   const onTitlebarContextMenu = (event: ReactMouseEvent): void => {
     event.preventDefault()
     event.stopPropagation()
-    shellRuntime.openContextMenu(view, 'window', event.clientX, event.clientY)
+    shellRuntime.openContextMenu(active, 'window', event.clientX, event.clientY)
   }
 
   return (
     <section
       className={[
         'window',
-        view.focused ? 'window-focused' : '',
+        focused ? 'window-focused' : '',
         maximized ? 'window-maximized' : '',
       ]
         .filter(Boolean)
         .join(' ')}
       style={{
-        left: view.geometry.x,
-        top: view.geometry.y,
-        width: view.geometry.width,
-        height: view.geometry.height,
-        zIndex: view.z + 1,
+        left: group.geometry.x,
+        top: group.geometry.y,
+        width: group.geometry.width,
+        height: group.geometry.height,
+        zIndex: group.z + 1,
       }}
-      data-window-id={view.id}
+      data-window-id={group.id}
+      data-group-id={group.id}
       onPointerDown={() => {
-        if (!view.focused) shellRuntime.focusWindow(view.id)
+        if (!focused) shellRuntime.focusWindow(group.id)
       }}
     >
       <header
         className="window-titlebar"
         style={{ height: TITLEBAR_HEIGHT }}
         onPointerDown={startInteraction('move', null)}
-        onDoubleClick={() => shellRuntime.toggleMaximize(view.id)}
+        onDoubleClick={() => shellRuntime.toggleMaximize(group.id)}
         onContextMenu={onTitlebarContextMenu}
       >
         <div className="window-title">
           <span className={dirty ? 'window-title-text dirty' : 'window-title-text'}>
-            {view.title}
+            {active.title}
             {dirty ? ' •' : ''}
           </span>
-          <span className="window-kind">{view.typeId}</span>
+          <span className="window-kind">{active.typeId}</span>
         </div>
         <div className="window-controls">
           <button
@@ -126,7 +154,7 @@ export function WindowFrame({ view }: { view: WindowView }): ReactElement {
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation()
-              shellRuntime.toggleMaximize(view.id)
+              shellRuntime.toggleMaximize(group.id)
             }}
           >
             {maximized ? '❐' : '□'}
@@ -139,7 +167,7 @@ export function WindowFrame({ view }: { view: WindowView }): ReactElement {
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation()
-              void shellRuntime.closeWindow(view.id)
+              void shellRuntime.closeWindow(group.id)
             }}
           >
             ✕
@@ -147,15 +175,11 @@ export function WindowFrame({ view }: { view: WindowView }): ReactElement {
         </div>
       </header>
       <div className="window-body">
-        <iframe
-          ref={frameRef}
-          title={view.title}
-          src={view.url}
-          sandbox="allow-scripts allow-same-origin allow-forms"
-          onLoad={() => shellRuntime.frameLoaded(view.id)}
-        />
+        {tabs.map((tab) => (
+          <TabFrame key={tab.id} tab={tab} active={tab.id === active.id} />
+        ))}
       </div>
-      {view.resizable && !maximized
+      {active.resizable && !maximized
         ? HANDLES.map((handle) => (
             <div
               key={handle}

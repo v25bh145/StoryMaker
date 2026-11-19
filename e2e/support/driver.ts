@@ -1,10 +1,17 @@
 import { _electron as electron, type ElectronApplication, type FrameLocator, type Page } from '@playwright/test'
-import type { Address, Rect, WindowInfo, WorkspaceSnapshot } from '@storymaker/manifest'
+import type {
+  Address,
+  Rect,
+  WindowGroupInfo,
+  WindowInfo,
+  WindowTabInfo,
+  WorkspaceSnapshot,
+} from '@storymaker/manifest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-export type { Rect, WindowInfo, WorkspaceSnapshot }
+export type { Rect, WindowGroupInfo, WindowInfo, WindowTabInfo, WorkspaceSnapshot }
 
 /** 总线请求失败时抛这个，保留 `code` 以便断言错误码。 */
 export class BusRequestError extends Error {
@@ -70,12 +77,62 @@ export interface CreateWindowInput {
   dedupeKey?: string
   geometry?: Rect
   title?: string
+  /** 指定并入哪个组；不传时按「去重 → 同类型归并 → 新组」解析。 */
+  groupId?: string
 }
 
 export interface WindowQuery {
   typeId?: string
   pluginId?: string
   dedupeKey?: string
+}
+
+export interface SeedFolderOptions {
+  roots: string[]
+  expanded?: Record<string, boolean>
+  selected?: string | null
+  showHidden?: boolean
+  geometry?: Rect
+}
+
+/**
+ * v2 的种子工作区：一个组、一个 folder 标签。
+ *
+ * 组 id 用 `g1`、标签 id 用 `w1`，和运行时新开窗口的命名一致。
+ */
+export function folderWorkspace(options: SeedFolderOptions): WorkspaceSnapshot {
+  const root = options.roots[0] ?? '/'
+  return {
+    version: 2,
+    zCounter: 1,
+    focusedId: 'g1',
+    presets: [],
+    groups: [
+      {
+        id: 'g1',
+        geometry: options.geometry ?? { x: 40, y: 40, width: 420, height: 640 },
+        displayState: 'normal',
+        z: 1,
+        activeTabId: 'w1',
+        tabs: [
+          {
+            id: 'w1',
+            typeId: 'folder',
+            pluginId: 'folder',
+            title: '文件夹',
+            dedupeKey: null,
+            sessionState: {
+              stateVersion: 1,
+              roots: options.roots,
+              expanded: options.expanded ?? { [root]: true },
+              selected: options.selected ?? null,
+              showHidden: options.showHidden ?? false,
+            },
+          },
+        ],
+      },
+    ],
+  }
 }
 
 /**
@@ -204,7 +261,7 @@ export class StoryMakerApp {
     return outcome.value as T
   }
 
-  createWindow(input: CreateWindowInput): Promise<{ id: string; created: boolean }> {
+  createWindow(input: CreateWindowInput): Promise<{ id: string; tabId: string; created: boolean }> {
     return this.request('main', 'window.create', input)
   }
 
@@ -223,12 +280,19 @@ export class StoryMakerApp {
 
   /* -------------------------------- 读数 -------------------------------- */
 
-  windows(query: WindowQuery = {}): Promise<WindowInfo[]> {
+  /** 控制面看到的是组：几何、叠放、焦点与组内标签顺序。 */
+  windows(query: WindowQuery = {}): Promise<WindowGroupInfo[]> {
     return this.request('main', 'window.query', query)
   }
 
-  windowById(id: string): Promise<WindowInfo | null> {
+  windowById(id: string): Promise<WindowGroupInfo | null> {
     return this.request('main', 'window.get', { id })
+  }
+
+  /** 组里的活跃标签。 */
+  async activeTab(id: string): Promise<WindowTabInfo | null> {
+    const group = await this.windowById(id)
+    return group?.tabs.find((tab) => tab.id === group.activeTabId) ?? null
   }
 
   snapshot(): Promise<WorkspaceSnapshot> {
@@ -246,11 +310,12 @@ export class StoryMakerApp {
     return JSON.parse(fs.readFileSync(file, 'utf8')) as WorkspaceSnapshot
   }
 
-  /** 窗口自己声明的上下文（插件通过 `setContext` 写进来的）。 */
+  /** 窗口自己声明的上下文（插件通过 `setContext` 写进来的）。传组 id 取活跃标签的。 */
   contextOf(id: string): Promise<Record<string, unknown>> {
     return this.page.evaluate((windowId) => {
-      const view = window.__sm!.store.getState().windows[windowId]
-      return view ? view.context : {}
+      const state = window.__sm!.store.getState()
+      const tab = state.tabs[windowId] ?? state.tabs[state.groups[windowId]?.activeTabId ?? '']
+      return tab ? tab.context : {}
     }, id)
   }
 
@@ -261,7 +326,7 @@ export class StoryMakerApp {
   /* -------------------------------- 便利 -------------------------------- */
 
   /** 开一个 editor 窗口并等到它的 iframe 就绪。 */
-  async openEditor(filePath: string): Promise<WindowInfo> {
+  async openEditor(filePath: string): Promise<WindowGroupInfo> {
     const { id } = await this.createWindow({
       typeId: 'editor',
       params: { filePath },
@@ -270,19 +335,20 @@ export class StoryMakerApp {
     return this.waitForReady(id)
   }
 
-  async waitForReady(id: string, timeoutMs = 20_000): Promise<WindowInfo> {
+  async waitForReady(id: string, timeoutMs = 20_000): Promise<WindowGroupInfo> {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       const info = await this.windowById(id)
-      if (info?.ready) return info
+      const active = info?.tabs.find((tab) => tab.id === info.activeTabId)
+      if (active?.ready) return info!
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
     throw new Error(`窗口 ${id} 在 ${timeoutMs}ms 内没有就绪`)
   }
 
-  /** 进到某个窗口的 iframe 里找元素（`plugin://` 的跨 origin 帧）。 */
+  /** 进到某个组的活跃标签 iframe 里找元素（`plugin://` 的跨 origin 帧）。 */
   frame(id: string): FrameLocator {
-    return this.page.frameLocator(`[data-window-id="${id}"] iframe`)
+    return this.page.frameLocator(`[data-window-id="${id}"] iframe:not([hidden])`)
   }
 
   /** 按住标题栏拖 `dx, dy` 像素。 */

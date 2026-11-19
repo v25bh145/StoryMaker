@@ -1,28 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FrameLocator } from '@playwright/test'
-import { expect, test, StoryMakerApp, type WorkspaceSnapshot } from '../support/fixtures'
+import { expect, folderWorkspace, test, StoryMakerApp } from '../support/fixtures'
 
 /** 预置一个 folder 窗口，roots 可以给多个。 */
-function seedWorkspace(roots: string[], expanded: Record<string, boolean> = {}): WorkspaceSnapshot {
-  return {
-    version: 1,
-    zCounter: 1,
-    focusedId: 'w1',
-    windows: [
-      {
-        id: 'w1',
-        typeId: 'folder',
-        pluginId: 'folder',
-        title: '文件夹',
-        geometry: { x: 40, y: 40, width: 420, height: 640 },
-        displayState: 'normal',
-        z: 1,
-        dedupeKey: null,
-        sessionState: { stateVersion: 1, roots, expanded, selected: null, showHidden: false },
-      },
-    ],
-  }
+function seedWorkspace(roots: string[], expanded: Record<string, boolean> = {}) {
+  return folderWorkspace({ roots, expanded })
 }
 
 /** folder 树里的一行。状态栏 .status-path 也有同样的 title，所以要限定在 .tree-row 上。 */
@@ -94,8 +77,8 @@ test.describe('folder 根目录', () => {
       // 会话状态由 UI 防抖回写：轮询到插件把 roots 报上来为止
       await expect
         .poll(async () => {
-          const view = (await sm.snapshot()).windows.find((w) => w.id === folder!.id)
-          const state = view?.sessionState as { roots?: string[] } | null | undefined
+          const view = (await sm.snapshot()).groups.find((g) => g.id === folder!.id)
+          const state = view?.tabs[0]?.sessionState as { roots?: string[] } | null | undefined
           return state?.roots ?? null
         })
         .toEqual([a, c, b])
@@ -121,8 +104,8 @@ test.describe('folder 根目录', () => {
       },
     })
     try {
-      const frame = sm.frame('w1')
-      await sm.waitForReady('w1')
+      const frame = sm.frame('g1')
+      await sm.waitForReady('g1')
       const count = frame.locator('.toolbar-count')
 
       await expect(count).toHaveText('3 个位置')
@@ -141,13 +124,13 @@ test.describe('folder 根目录', () => {
 
       await expect
         .poll(async () => {
-          const state = (await sm.snapshot()).windows[0]!.sessionState as { roots?: string[] }
+          const state = (await sm.snapshot()).groups[0]!.tabs[0]!.sessionState as { roots?: string[] }
           return state.roots
         })
         .toEqual([a])
       await sm.saveNow()
       const saved = await sm.readWorkspace()
-      const state = saved!.windows[0]!.sessionState as { roots?: string[] }
+      const state = saved!.groups[0]!.tabs[0]!.sessionState as { roots?: string[] }
       expect(state.roots).toEqual([a])
     } finally {
       await sm.dispose()
@@ -171,8 +154,8 @@ test.describe('folder 根目录', () => {
       },
     })
     try {
-      const frame = sm.frame('w1')
-      await sm.waitForReady('w1')
+      const frame = sm.frame('g1')
+      await sm.waitForReady('g1')
 
       const rootRow = row(frame, root)
       const childRows = frame.locator('.tree-row:not(.root)')
@@ -206,7 +189,7 @@ test.describe('folder 根目录', () => {
 
       await expect
         .poll(async () => {
-          const state = (await sm.snapshot()).windows[0]!.sessionState as {
+          const state = (await sm.snapshot()).groups[0]!.tabs[0]!.sessionState as {
             expanded?: Record<string, boolean>
           }
           return state.expanded?.[d1]
@@ -214,7 +197,7 @@ test.describe('folder 根目录', () => {
         .toBe(true)
       await sm.saveNow()
       const saved = await sm.readWorkspace()
-      const state = saved!.windows[0]!.sessionState as {
+      const state = saved!.groups[0]!.tabs[0]!.sessionState as {
         expanded?: Record<string, boolean>
         selected?: string | null
       }
@@ -242,8 +225,8 @@ test.describe('folder 根目录', () => {
       },
     })
     try {
-      const frame = sm.frame('w1')
-      await sm.waitForReady('w1')
+      const frame = sm.frame('g1')
+      await sm.waitForReady('g1')
 
       const eye = frame.locator('.toolbar .tool-button').nth(2)
       const childRows = frame.locator('.tree-row:not(.root)')
@@ -265,7 +248,7 @@ test.describe('folder 根目录', () => {
 
       await expect
         .poll(async () => {
-          const state = (await sm.snapshot()).windows[0]!.sessionState as { showHidden?: boolean }
+          const state = (await sm.snapshot()).groups[0]!.tabs[0]!.sessionState as { showHidden?: boolean }
           return state.showHidden
         })
         .toBe(false)
@@ -288,8 +271,8 @@ test.describe('folder 根目录', () => {
       },
     })
     try {
-      const frame = sm.frame('w1')
-      await sm.waitForReady('w1')
+      const frame = sm.frame('g1')
+      await sm.waitForReady('g1')
 
       const rootRow = row(frame, root)
       await expect(rootRow).toBeVisible()

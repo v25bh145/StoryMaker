@@ -26,8 +26,12 @@ import {
   type RegistryCommand,
   type RegistrySnapshot,
   type RegistryWindowType,
+  type DisplayState,
+  type GroupRecord,
+  type TabRecord,
+  type WindowGroupInfo,
   type WindowInfo,
-  type WindowRecord,
+  type WindowTabInfo,
   type WorkspaceSnapshot,
 } from '@storymaker/manifest'
 import { buildNativeMenu } from './menu'
@@ -37,10 +41,24 @@ export const MAXIMIZE_INSET = 8
 const SAVE_DEBOUNCE_MS = 400
 const MENU_DEBOUNCE_MS = 100
 
-export interface WindowView extends WindowRecord {
+/** 标签：内容与通信的单位，端点地址是 `win:<id>`。 */
+export interface TabView extends TabRecord {
+  /** 所在组的 id。 */
+  groupId: string
   iframeReady: boolean
   url: string
   nonce: string
+}
+
+/** 组：几何、叠放与焦点的单位，一个组里按顺序放一列标签。 */
+export interface GroupView {
+  id: string
+  geometry: Rect
+  displayState: DisplayState
+  z: number
+  restoreGeometry?: Rect
+  activeTabId: string
+  tabIds: string[]
 }
 
 export interface MenuItemView {
@@ -81,7 +99,9 @@ export interface ShellState {
   phase: 'loading' | 'ready' | 'error'
   error: string | null
   bootstrap: BootstrapPayload | null
-  windows: Record<string, WindowView>
+  groups: Record<string, GroupView>
+  tabs: Record<string, TabView>
+  /** 焦点是组级别的。 */
   focusedId: string | null
   zCounter: number
   desktop: { width: number; height: number }
@@ -101,7 +121,8 @@ export const shellStore = createStore<ShellState>(() => ({
   phase: 'loading',
   error: null,
   bootstrap: null,
-  windows: {},
+  groups: {},
+  tabs: {},
   focusedId: null,
   zCounter: 0,
   desktop: initialDesktop(),
@@ -118,22 +139,29 @@ interface CreateWindowInput {
   dedupeKey?: string
   geometry?: Rect
   title?: string
+  /** 指定并进哪个组；不传时按「去重 → 同类型归并 → 新组」解析。 */
+  groupId?: string
 }
 
-interface InsertWindowInput {
+interface InsertTabInput {
   id: string
   typeId: string
   pluginId: string
   title: string
-  geometry: Rect
-  displayState: 'normal' | 'maximized'
-  z: number
   dedupeKey?: string
   sessionState: unknown
-  restoreGeometry?: Rect
   minSize: { width: number; height: number }
   resizable: boolean
   context: Record<string, unknown>
+}
+
+interface InsertGroupInput {
+  id: string
+  geometry: Rect
+  displayState: 'normal' | 'maximized'
+  z: number
+  restoreGeometry?: Rect
+  tab: InsertTabInput
 }
 
 const messageOf = (error: unknown): string => {
@@ -157,6 +185,7 @@ export class ShellRuntime {
   #commandMap = new Map<string, RegistryCommand>()
   #z = 0
   #seq = 0
+  #gseq = 0
   #saveTimer: ReturnType<typeof setTimeout> | null = null
   #menuTimer: ReturnType<typeof setTimeout> | null = null
   #toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -247,7 +276,8 @@ export class ShellRuntime {
     hub.handle('main', 'window.query', async (payload) => this.queryWindows(payload ?? {}))
     hub.handle('main', 'window.get', async (payload) => {
       const { id } = payload as { id: string }
-      return this.getWindowView(id) ? this.#windowInfo(this.getWindowView(id)!) : null
+      const group = this.resolveGroup(id)
+      return group ? this.#groupInfo(group) : null
     })
     hub.handle('main', 'window.focus', async (payload) => {
       const { id } = payload as { id: string }
@@ -266,14 +296,14 @@ export class ShellRuntime {
     })
     hub.handle('main', 'window.setTitle', async (payload) => {
       const { id, title } = payload as { id: string; title: string }
-      if (typeof title === 'string' && title.length > 0) this.patchWindow(id, { title })
+      if (typeof title === 'string' && title.length > 0) this.setTitle(id, title)
       return { ok: true }
     })
     hub.handle('main', 'window.setState', async (payload) => {
       const { id, state } = payload as { id: string; state: unknown }
       const check = checkSessionState(state)
       if (!check.ok) throw busError('E_STATE_TOO_LARGE', check.error ?? '会话状态过大')
-      this.patchWindow(id, { sessionState: state })
+      this.patchTab(id, { sessionState: state })
       this.scheduleSave()
       return { ok: true }
     })
@@ -341,31 +371,94 @@ export class ShellRuntime {
 
   /* -------------------------------- 窗口 -------------------------------- */
 
-  getWindowView(id: string): WindowView | undefined {
-    return this.store.getState().windows[id]
+  getGroup(id: string): GroupView | undefined {
+    return this.store.getState().groups[id]
   }
 
-  focusedWindow(): WindowView | null {
-    const { focusedId, windows } = this.store.getState()
-    return focusedId ? windows[focusedId] ?? null : null
+  getTab(id: string): TabView | undefined {
+    return this.store.getState().tabs[id]
   }
 
-  #windowInfo(view: WindowView): WindowInfo {
+  /** 组 id 优先；拿标签 id 也能找到它所在的组（插件只知道自己标签的 id）。 */
+  resolveGroup(id: string): GroupView | null {
+    const state = this.store.getState()
+    if (state.groups[id]) return state.groups[id]!
+    const tab = state.tabs[id]
+    return tab ? state.groups[tab.groupId] ?? null : null
+  }
+
+  resolveTab(id: string): TabView | null {
+    const state = this.store.getState()
+    const direct = state.tabs[id]
+    if (direct) return direct
+    const group = state.groups[id]
+    return group ? state.tabs[group.activeTabId] ?? null : null
+  }
+
+  tabsOf(group: GroupView): TabView[] {
+    const { tabs } = this.store.getState()
+    return group.tabIds
+      .map((id) => tabs[id])
+      .filter((tab): tab is TabView => Boolean(tab))
+  }
+
+  activeTab(group: GroupView): TabView | null {
+    return this.store.getState().tabs[group.activeTabId] ?? null
+  }
+
+  focusedGroup(): GroupView | null {
+    const { focusedId, groups } = this.store.getState()
+    return focusedId ? groups[focusedId] ?? null : null
+  }
+
+  /** 插件视角的当前窗口：焦点组的活跃标签。 */
+  focusedWindow(): TabView | null {
+    const group = this.focusedGroup()
+    return group ? this.activeTab(group) : null
+  }
+
+  #tabInfo(tab: TabView): WindowTabInfo {
     return {
-      id: view.id,
-      typeId: view.typeId,
-      pluginId: view.pluginId,
-      title: view.title,
-      geometry: view.geometry,
-      displayState: view.displayState,
-      z: view.z,
-      focused: this.store.getState().focusedId === view.id,
-      dedupeKey: view.dedupeKey,
-      ready: view.iframeReady,
+      id: tab.id,
+      typeId: tab.typeId,
+      pluginId: tab.pluginId,
+      title: tab.title,
+      dedupeKey: tab.dedupeKey,
+      ready: tab.iframeReady,
     }
   }
 
-  queryWindows(query: unknown): WindowInfo[] {
+  #groupInfo(group: GroupView): WindowGroupInfo {
+    return {
+      id: group.id,
+      geometry: group.geometry,
+      displayState: group.displayState,
+      z: group.z,
+      focused: this.store.getState().focusedId === group.id,
+      activeTabId: group.activeTabId,
+      tabs: this.tabsOf(group).map((tab) => this.#tabInfo(tab)),
+    }
+  }
+
+  /** 插件视角的窗口信息：几何与叠放取自标签所在的组。 */
+  #windowInfo(tab: TabView): WindowInfo {
+    const state = this.store.getState()
+    const group = state.groups[tab.groupId]
+    return {
+      id: tab.id,
+      typeId: tab.typeId,
+      pluginId: tab.pluginId,
+      title: tab.title,
+      geometry: group?.geometry ?? { x: 0, y: 0, width: 0, height: 0 },
+      displayState: group?.displayState ?? 'normal',
+      z: group?.z ?? 0,
+      focused: Boolean(group && state.focusedId === group.id),
+      dedupeKey: tab.dedupeKey,
+      ready: tab.iframeReady,
+    }
+  }
+
+  queryWindows(query: unknown): WindowGroupInfo[] {
     const { typeId, pluginId, dedupeKey, params } = (query ?? {}) as {
       typeId?: string
       pluginId?: string
@@ -373,292 +466,437 @@ export class ShellRuntime {
       params?: unknown
     }
     const paramsJson = params === undefined ? null : JSON.stringify(params)
-    return Object.values(this.store.getState().windows)
-      .filter((view) => !typeId || view.typeId === typeId)
-      .filter((view) => !pluginId || view.pluginId === pluginId)
-      .filter((view) => dedupeKey === undefined || view.dedupeKey === dedupeKey)
-      .filter(
-        (view) =>
-          paramsJson === null ||
-          JSON.stringify(view.sessionState) === paramsJson,
+    return Object.values(this.store.getState().groups)
+      .filter((group) =>
+        this.tabsOf(group).some(
+          (tab) =>
+            (!typeId || tab.typeId === typeId) &&
+            (!pluginId || tab.pluginId === pluginId) &&
+            (dedupeKey === undefined || tab.dedupeKey === dedupeKey) &&
+            (paramsJson === null || JSON.stringify(tab.sessionState) === paramsJson),
+        ),
       )
       .sort((a, b) => a.z - b.z)
-      .map((view) => this.#windowInfo(view))
+      .map((group) => this.#groupInfo(group))
   }
 
-  #insertWindow(input: InsertWindowInput): WindowView {
+  /** 组内标签的最小尺寸取各标签里最大的那组，避免把窗口缩到某个插件画不下的尺寸。 */
+  #minSizeOf(group: GroupView): { width: number; height: number } {
+    let width = MIN_WINDOW_SIZE.width
+    let height = MIN_WINDOW_SIZE.height
+    for (const tab of this.tabsOf(group)) {
+      width = Math.max(width, tab.minSize.width)
+      height = Math.max(height, tab.minSize.height)
+    }
+    return { width, height }
+  }
+
+  #groupOrder(groupId: string): number {
+    const suffix = Number.parseInt(groupId.replace(/^g/, ''), 10)
+    return Number.isFinite(suffix) ? suffix : Number.MAX_SAFE_INTEGER
+  }
+
+  #insertTab(input: InsertTabInput): TabView {
     const type = this.#typeMap.get(input.typeId)
     const nonce = crypto.randomUUID()
-    const view: WindowView = {
+    const tab: TabView = {
       id: input.id,
+      groupId: '',
       typeId: input.typeId,
       pluginId: input.pluginId,
       title: input.title,
-      geometry: input.geometry,
-      displayState: input.displayState,
-      z: input.z,
-      focused: false,
       dedupeKey: input.dedupeKey,
-      restoreGeometry: input.restoreGeometry,
       minSize: input.minSize,
       resizable: input.resizable,
       sessionState: input.sessionState,
       context: input.context,
-      ready: false,
       iframeReady: false,
       nonce,
       url: type ? this.#windowUrl(type, input.id, nonce) : 'about:blank',
     }
-    this.store.setState((state) => ({ windows: { ...state.windows, [view.id]: view } }))
+    this.store.setState((state) => ({ tabs: { ...state.tabs, [tab.id]: tab } }))
     this.hub.registerEndpoint(
-      `win:${view.id}`,
-      (envelope) => this.postToWindow(view.id, { type: 'sm:bus', envelope }),
+      `win:${tab.id}`,
+      (envelope) => this.postToWindow(tab.id, { type: 'sm:bus', envelope }),
       { ready: false },
     )
+    return tab
+  }
+
+  #insertGroup(input: InsertGroupInput): { group: GroupView; tab: TabView } {
+    const tab = this.#insertTab(input.tab)
+    const group: GroupView = {
+      id: input.id,
+      geometry: input.geometry,
+      displayState: input.displayState,
+      z: input.z,
+      restoreGeometry: input.restoreGeometry,
+      activeTabId: tab.id,
+      tabIds: [tab.id],
+    }
+    this.store.setState((state) => ({
+      groups: { ...state.groups, [group.id]: group },
+      tabs: { ...state.tabs, [tab.id]: { ...state.tabs[tab.id]!, groupId: group.id } },
+    }))
     this.#mirrorWindows()
-    return view
+    return { group, tab }
   }
 
   async createWindow(
     input: CreateWindowInput,
     options: { silent?: boolean } = {},
-  ): Promise<{ id: string; created: boolean }> {
+  ): Promise<{ id: string; tabId: string; created: boolean }> {
     const type = this.#typeMap.get(input.typeId)
     if (!type) throw busError('E_NOT_FOUND', `窗口类型 ${input.typeId} 未注册`)
     if (!this.#pluginEnabled(type.pluginId)) {
       throw busError('E_PLUGIN_DISABLED', `插件 ${type.pluginId} 未启用`)
     }
     const state = this.store.getState()
-    const dedupeKey = input.dedupeKey
-    const existing = Object.values(state.windows).find((view) => {
-      if (view.typeId !== type.id) return false
+
+    // 1. 去重：同类型且（单例或同 dedupeKey）命中时只激活已有标签。
+    const existingTab = Object.values(state.tabs).find((tab) => {
+      if (tab.typeId !== type.id) return false
       if (type.singleton) return true
-      return dedupeKey !== undefined && view.dedupeKey === dedupeKey
+      return input.dedupeKey !== undefined && tab.dedupeKey === input.dedupeKey
     })
-    if (existing) {
-      this.focusWindow(existing.id)
-      return { id: existing.id, created: false }
+    if (existingTab) {
+      this.activateTab(existingTab.id)
+      return { id: existingTab.groupId, tabId: existingTab.id, created: false }
+    }
+
+    const minSize = type.minSize ?? MIN_WINDOW_SIZE
+    const tabId = `w${++this.#seq}`
+    const tabInput: InsertTabInput = {
+      id: tabId,
+      typeId: type.id,
+      pluginId: type.pluginId,
+      title: input.title ?? type.title,
+      dedupeKey: input.dedupeKey,
+      sessionState: input.params ?? null,
+      minSize,
+      resizable: type.resizable !== false,
+      context: {},
+    }
+
+    // 2. 落位：指定组 → 同类型「序号最前」的组末尾 → 新组。
+    const target =
+      (input.groupId ? this.getGroup(input.groupId) : undefined) ??
+      Object.values(state.groups)
+        .filter((group) => this.tabsOf(group).some((tab) => tab.typeId === type.id))
+        .sort((a, b) => this.#groupOrder(a.id) - this.#groupOrder(b.id))[0]
+
+    if (target) {
+      const tab = this.#insertTab(tabInput)
+      this.store.setState((current) => {
+        const group = current.groups[target.id]!
+        return {
+          groups: {
+            ...current.groups,
+            [group.id]: { ...group, tabIds: [...group.tabIds, tab.id], activeTabId: tab.id },
+          },
+          tabs: { ...current.tabs, [tab.id]: { ...current.tabs[tab.id]!, groupId: group.id } },
+        }
+      })
+      if (!options.silent) this.activateTab(tab.id)
+      this.#broadcastWindowEvent('window.created', tab)
+      this.scheduleMenuRebuild()
+      this.scheduleSave()
+      this.#mirrorWindows()
+      return { id: target.id, tabId, created: true }
     }
 
     const desktop = this.desktop()
-    const minSize = type.minSize ?? MIN_WINDOW_SIZE
-    const focused = this.focusedWindow()
+    const focused = this.focusedGroup()
     const geometry = clampRect(
       input.geometry ??
         rectForNewWindow(desktop, type.defaultSize, focused ? focused.geometry : null, minSize),
       desktop,
       minSize,
     )
-    const id = `w${++this.#seq}`
-    const view = this.#insertWindow({
-      id,
-      typeId: type.id,
-      pluginId: type.pluginId,
-      title: input.title ?? type.title,
+    const { group, tab } = this.#insertGroup({
+      id: `g${++this.#gseq}`,
       geometry,
       displayState: 'normal',
       z: ++this.#z,
-      dedupeKey,
-      sessionState: input.params ?? null,
-      minSize,
-      resizable: type.resizable !== false,
-      context: {},
+      tab: tabInput,
     })
     this.store.setState({ zCounter: this.#z })
-    if (!options.silent) this.focusWindow(view.id)
-    this.#broadcastWindowEvent('window.created', view)
+    if (!options.silent) this.focusWindow(group.id)
+    this.#broadcastWindowEvent('window.created', tab)
     this.scheduleMenuRebuild()
     this.scheduleSave()
-    return { id, created: true }
+    return { id: group.id, tabId: tab.id, created: true }
   }
 
   #restoreWorkspace(snapshot: WorkspaceSnapshot | null): boolean {
-    if (!snapshot || snapshot.windows.length === 0) return false
+    if (!snapshot || snapshot.groups.length === 0) return false
     const desktop = this.desktop()
-    const sorted = [...snapshot.windows].sort((a, b) => a.z - b.z)
+    const sorted = [...snapshot.groups].sort((a, b) => a.z - b.z)
     let restored = 0
     for (const persisted of sorted) {
-      const type = this.#typeMap.get(persisted.typeId)
-      if (!type || type.pluginId !== persisted.pluginId) {
-        this.toast('info', `跳过未安装的窗口：${persisted.typeId}`)
-        continue
+      const tabs: TabView[] = []
+      for (const persistedTab of persisted.tabs) {
+        const type = this.#typeMap.get(persistedTab.typeId)
+        if (!type || type.pluginId !== persistedTab.pluginId) {
+          this.toast('info', `跳过未安装的窗口：${persistedTab.typeId}`)
+          continue
+        }
+        if (!this.#pluginEnabled(persistedTab.pluginId)) continue
+        const tab = this.#insertTab({
+          id: persistedTab.id,
+          typeId: type.id,
+          pluginId: persistedTab.pluginId,
+          title: persistedTab.title || type.title,
+          dedupeKey: persistedTab.dedupeKey ?? undefined,
+          sessionState: persistedTab.sessionState ?? null,
+          minSize: type.minSize ?? MIN_WINDOW_SIZE,
+          resizable: type.resizable !== false,
+          context: {},
+        })
+        tabs.push(tab)
+        const suffix = Number.parseInt(persistedTab.id.replace(/^w/, ''), 10)
+        if (Number.isFinite(suffix)) this.#seq = Math.max(this.#seq, suffix)
       }
-      if (!this.#pluginEnabled(persisted.pluginId)) continue
-      const minSize = type.minSize ?? MIN_WINDOW_SIZE
+      if (tabs.length === 0) continue
+      const groupId = persisted.id
       const maximized = persisted.displayState === 'maximized'
       const base = persisted.geometry
+      const minSize = tabs.reduce(
+        (size, tab) => ({
+          width: Math.max(size.width, tab.minSize.width),
+          height: Math.max(size.height, tab.minSize.height),
+        }),
+        MIN_WINDOW_SIZE,
+      )
       const geometry = maximized ? maximizedRect(desktop, MAXIMIZE_INSET) : clampRect(base, desktop, minSize)
-      this.#insertWindow({
-        id: persisted.id,
-        typeId: type.id,
-        pluginId: persisted.pluginId,
-        title: persisted.title || type.title,
+      const group: GroupView = {
+        id: groupId,
         geometry,
         displayState: maximized ? 'maximized' : 'normal',
         z: persisted.z,
-        dedupeKey: persisted.dedupeKey ?? undefined,
-        sessionState: persisted.sessionState ?? null,
         restoreGeometry: maximized ? persisted.restoreGeometry ?? base : undefined,
-        minSize,
-        resizable: type.resizable !== false,
-        context: {},
+        activeTabId: tabs.some((tab) => tab.id === persisted.activeTabId)
+          ? persisted.activeTabId
+          : tabs[0]!.id,
+        tabIds: tabs.map((tab) => tab.id),
+      }
+      this.store.setState((state) => {
+        const nextTabs = { ...state.tabs }
+        for (const tab of tabs) nextTabs[tab.id] = { ...nextTabs[tab.id]!, groupId }
+        return { groups: { ...state.groups, [groupId]: group }, tabs: nextTabs }
       })
-      const suffix = Number.parseInt(persisted.id.replace(/^w/, ''), 10)
-      if (Number.isFinite(suffix)) this.#seq = Math.max(this.#seq, suffix)
+      const groupSuffix = Number.parseInt(groupId.replace(/^g/, ''), 10)
+      if (Number.isFinite(groupSuffix)) this.#gseq = Math.max(this.#gseq, groupSuffix)
       this.#z = Math.max(this.#z, persisted.z)
       restored += 1
     }
     if (restored === 0) return false
     this.#z = Math.max(this.#z, snapshot.zCounter)
     this.store.setState({ zCounter: this.#z })
-    const target = snapshot.focusedId ? this.store.getState().windows[snapshot.focusedId] : null
-    if (target) this.focusWindow(target.id)
+    const focused = snapshot.focusedId ? this.store.getState().groups[snapshot.focusedId] : null
+    if (focused) this.focusWindow(focused.id, { raise: false, silent: true })
     this.#mirrorWindows()
     return true
   }
 
+  /** 激活某个标签：切活跃标签 + 聚焦它所在的组。 */
+  activateTab(tabId: string): void {
+    const tab = this.getTab(tabId)
+    if (!tab) return
+    const group = this.getGroup(tab.groupId)
+    if (!group) return
+    this.store.setState((state) => ({
+      groups: { ...state.groups, [group.id]: { ...state.groups[group.id]!, activeTabId: tabId } },
+    }))
+    this.focusWindow(group.id)
+    this.scheduleSave()
+  }
+
   focusWindow(id: string, options: { raise?: boolean; silent?: boolean } = {}): void {
-    const view = this.getWindowView(id)
-    if (!view) return
-    const raise = options.raise !== false
-    const z = raise ? ++this.#z : view.z
-    this.store.setState((state) => {
-      const windows: Record<string, WindowView> = {}
-      for (const [key, value] of Object.entries(state.windows)) {
-        windows[key] = { ...value, focused: key === id, z: key === id ? z : value.z }
-      }
-      return { windows, focusedId: id, zCounter: this.#z }
-    })
-    if (!options.silent) {
-      const next = this.getWindowView(id)
-      if (next) this.#broadcastWindowEvent('window.focused', next)
+    const group = this.resolveGroup(id)
+    if (!group) return
+    const tab = this.getTab(id)
+    if (tab && tab.groupId === group.id && group.activeTabId !== tab.id) {
+      this.store.setState((state) => ({
+        groups: { ...state.groups, [group.id]: { ...state.groups[group.id]!, activeTabId: tab.id } },
+      }))
     }
-    this.postToWindow(id, { type: 'sm:focus', focused: true })
+    const raise = options.raise !== false
+    const z = raise ? ++this.#z : group.z
+    this.store.setState((state) => {
+      const groups: Record<string, GroupView> = {}
+      for (const [key, value] of Object.entries(state.groups)) {
+        groups[key] = value.id === group.id ? { ...value, z } : value
+      }
+      return { groups, focusedId: group.id, zCounter: this.#z }
+    })
+    const active = this.activeTab(this.getGroup(group.id) ?? group)
+    if (!options.silent && active) this.#broadcastWindowEvent('window.focused', active)
+    if (active) this.postToWindow(active.id, { type: 'sm:focus', focused: true })
     this.scheduleMenuRebuild()
     this.scheduleSave()
     this.#mirrorWindows()
   }
 
   clearFocus(): void {
-    this.store.setState((state) => {
-      const windows: Record<string, WindowView> = {}
-      for (const [key, value] of Object.entries(state.windows)) windows[key] = { ...value, focused: false }
-      return { windows, focusedId: null }
-    })
+    this.store.setState({ focusedId: null })
     this.scheduleMenuRebuild()
     this.scheduleSave()
     this.#mirrorWindows()
   }
 
   async closeWindow(id: string, force = false): Promise<void> {
-    const view = this.getWindowView(id)
-    if (!view) return
-    if (!force) {
-      try {
-        const result = await this.hub.request<{ allow?: boolean }>(
-          'main',
-          `win:${id}`,
-          'window.before-close',
-          {},
-          { timeoutMs: BEFORE_CLOSE_TIMEOUT_MS + 200 },
-        )
-        if (!result || result.allow === false) return
-      } catch {
-        // 超时/未就绪按允许关闭处理：卡死的窗口不能把应用拖住。
-      }
-    }
-    const current = this.getWindowView(id)
-    if (!current) return
-    this.hub.unregisterEndpoint(`win:${id}`)
-    this.#frames.delete(id)
-    this.#initSent.delete(id)
-    this.#loaded.delete(id)
-    this.store.setState((state) => {
-      const windows = { ...state.windows }
-      delete windows[id]
-      const remaining = Object.values(windows)
-      let focusedId = state.focusedId === id ? null : state.focusedId
-      if (!focusedId && remaining.length > 0) {
-        focusedId = remaining.sort((a, b) => b.z - a.z)[0]?.id ?? null
-        for (const key of Object.keys(windows)) {
-          windows[key] = { ...windows[key]!, focused: key === focusedId }
+    const group = this.resolveGroup(id)
+    if (!group) return
+    const direct = this.getTab(id)
+    const targets = direct && direct.groupId === group.id ? [direct] : this.tabsOf(group)
+    await this.closeTabs(targets, force)
+  }
+
+  async closeTabs(tabs: TabView[], force = false): Promise<void> {
+    const closable: TabView[] = []
+    for (const tab of tabs) {
+      if (!force) {
+        try {
+          const result = await this.hub.request<{ allow?: boolean }>(
+            'main',
+            `win:${tab.id}`,
+            'window.before-close',
+            {},
+            { timeoutMs: BEFORE_CLOSE_TIMEOUT_MS + 200 },
+          )
+          // 任何一个标签拒绝，整次关闭都中止：不能关掉一半。
+          if (!result || result.allow === false) return
+        } catch {
+          // 超时/未就绪按允许关闭处理：卡死的窗口不能把应用拖住。
         }
       }
-      return { windows, focusedId }
+      if (this.getTab(tab.id)) closable.push(tab)
+    }
+    if (closable.length === 0) return
+
+    const removedGroups = new Set<string>()
+    this.store.setState((state) => {
+      const tabs = { ...state.tabs }
+      const groups = { ...state.groups }
+      for (const tab of closable) {
+        delete tabs[tab.id]
+        const group = groups[tab.groupId]
+        if (!group) continue
+        const tabIds = group.tabIds.filter((groupId) => groupId !== tab.id)
+        if (tabIds.length === 0) {
+          delete groups[group.id]
+          removedGroups.add(group.id)
+          continue
+        }
+        groups[group.id] = {
+          ...group,
+          tabIds,
+          activeTabId: group.activeTabId === tab.id ? tabIds[tabIds.length - 1]! : group.activeTabId,
+        }
+      }
+      let focusedId = state.focusedId
+      if (focusedId && !groups[focusedId]) {
+        const next = Object.values(groups).sort((a, b) => b.z - a.z)[0]
+        focusedId = next?.id ?? null
+      }
+      return { tabs, groups, focusedId }
     })
-    this.#broadcastWindowEvent('window.closed', current)
+    for (const tab of closable) {
+      this.hub.unregisterEndpoint(`win:${tab.id}`)
+      this.#frames.delete(tab.id)
+      this.#initSent.delete(tab.id)
+      this.#loaded.delete(tab.id)
+      this.#broadcastWindowEvent('window.closed', tab)
+    }
+    for (const groupId of removedGroups) {
+      const state = this.store.getState()
+      if (state.focusedId === groupId) this.clearFocus()
+    }
+    const focused = this.focusedGroup()
+    if (focused) this.focusWindow(focused.id, { raise: false, silent: true })
     this.scheduleMenuRebuild()
     this.scheduleSave()
     this.#mirrorWindows()
   }
 
-  patchWindow(id: string, patch: Partial<WindowView>): void {
-    const view = this.getWindowView(id)
-    if (!view) return
+  patchTab(id: string, patch: Partial<TabView>): void {
+    const tab = this.getTab(id)
+    if (!tab) return
     this.store.setState((state) => ({
-      windows: { ...state.windows, [id]: { ...state.windows[id]!, ...patch } },
+      tabs: { ...state.tabs, [id]: { ...state.tabs[id]!, ...patch } },
+    }))
+  }
+
+  patchGroup(id: string, patch: Partial<GroupView>): void {
+    const group = this.getGroup(id)
+    if (!group) return
+    this.store.setState((state) => ({
+      groups: { ...state.groups, [id]: { ...state.groups[id]!, ...patch } },
     }))
   }
 
   setTitle(id: string, title: string): void {
     if (!title) return
-    this.patchWindow(id, { title })
+    const tab = this.resolveTab(id)
+    if (!tab) return
+    this.patchTab(tab.id, { title })
     this.scheduleSave()
   }
 
   updateContext(id: string, patch: Record<string, unknown>): void {
-    const view = this.getWindowView(id)
-    if (!view) return
-    this.patchWindow(id, { context: { ...view.context, ...patch } })
+    const tab = this.resolveTab(id)
+    if (!tab) return
+    this.patchTab(tab.id, { context: { ...tab.context, ...patch } })
     this.scheduleMenuRebuild()
     this.scheduleSave()
   }
 
   maximizeWindow(id: string | null): void {
     if (!id) return
-    const view = this.getWindowView(id)
-    if (!view || view.displayState === 'maximized') return
-    this.patchWindow(id, {
+    const group = this.resolveGroup(id)
+    if (!group || group.displayState === 'maximized') return
+    this.patchGroup(group.id, {
       displayState: 'maximized',
-      restoreGeometry: view.geometry,
+      restoreGeometry: group.geometry,
       geometry: maximizedRect(this.desktop(), MAXIMIZE_INSET),
     })
-    const next = this.getWindowView(id)
-    if (next) this.#broadcastWindowEvent('window.geometry', next)
+    const tab = this.activeTab(group)
+    if (tab) this.#broadcastWindowEvent('window.geometry', tab)
     this.scheduleMenuRebuild()
     this.scheduleSave()
   }
 
   restoreWindow(id: string | null): void {
     if (!id) return
-    const view = this.getWindowView(id)
-    if (!view || view.displayState !== 'maximized') return
+    const group = this.resolveGroup(id)
+    if (!group || group.displayState !== 'maximized') return
     const geometry = clampRect(
-      view.restoreGeometry ?? { ...view.geometry, x: 48, y: 48 },
+      group.restoreGeometry ?? { ...group.geometry, x: 48, y: 48 },
       this.desktop(),
-      view.minSize,
+      this.#minSizeOf(group),
     )
-    this.patchWindow(id, { displayState: 'normal', geometry, restoreGeometry: undefined })
-    const next = this.getWindowView(id)
-    if (next) this.#broadcastWindowEvent('window.geometry', next)
+    this.patchGroup(group.id, { displayState: 'normal', geometry, restoreGeometry: undefined })
+    const tab = this.activeTab(group)
+    if (tab) this.#broadcastWindowEvent('window.geometry', tab)
     this.scheduleMenuRebuild()
     this.scheduleSave()
   }
 
   toggleMaximize(id: string | null): void {
     if (!id) return
-    const view = this.getWindowView(id)
-    if (!view) return
-    if (view.displayState === 'maximized') this.restoreWindow(id)
-    else this.maximizeWindow(id)
+    const group = this.resolveGroup(id)
+    if (!group) return
+    if (group.displayState === 'maximized') this.restoreWindow(group.id)
+    else this.maximizeWindow(group.id)
   }
 
   /** 最大化窗口被拖动时：先还原，返回跟随指针的矩形。 */
   beginMove(id: string, pointerX: number, pointerY: number): Rect | null {
-    const view = this.getWindowView(id)
-    if (!view) return null
-    if (view.displayState !== 'maximized') return view.geometry
-    const size = view.restoreGeometry ?? {
+    const group = this.resolveGroup(id)
+    if (!group) return null
+    if (group.displayState !== 'maximized') return group.geometry
+    const size = group.restoreGeometry ?? {
       width: Math.min(760, this.desktop().width - 80),
       height: Math.min(520, this.desktop().height - 80),
       x: 0,
@@ -672,16 +910,17 @@ export class ShellRuntime {
         height: size.height,
       },
       this.desktop(),
-      view.minSize,
+      this.#minSizeOf(group),
     )
-    this.patchWindow(id, { displayState: 'normal', geometry: rect, restoreGeometry: undefined })
+    this.patchGroup(group.id, { displayState: 'normal', geometry: rect, restoreGeometry: undefined })
     return rect
   }
 
   otherRects(id: string): Rect[] {
-    return Object.values(this.store.getState().windows)
-      .filter((view) => view.id !== id)
-      .map((view) => view.geometry)
+    const group = this.resolveGroup(id)
+    return Object.values(this.store.getState().groups)
+      .filter((item) => item.id !== group?.id)
+      .map((item) => item.geometry)
   }
 
   snapMoveRect(id: string, rect: Rect): SnapResult {
@@ -689,19 +928,23 @@ export class ShellRuntime {
   }
 
   snapResizeRect(id: string, rect: Rect, handle: ResizeHandle): SnapResult {
-    const view = this.getWindowView(id)
-    return snapResize(rect, handle, this.desktop(), this.otherRects(id), view?.minSize ?? MIN_WINDOW_SIZE)
+    const group = this.resolveGroup(id)
+    const minSize = group ? this.#minSizeOf(group) : MIN_WINDOW_SIZE
+    return snapResize(rect, handle, this.desktop(), this.otherRects(id), minSize)
   }
 
   applyRect(id: string, rect: Rect, guides: Guide[] = []): void {
-    this.patchWindow(id, { geometry: clampRect(rect, this.desktop(), this.getWindowView(id)?.minSize) })
+    const group = this.resolveGroup(id)
+    if (!group) return
+    this.patchGroup(group.id, { geometry: clampRect(rect, this.desktop(), this.#minSizeOf(group)) })
     this.store.setState({ guides })
   }
 
   commitInteraction(id: string): void {
     this.store.setState({ guides: [], drag: null })
-    const view = this.getWindowView(id)
-    if (view) this.#broadcastWindowEvent('window.geometry', view)
+    const group = this.resolveGroup(id)
+    const tab = group ? this.activeTab(group) : null
+    if (tab) this.#broadcastWindowEvent('window.geometry', tab)
     this.scheduleSave()
     this.#mirrorWindows()
   }
@@ -735,7 +978,7 @@ export class ShellRuntime {
   frameLoaded(id: string): void {
     this.#loaded.add(id)
     this.#initSent.delete(id)
-    this.patchWindow(id, { iframeReady: false })
+    this.patchTab(id, { iframeReady: false })
     this.hub.setReady(`win:${id}`, false)
     this.#postInit(id)
   }
@@ -755,7 +998,7 @@ export class ShellRuntime {
   }
 
   #postInit(id: string): void {
-    const view = this.getWindowView(id)
+    const view = this.getTab(id)
     const frame = this.#frames.get(id)
     if (!view || !frame || !frame.contentWindow) return
     frame.contentWindow.postMessage(
@@ -765,7 +1008,7 @@ export class ShellRuntime {
           bootstrap: this.bootstrap,
           state: view.sessionState ?? null,
           context: view.context,
-          focused: this.store.getState().focusedId === id,
+          focused: this.store.getState().focusedId === view.groupId,
         },
       },
       '*',
@@ -795,13 +1038,13 @@ export class ShellRuntime {
     switch (message.type) {
       case 'sm:ready': {
         if (message.windowId && message.windowId !== id) return
-        const expected = this.getWindowView(id)?.nonce
+        const expected = this.getTab(id)?.nonce
         if (message.nonce && expected && message.nonce !== expected) return
         this.#markReady(id)
         break
       }
       case 'sm:activate': {
-        if (this.store.getState().focusedId !== id) this.focusWindow(id)
+        this.activateTab(id)
         break
       }
       case 'sm:bus': {
@@ -815,7 +1058,7 @@ export class ShellRuntime {
           this.toast('error', check.error ?? '会话状态过大')
           return
         }
-        this.patchWindow(id, { sessionState: check.value })
+        this.patchTab(id, { sessionState: check.value })
         this.scheduleSave()
         break
       }
@@ -830,16 +1073,17 @@ export class ShellRuntime {
         break
       }
       case 'sm:contextmenu': {
-        const view = this.getWindowView(id)
-        if (!view) return
-        const x = view.geometry.x + Number(message.x ?? 0)
-        const y = view.geometry.y + TITLEBAR_HEIGHT + Number(message.y ?? 0)
-        this.openContextMenu(view, String(message.scope ?? 'window'), x, y)
+        const tab = this.getTab(id)
+        const group = tab ? this.getGroup(tab.groupId) : null
+        if (!tab || !group) return
+        const x = group.geometry.x + Number(message.x ?? 0)
+        const y = group.geometry.y + TITLEBAR_HEIGHT + Number(message.y ?? 0)
+        this.openContextMenu(tab, String(message.scope ?? 'window'), x, y)
         break
       }
       case 'sm:log': {
         const level = message.level === 'error' ? 'error' : message.level === 'warn' ? 'warn' : 'info'
-        console[level](`[${this.getWindowView(id)?.pluginId ?? 'plugin'}]`, message.message)
+        console[level](`[${this.getTab(id)?.pluginId ?? 'plugin'}]`, message.message)
         break
       }
       default:
@@ -848,19 +1092,19 @@ export class ShellRuntime {
   }
 
   #markReady(id: string): void {
-    const view = this.getWindowView(id)
-    if (!view) return
+    const tab = this.getTab(id)
+    if (!tab) return
     if (!this.#initSent.has(id)) this.#postInit(id)
-    if (view.iframeReady) return
-    this.patchWindow(id, { iframeReady: true, ready: true })
+    if (tab.iframeReady) return
+    this.patchTab(id, { iframeReady: true })
     this.hub.setReady(`win:${id}`, true)
-    this.focusWindow(id, { raise: false })
+    this.focusWindow(tab.groupId, { raise: false })
   }
 
   /* ------------------------------ 右键菜单 ------------------------------ */
 
   openContextMenu(
-    view: WindowView | null,
+    view: TabView | null,
     scope: string,
     x: number,
     y: number,
@@ -905,13 +1149,14 @@ export class ShellRuntime {
 
   /* -------------------------------- 菜单 -------------------------------- */
 
-  facts(view?: WindowView | null, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  facts(view?: TabView | null, extra: Record<string, unknown> = {}): Record<string, unknown> {
     const focused = view ?? this.focusedWindow()
+    const group = focused ? this.getGroup(focused.groupId) : this.focusedGroup()
     return {
       'focus.type': focused?.typeId ?? null,
       'focus.pluginId': focused?.pluginId ?? null,
       'focus.dirty': focused?.context['focus.dirty'] === true,
-      'window.maximized': focused?.displayState === 'maximized',
+      'window.maximized': group?.displayState === 'maximized',
       'desktop.width': this.desktop().width,
       'desktop.height': this.desktop().height,
       ...(focused?.context ?? {}),
@@ -986,17 +1231,20 @@ export class ShellRuntime {
       case 'app.quit':
         window.host.quit()
         return
-      case 'app.closeFocusedWindow':
-        if (focused) await this.closeWindow(focused.id)
+      case 'app.closeFocusedWindow': {
+        const group = this.focusedGroup()
+        if (group) await this.closeWindow(group.id)
         return
+      }
       case 'app.openFolderWindow': {
-        const existing = Object.values(this.store.getState().windows).find(
-          (view) => view.typeId === 'folder',
+        const existing = Object.values(this.store.getState().tabs).find(
+          (tab) => tab.typeId === 'folder',
         )
-        if (existing) this.focusWindow(existing.id)
+        if (existing) this.activateTab(existing.id)
         else {
-          const { id } = await this.createWindow({ typeId: 'folder' })
+          const { id, tabId } = await this.createWindow({ typeId: 'folder' })
           this.focusWindow(id)
+          this.activateTab(tabId)
         }
         return
       }
@@ -1028,10 +1276,31 @@ export class ShellRuntime {
   /* ------------------------------ 持久化 ------------------------------ */
 
   snapshot(): WorkspaceSnapshot {
-    const { windows, focusedId } = this.store.getState()
-    const records: WindowRecord[] = Object.values(windows)
+    const { groups, tabs, focusedId } = this.store.getState()
+    const records: GroupRecord[] = Object.values(groups)
       .sort((a, b) => a.z - b.z)
-      .map((view) => ({ ...view }))
+      .map((group) => ({
+        id: group.id,
+        geometry: group.geometry,
+        displayState: group.displayState,
+        z: group.z,
+        restoreGeometry: group.restoreGeometry,
+        activeTabId: group.activeTabId,
+        tabs: group.tabIds
+          .map((id) => tabs[id])
+          .filter((tab): tab is TabView => Boolean(tab))
+          .map((tab) => ({
+            id: tab.id,
+            typeId: tab.typeId,
+            pluginId: tab.pluginId,
+            title: tab.title,
+            dedupeKey: tab.dedupeKey,
+            minSize: tab.minSize,
+            resizable: tab.resizable,
+            sessionState: tab.sessionState,
+            context: tab.context,
+          })),
+      }))
     return buildWorkspace(records, focusedId, this.#z)
   }
 
@@ -1073,9 +1342,11 @@ export class ShellRuntime {
   }
 
   #mirrorWindows(): void {
-    const info = Object.values(this.store.getState().windows)
-      .sort((a, b) => a.z - b.z)
-      .map((view) => this.#windowInfo(view))
+    const state = this.store.getState()
+    const info = Object.values(state.tabs)
+      .filter((tab) => Boolean(state.groups[tab.groupId]))
+      .sort((a, b) => (state.groups[a.groupId]?.z ?? 0) - (state.groups[b.groupId]?.z ?? 0))
+      .map((tab) => this.#windowInfo(tab))
     try {
       window.host.updateWindows(info)
     } catch {
@@ -1087,7 +1358,7 @@ export class ShellRuntime {
 
   #broadcastWindowEvent(
     topic: 'window.created' | 'window.closed' | 'window.focused' | 'window.geometry',
-    view: WindowView,
+    view: TabView,
   ): void {
     if (!this.#hub) return
     const payload = this.#windowInfo(view)
@@ -1104,15 +1375,15 @@ export class ShellRuntime {
     const desktop = initialDesktop()
     this.store.setState({ desktop })
     const state = this.store.getState()
-    const windows: Record<string, WindowView> = {}
-    for (const [id, view] of Object.entries(state.windows)) {
+    const groups: Record<string, GroupView> = {}
+    for (const [id, group] of Object.entries(state.groups)) {
       const geometry =
-        view.displayState === 'maximized'
+        group.displayState === 'maximized'
           ? maximizedRect(desktop, MAXIMIZE_INSET)
-          : clampRect(view.geometry, desktop, view.minSize)
-      windows[id] = { ...view, geometry }
+          : clampRect(group.geometry, desktop, this.#minSizeOf(group))
+      groups[id] = { ...group, geometry }
     }
-    this.store.setState({ windows })
+    this.store.setState({ groups })
     this.scheduleSave()
     this.scheduleMenuRebuild()
   }

@@ -5,8 +5,18 @@ import path from 'node:path'
 import { StoryMakerApp } from './driver'
 
 export { expect }
-export { StoryMakerApp, BusRequestError, repoRoot } from './driver'
-export type { CreateWindowInput, LaunchOptions, Rect, WindowInfo, WindowQuery, WorkspaceSnapshot } from './driver'
+export { StoryMakerApp, BusRequestError, folderWorkspace, repoRoot } from './driver'
+export type {
+  CreateWindowInput,
+  LaunchOptions,
+  Rect,
+  SeedFolderOptions,
+  WindowGroupInfo,
+  WindowInfo,
+  WindowQuery,
+  WindowTabInfo,
+  WorkspaceSnapshot,
+} from './driver'
 
 interface Fixtures {
   /** 已启动、已就绪的应用；用例结束后关掉并删掉临时 userData。 */

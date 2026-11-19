@@ -25,7 +25,7 @@ test.describe('拖拽移动', () => {
     expect(guides).toEqual([])
 
     await sm.saveNow()
-    expect(sm.readWorkspace()!.windows[0].geometry).toEqual(after.geometry)
+    expect(sm.readWorkspace()!.groups[0]!.geometry).toEqual(after.geometry)
   })
 
   test('拖出桌面时被夹回可用区域', async ({ sm }) => {

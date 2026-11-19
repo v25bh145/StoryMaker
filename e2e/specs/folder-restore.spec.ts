@@ -10,8 +10,8 @@ test.describe('folder 会话恢复', () => {
 
     const sm = await StoryMakerApp.launch({ env: { STORYMAKER_TEST_FOLDERS: tmpDir } })
     try {
-      await sm.waitForReady('w1')
-      const frame = sm.frame('w1')
+      await sm.waitForReady('g1')
+      const frame = sm.frame('g1')
 
       // 加根目录：folder 自动展开根，列出 a.txt 与 sub
       await frame.locator('.tool-button').first().click()
@@ -24,7 +24,7 @@ test.describe('folder 会话恢复', () => {
 
       await expect
         .poll(async () => {
-          const state = (await sm.snapshot()).windows[0]?.sessionState as
+          const state = (await sm.snapshot()).groups[0]?.tabs[0]?.sessionState as
             | { roots?: string[]; expanded?: Record<string, boolean> }
             | null
           return state?.expanded?.[path.join(tmpDir, 'sub')] ?? null
@@ -34,8 +34,8 @@ test.describe('folder 会话恢复', () => {
 
       // 重启后：根与 sub 都是「已展开」，子项应直接列出来
       await sm.restart()
-      await sm.waitForReady('w1')
-      const restored = sm.frame('w1')
+      await sm.waitForReady('g1')
+      const restored = sm.frame('g1')
       await expect(restored.locator('.tree-row[title="' + path.join(tmpDir, 'a.txt') + '"]')).toHaveCount(1)
       await expect(restored.locator('.tree-row[title="' + path.join(tmpDir, 'sub', 'inner.txt') + '"]')).toHaveCount(1)
     } finally {
