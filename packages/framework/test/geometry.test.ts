@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   clampRect,
   expandToFit,
+  resizePair,
+  sharesEdge,
   freeSpaceAt,
   maximizedRect,
   rectForNewWindow,
@@ -108,5 +110,54 @@ describe('窗口几何', () => {
       width: 1200,
       height: 800,
     })
+  })
+
+  it('贴合边判定要求投影重叠', () => {
+    const left = { x: 0, y: 0, width: 400, height: 300 }
+    expect(sharesEdge(left, { x: 400, y: 40, width: 300, height: 200 }, 'e')).toBe(true)
+    // 刚好在下方、不重叠
+    expect(sharesEdge(left, { x: 400, y: 300, width: 300, height: 200 }, 'e')).toBe(false)
+    // 差 1px 以内仍然算贴上
+    expect(sharesEdge(left, { x: 401, y: 0, width: 300, height: 200 }, 'e')).toBe(true)
+    expect(sharesEdge(left, { x: 402, y: 0, width: 300, height: 200 }, 'e')).toBe(false)
+  })
+
+  it('拉东边：自己变宽，邻居跟着左移并变窄', () => {
+    const result = resizePair(
+      // 拖出来的提案：右边已经拉到 460
+      { x: 0, y: 0, width: 460, height: 300 },
+      { x: 400, y: 0, width: 300, height: 300 },
+      'e',
+      { width: 220, height: 140 },
+      { width: 220, height: 140 },
+    )
+    expect(result.rect).toEqual({ x: 0, y: 0, width: 460, height: 300 })
+    expect(result.partner).toEqual({ x: 460, y: 0, width: 240, height: 300 })
+  })
+
+  it('拉东边不会把邻居压到小于最小尺寸', () => {
+    const result = resizePair(
+      { x: 0, y: 0, width: 460, height: 300 },
+      { x: 400, y: 0, width: 230, height: 300 },
+      'e',
+      { width: 220, height: 140 },
+      { width: 220, height: 140 },
+    )
+    // 邻居只能让到 220，所以自己最多到 410。
+    expect(result.rect.width).toBe(410)
+    expect(result.partner.width).toBe(220)
+    expect(result.partner.x).toBe(410)
+  })
+
+  it('拉北边：自己上移变矮，邻居跟着变矮', () => {
+    const result = resizePair(
+      { x: 0, y: 160, width: 300, height: 340 },
+      { x: 0, y: 0, width: 300, height: 200 },
+      'n',
+      { width: 220, height: 140 },
+      { width: 220, height: 140 },
+    )
+    expect(result.rect).toEqual({ x: 0, y: 160, width: 300, height: 340 })
+    expect(result.partner).toEqual({ x: 0, y: 0, width: 300, height: 160 })
   })
 })

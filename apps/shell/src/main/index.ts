@@ -10,6 +10,7 @@ import {
   type WindowInfo,
   type WorkspaceSnapshot,
 } from '@storymaker/manifest'
+import { toMenuTemplate } from '../shared/menu-template'
 import { CHANNELS, type BootstrapResult, type MessageOptions } from '../shared/protocol'
 import { PluginHost } from './plugins'
 import { WorkspaceStore } from './workspace-store'
@@ -166,31 +167,17 @@ const registerPluginProtocol = (): void => {
   })
 }
 
-const toMenuItem = (item: NativeMenuItem): MenuItemConstructorOptions => {
-  const options: MenuItemConstructorOptions = {
-    label: item.label,
-    enabled: item.enabled ?? true,
-    accelerator: item.accelerator,
-    type: item.type === 'submenu' ? 'submenu' : (item.type ?? 'normal'),
-    checked: item.checked,
-    role: item.role as MenuItemConstructorOptions['role'],
-  }
-  const id = item.command ?? item.id
-  if (id) options.id = id
-  if (item.submenu) options.submenu = item.submenu.map(toMenuItem)
-  if (!item.role && id && item.type !== 'separator') {
-    options.click = () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(CHANNELS.menuCommand, id)
-      }
-    }
-  }
-  return options
-}
-
 const applyMenu = (items: NativeMenuItem[]): void => {
-  const template = items.map(toMenuItem)
-  Menu.setApplicationMenu(template.length > 0 ? Menu.buildFromTemplate(template) : null)
+  const template = toMenuTemplate(items, (commandId) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(CHANNELS.menuCommand, commandId)
+    }
+  })
+  Menu.setApplicationMenu(
+    template.length > 0
+      ? Menu.buildFromTemplate(template as MenuItemConstructorOptions[])
+      : null,
+  )
 }
 
 const createMainWindow = (): BrowserWindow => {
@@ -317,6 +304,7 @@ const registerIpc = (): void => {
   })
 
   ipcMain.on(CHANNELS.menuSet, (_event, items: NativeMenuItem[]) => {
+    console.log('[menu] ipc received=', Array.isArray(items) ? items.length : typeof items)
     if (Array.isArray(items)) applyMenu(items)
   })
 

@@ -40,6 +40,41 @@ body {
 
 /* ---------------------------------- 窗口 --------------------------------- */
 
+/* 两个窗口贴合时的那条缝：1px 暗线，画在自己的边界内侧。 */
+.window-seam {
+  position: absolute;
+  background: rgba(15, 23, 42, 0.22);
+  pointer-events: none;
+}
+
+.window-seam-n {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+}
+
+.window-seam-e {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
+}
+
+.window-seam-s {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+}
+
+.window-seam-w {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+}
+
 .window-layer {
   position: absolute;
 }

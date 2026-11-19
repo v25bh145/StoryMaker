@@ -225,6 +225,98 @@ export function freeSpaceAt(
   return rect
 }
 
+/** 窗口的某一条边，供贴合联动用。 */
+export type ResizeEdge = 'n' | 's' | 'e' | 'w'
+
+const spansOverlap = (aStart: number, aEnd: number, bStart: number, bEnd: number): boolean =>
+  Math.min(aEnd, bEnd) - Math.max(aStart, bStart) > 0
+
+/** `other` 是否正好贴着 `rect` 的那条边（投影要有重叠）。 */
+export function sharesEdge(rect: Rect, other: Rect, edge: ResizeEdge, tolerance = 1): boolean {
+  switch (edge) {
+    case 'e':
+      return (
+        Math.abs(rect.x + rect.width - other.x) <= tolerance &&
+        spansOverlap(rect.y, rect.y + rect.height, other.y, other.y + other.height)
+      )
+    case 'w':
+      return (
+        Math.abs(other.x + other.width - rect.x) <= tolerance &&
+        spansOverlap(rect.y, rect.y + rect.height, other.y, other.y + other.height)
+      )
+    case 's':
+      return (
+        Math.abs(rect.y + rect.height - other.y) <= tolerance &&
+        spansOverlap(rect.x, rect.x + rect.width, other.x, other.x + other.width)
+      )
+    case 'n':
+      return (
+        Math.abs(other.y + other.height - rect.y) <= tolerance &&
+        spansOverlap(rect.x, rect.x + rect.width, other.x, other.x + other.width)
+      )
+  }
+}
+
+/**
+ * 拉伸贴合边时把邻居一起带走：两人共享的那条边只有一条，一方涨多少另一方就少多少。
+ *
+ * 两边的最小尺寸都会守住——被压到最小的那一方会反过来限制主动方的尺寸。
+ */
+export function resizePair(
+  rect: Rect,
+  partner: Rect,
+  edge: ResizeEdge,
+  minSize: { width: number; height: number },
+  partnerMinSize: { width: number; height: number },
+): { rect: Rect; partner: Rect } {
+  switch (edge) {
+    case 'e': {
+      const partnerRight = partner.x + partner.width
+      const shared = Math.min(
+        Math.max(rect.x + rect.width, rect.x + minSize.width),
+        partnerRight - partnerMinSize.width,
+      )
+      return {
+        rect: { ...rect, width: shared - rect.x },
+        partner: { ...partner, x: shared, width: partnerRight - shared },
+      }
+    }
+    case 'w': {
+      const selfRight = rect.x + rect.width
+      const shared = Math.max(
+        Math.min(rect.x, selfRight - minSize.width),
+        partner.x + partnerMinSize.width,
+      )
+      return {
+        rect: { ...rect, x: shared, width: selfRight - shared },
+        partner: { ...partner, width: shared - partner.x },
+      }
+    }
+    case 's': {
+      const partnerBottom = partner.y + partner.height
+      const shared = Math.min(
+        Math.max(rect.y + rect.height, rect.y + minSize.height),
+        partnerBottom - partnerMinSize.height,
+      )
+      return {
+        rect: { ...rect, height: shared - rect.y },
+        partner: { ...partner, y: shared, height: partnerBottom - shared },
+      }
+    }
+    case 'n': {
+      const selfBottom = rect.y + rect.height
+      const shared = Math.max(
+        Math.min(rect.y, selfBottom - minSize.height),
+        partner.y + partnerMinSize.height,
+      )
+      return {
+        rect: { ...rect, y: shared, height: selfBottom - shared },
+        partner: { ...partner, height: shared - partner.y },
+      }
+    }
+  }
+}
+
 const uniquePush = (list: number[], value: number): void => {
   if (!list.includes(value)) list.push(value)
 }

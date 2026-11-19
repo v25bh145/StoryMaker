@@ -371,6 +371,28 @@ export class StoryMakerApp {
     await this.page.mouse.down()
   }
 
+  /** 按住某个缩放手柄拖动，结束再松手——用于验证贴合边的联动拉伸。 */
+  async resizeWindowBy(id: string, handle: string, dx: number, dy: number): Promise<void> {
+    const grip = this.page.locator(`[data-window-id="${id}"] .resize-handle.resize-${handle}`)
+    const box = await grip.boundingBox()
+    if (!box) throw new Error(`窗口 ${id} 的缩放手柄 ${handle} 不可见`)
+    // 手柄压在两窗边界上时，边界点可能被判给邻居的同类手柄；
+    // 往窗口内侧挪 2px，确保按下的是这个窗口自己的手柄。
+    const layer = await this.page.locator(`[data-window-id="${id}"]`).boundingBox()
+    let startX = box.x + box.width / 2
+    let startY = box.y + box.height / 2
+    if (layer) {
+      const centerX = layer.x + layer.width / 2
+      const centerY = layer.y + layer.height / 2
+      startX += startX > centerX ? -2 : 2
+      startY += startY > centerY ? -2 : 2
+    }
+    await this.page.mouse.move(startX, startY)
+    await this.page.mouse.down()
+    await this.page.mouse.move(startX + dx, startY + dy, { steps: 8 })
+    await this.page.mouse.up()
+  }
+
   /** 按住某个标签不松手，用于拆出/迁移。 */
   async beginTabDrag(groupId: string, tabId: string): Promise<void> {
     const locator = this.page.locator(

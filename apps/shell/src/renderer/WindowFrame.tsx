@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
-import { touchingEdges, type ResizeHandle } from '@storymaker/framework'
+import { sharesEdge, touchingEdges, type ResizeHandle } from '@storymaker/framework'
 import type { Rect } from '@storymaker/manifest'
 import { shellRuntime, shellStore, TITLEBAR_HEIGHT, type GroupView, type TabView } from './shell'
 
@@ -181,7 +181,12 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           resizeRect(origin, handle, dx, dy),
           handle,
         )
-        shellRuntime.applyRect(group.id, result.rect, result.guides)
+        // 贴合的邻居跟着共享边一起走，否则拉开一条缝。
+        const applied = shellRuntime.resizeGroup(group.id, result.rect, handle)
+        shellRuntime.applyRect(group.id, applied.rect, result.guides)
+        for (const partner of applied.partners) {
+          shellRuntime.applyGeometry(partner.id, partner.geometry)
+        }
       }
     }
     const onUp = (): void => {
@@ -208,6 +213,10 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     .filter((item) => item.id !== group.id)
     .map((item) => item.geometry)
   const edges = touchingEdges(group.geometry, otherRects, desktop)
+  // 只有「贴着别的窗口」才画分隔线；贴着桌面边缘不画，那里本来就有窗口边界。
+  const seamEdges = (['n', 'e', 's', 'w'] as const).filter((edge) =>
+    otherRects.some((rect) => sharesEdge(group.geometry, rect, edge)),
+  )
   // 贴住的那条边不画阴影：把阴影层的裁剪框收到窗口边界上，那一侧就什么都不剩。
   const clipPath = `inset(${edges.top ? 0 : -80}px ${edges.right ? 0 : -80}px ${
     edges.bottom ? 0 : -80
@@ -366,6 +375,9 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           ))
         : null}
       </section>
+      {seamEdges.map((edge) => (
+        <div key={edge} className={`window-seam window-seam-${edge}`} aria-hidden="true" />
+      ))}
     </div>
   )
 }

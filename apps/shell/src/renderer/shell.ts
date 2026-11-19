@@ -12,9 +12,12 @@ import {
   rectForNewWindow,
   rectsIntersect,
   resolveCreateTarget,
+  resizePair,
+  sharesEdge,
   snapMove,
   snapResize,
   type Guide,
+  type ResizeEdge,
   type ResizeHandle,
   type SnapResult,
 } from '@storymaker/framework'
@@ -47,6 +50,18 @@ export const TITLEBAR_HEIGHT = 34
 export const MAXIMIZE_INSET = 0
 const SAVE_DEBOUNCE_MS = 400
 const MENU_DEBOUNCE_MS = 100
+
+/** 每个缩放手柄牵动哪几条边；贴合联动按边逐条处理。 */
+const RESIZE_EDGES: Record<ResizeHandle, readonly ResizeEdge[]> = {
+  n: ['n'],
+  s: ['s'],
+  e: ['e'],
+  w: ['w'],
+  ne: ['n', 'e'],
+  nw: ['n', 'w'],
+  se: ['s', 'e'],
+  sw: ['s', 'w'],
+}
 
 /** 标签：内容与通信的单位，端点地址是 `win:<id>`。 */
 export interface TabView extends TabRecord {
@@ -1038,11 +1053,23 @@ export class ShellRuntime {
    * 已经最大化的窗口，双击回到原来的尺寸。
    */
   zoomWindow(id: string, pointX: number, pointY: number): void {
-    console.log('[zoom] call', id, pointX, pointY)
     const group = this.resolveGroup(id)
     if (!group) return
     if (group.displayState === 'maximized') {
       this.restoreWindow(group.id)
+      return
+    }
+    // 铺开过一次了：再双击一次退回铺开前的几何，和「最大化 → 再点一下还原」同一套语义。
+    if (group.restoreGeometry) {
+      this.patchGroup(group.id, {
+        geometry: clampRect(group.restoreGeometry, this.desktop(), this.#minSizeOf(group)),
+        displayState: 'normal',
+        restoreGeometry: undefined,
+      })
+      const tab = this.activeTab(group)
+      if (tab) this.#broadcastWindowEvent('window.geometry', tab)
+      this.scheduleMenuRebuild()
+      this.scheduleSave()
       return
     }
     const others = Object.values(this.store.getState().groups)
@@ -1062,7 +1089,7 @@ export class ShellRuntime {
     this.patchGroup(group.id, {
       geometry: clampRect(target, desktop, this.#minSizeOf(group)),
       displayState: 'normal',
-      restoreGeometry: undefined,
+      restoreGeometry: group.geometry,
     })
     const tab = this.activeTab(group)
     if (tab) this.#broadcastWindowEvent('window.geometry', tab)
@@ -1100,17 +1127,64 @@ export class ShellRuntime {
   }
 
   applyRect(id: string, rect: Rect, guides: Guide[] = []): void {
+    this.applyGeometry(id, rect)
+    this.store.setState({ guides })
+  }
+
+  applyGeometry(id: string, rect: Rect): void {
     const group = this.resolveGroup(id)
     if (!group) return
-    this.patchGroup(group.id, { geometry: clampRect(rect, this.desktop(), this.#minSizeOf(group)) })
-    this.store.setState({ guides })
+    // 手改过几何以后，之前那次「铺开」就不再是回退点了。
+    this.patchGroup(group.id, {
+      geometry: clampRect(rect, this.desktop(), this.#minSizeOf(group)),
+      restoreGeometry: undefined,
+    })
+  }
+
+  /**
+   * 拉伸时把贴着这条边的邻居一起带走。
+   *
+   * 贴合的两条边在视觉上就是一条，单独动一边会立刻裂出一道缝，
+   * 所以这里把共享边当成一个整体来移动，返回邻居需要同步的几何。
+   */
+  resizeGroup(
+    id: string,
+    rect: Rect,
+    handle: ResizeHandle,
+  ): { rect: Rect; partners: { id: string; geometry: Rect }[] } {
+    const group = this.resolveGroup(id)
+    if (!group) return { rect, partners: [] }
+    let next = clampRect(rect, this.desktop(), this.#minSizeOf(group))
+    const partners: { id: string; geometry: Rect }[] = []
+    const others = Object.values(this.store.getState().groups).filter(
+      (other) => other.id !== group.id && other.displayState === 'normal',
+    )
+    for (const edge of RESIZE_EDGES[handle]) {
+      // 用拖动前的几何判断谁贴着这条边：next 已经挪过，缝隙已经张开了。
+      const partner = others.find((other) => sharesEdge(group.geometry, other.geometry, edge))
+      if (!partner) continue
+      const applied = resizePair(
+        next,
+        partner.geometry,
+        edge,
+        this.#minSizeOf(group),
+        this.#minSizeOf(partner),
+      )
+      next = applied.rect
+      partners.push({ id: partner.id, geometry: applied.partner })
+    }
+    return { rect: next, partners }
   }
 
   commitInteraction(id: string): void {
     this.store.setState({ guides: [], drag: null })
     const group = this.resolveGroup(id)
-    const tab = group ? this.activeTab(group) : null
-    if (tab) this.#broadcastWindowEvent('window.geometry', tab)
+    if (!group) return
+    // 联动拉伸可能改了两个窗口的几何，逐个通知，插件才知道自己的窗口变了。
+    for (const item of Object.values(this.store.getState().groups)) {
+      const tab = this.activeTab(item)
+      if (tab) this.#broadcastWindowEvent('window.geometry', tab)
+    }
     this.scheduleSave()
     this.#mirrorWindows()
   }
