@@ -80,7 +80,7 @@ test.describe('布局预设', () => {
       // 覆盖为当前：再开一个编辑器窗口后覆盖，预设变成两组。
       await sm.createWindow({
         typeId: 'editor',
-        params: { filePath: path.join(repoRoot, 'SPEC.md') },
+        params: { filePath: path.join(repoRoot, 'docs/specs/SPEC.md') },
       })
       await expect.poll(async () => (await sm.windows()).length).toBe(2)
       await sm.command(`preset.overwrite:${presetId}`)
