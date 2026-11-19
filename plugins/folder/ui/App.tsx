@@ -418,7 +418,10 @@ export function App(): ReactElement {
           onContextMenu={() => setSelected(entry.path)}
           title={entry.path}
         >
-          <span className={`chevron ${isDir ? (isOpen ? 'open' : '') : 'leaf'}`}>{isDir ? '▸' : ''}</span>
+          <span
+            className={`chevron ${isDir ? (isOpen ? 'open' : '') : 'leaf'}`}
+            aria-hidden="true"
+          />
           <span className="entry-icon">{isDir ? '📁' : '📄'}</span>
           {renaming === entry.path ? (
             <input
@@ -515,7 +518,7 @@ export function App(): ReactElement {
                   onContextMenu={() => setSelected(root)}
                   title={root}
                 >
-                  <span className={`chevron ${isOpen ? 'open' : ''}`}>▸</span>
+                  <span className={`chevron ${isOpen ? 'open' : ''}`} aria-hidden="true" />
                   <span className="entry-icon">🗂</span>
                   <span className="entry-name">{baseName(root)}</span>
                   <button

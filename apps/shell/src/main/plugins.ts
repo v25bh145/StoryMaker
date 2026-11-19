@@ -8,6 +8,7 @@ import {
   REQUEST_TIMEOUT_MS,
   type Address,
   type BusError,
+  type BusErrorCode,
   type Envelope,
   type PluginManifest,
   type PluginStatus,
@@ -534,9 +535,22 @@ const addressPluginId = (address: string): string | null => {
   return id.length > 0 ? id : null
 }
 
+/**
+ * 把插件抛出的错误归一成能跨 IPC 的 `BusError`。
+ *
+ * 插件习惯抛 `Object.assign(new Error(message), { code })`。`webContents.send` 用
+ * 结构化克隆，Error 只保留 name/message，自定义的 `code` 会被丢掉——归一成普通对象，
+ * 错误码才能原样到达渲染层（UI 和 e2e 都靠 code 判断 E_CONFLICT 之类的情况）。
+ */
 const asBusError = (error: unknown): BusError => {
-  if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
-    return error as BusError
+  if (error && typeof error === 'object') {
+    const candidate = error as { code?: unknown; message?: unknown; details?: unknown }
+    if (typeof candidate.code === 'string' && typeof candidate.message === 'string') {
+      const code = candidate.code as BusErrorCode
+      return candidate.details === undefined
+        ? { code, message: candidate.message }
+        : { code, message: candidate.message, details: candidate.details }
+    }
   }
   return busError('E_HANDLER', error instanceof Error ? error.message : String(error))
 }

@@ -29,6 +29,7 @@
     "plugins/**/*.ts",
     "plugins/**/*.tsx",
     "*.ts",
+    "e2e/**/*.ts",
     "tests/**/*.ts"
   ],
   "exclude": ["**/node_modules", "**/dist", "plugins/**/main.js", "plugins/**/lib/**"]

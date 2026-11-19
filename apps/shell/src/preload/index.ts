@@ -28,8 +28,6 @@ const api: HostApi = {
   onBeforeQuit: (listener) => subscribe<void>(CHANNELS.flush, listener),
   beforeQuitDone: () => ipcRenderer.send(CHANNELS.flushDone),
   updateWindows: (windows: WindowInfo[]) => ipcRenderer.send(CHANNELS.windowsUpdate, windows),
-  reportSmoke: (line: string) => ipcRenderer.send(CHANNELS.smoke, line),
-  reportSmokeDone: () => ipcRenderer.send(CHANNELS.smokeDone),
 }
 
 contextBridge.exposeInMainWorld('host', api)

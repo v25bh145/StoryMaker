@@ -96,6 +96,7 @@ export class WindowBridge {
   #initReject!: (error: Error) => void
   readonly whenReady: Promise<WindowInit>
   #init: WindowInit | null = null
+  #announced = false
 
   constructor() {
     const params = new URLSearchParams(window.location.search)
@@ -140,18 +141,16 @@ export class WindowBridge {
     })
 
     this.#requests.set('window.before-close', new Set([() => this.#askBeforeClose()]))
-    this.#readySoon()
   }
 
-  /** 第一次加载完成后再通知 shell，避免空白帧被当成就绪。 */
-  #readySoon(): void {
-    const notify = (): void =>
-      this.#post({ type: 'sm:ready', windowId: this.windowId, nonce: this.nonce })
-    if (document.readyState === 'complete' || document.readyState === 'interactive') {
-      queueMicrotask(notify)
-    } else {
-      window.addEventListener('DOMContentLoaded', () => queueMicrotask(notify), { once: true })
-    }
+  /**
+   * 收到 init 之后才宣布就绪。shell 只在 iframe load 之后（以及 attach 时）发 init，
+   * 所以 ready 永远晚于 load，不会出现「ready 先到、随即被 load 复位成未就绪」的竞态。
+   */
+  #announceReady(): void {
+    if (this.#announced) return
+    this.#announced = true
+    this.#post({ type: 'sm:ready', windowId: this.windowId, nonce: this.nonce })
   }
 
   #post(message: WindowToHostMessage): void {
@@ -162,6 +161,7 @@ export class WindowBridge {
     if (message.type === 'sm:init') {
       this.#init = message.init
       this.#initResolve(message.init)
+      this.#announceReady()
       return
     }
     if (message.type === 'sm:bus') {

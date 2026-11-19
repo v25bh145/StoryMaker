@@ -30,8 +30,8 @@ pnpm start            # 启动应用
 | `pnpm run build` | 依次构建 main/preload、shell 渲染层、插件 UI |
 | `pnpm test` | Vitest 单元测试（总线、when、几何、注册表、workspace、文本判定） |
 | `pnpm run typecheck` | `tsc --noEmit` |
-| `pnpm run test:smoke` | 启动 Electron 跑冒烟流程，输出 `SMOKE_OK` 才算通过 |
-| `pnpm run verify` | typecheck → test → build → smoke |
+| `pnpm run test:e2e` | Playwright 端到端测试：每个用例拉起真实 Electron（需先 `pnpm run build`） |
+| `pnpm run verify` | typecheck → test → build → e2e |
 
 > 没有 HMR：改完源码要 `pnpm run build`，再把应用**完全退出**（⌘Q）重新 `pnpm start`。只关窗口不会重载主进程和渲染层。
 >
@@ -46,7 +46,8 @@ packages/plugin-sdk/        # 插件 UI 侧客户端（握手、bus、state、me
 packages/manifest/          # manifest 类型、校验、semver、常量
 plugins/folder/             # 内置：文件夹窗口（main.js + ui/）
 plugins/editor/             # 内置：编辑窗口（CodeMirror 6）
-scripts/                    # build-main.mjs、build-plugins.mjs、smoke.mjs
+scripts/                    # build-main.mjs、build-plugins.mjs
+e2e/                        # Playwright 端到端测试（support/ 放驱动与 fixture，specs/ 按组一个文件）
 docs/adr/                   # 架构决策记录
 ```
 

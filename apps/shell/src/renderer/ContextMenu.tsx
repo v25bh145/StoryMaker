@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+} from 'react'
 import { useStore } from 'zustand'
 import { shellRuntime, shellStore, type MenuItemView } from './shell'
 
@@ -8,7 +16,9 @@ export function ContextMenu(): ReactElement | null {
   const [placement, setPlacement] = useState<{ x: number; y: number } | null>(null)
   const [active, setActive] = useState(-1)
 
-  useEffect(() => {
+  // 重置必须也走 layout effect：否则它会在这个测量 effect 之后才跑，把刚算好的位置清空，
+  // 菜单就停在未夹取的原始坐标上（贴边右键时会被视口裁掉）。
+  useLayoutEffect(() => {
     setPlacement(null)
     setActive(-1)
   }, [menu])
@@ -69,36 +79,50 @@ export function ContextMenu(): ReactElement | null {
   )
   let itemIndex = -1
 
+  /** 菜单外的任何一次按下：吃掉这次点击，只收起菜单。 */
+  const dismiss = (
+    event: ReactPointerEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>,
+  ): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    shellRuntime.closeContextMenu()
+  }
+
   return (
-    <div
-      ref={ref}
-      className="context-menu"
-      style={{ left: placement?.x ?? menu.x, top: placement?.y ?? menu.y }}
-      onContextMenu={(event) => event.preventDefault()}
-    >
-      {menu.entries.map((entry) => {
-        if (entry.kind === 'separator') return <div key={entry.id} className="context-separator" />
-        itemIndex += 1
-        const index = itemIndex
-        const isActive = enabledItems[index] === entry && active === index
-        return (
-          <button
-            key={entry.command}
-            type="button"
-            className={['context-item', isActive ? 'active' : '', entry.enabled ? '' : 'disabled']
-              .filter(Boolean)
-              .join(' ')}
-            disabled={!entry.enabled}
-            onMouseEnter={() => setActive(index)}
-            onClick={() => {
-              void shellRuntime.dispatchCommand(entry.command, menu.args)
-            }}
-          >
-            <span>{entry.label}</span>
-            {entry.accelerator ? <span className="context-accelerator">{entry.accelerator}</span> : null}
-          </button>
-        )
-      })}
-    </div>
+    <>
+      {/* 遮罩盖住窗口、插件 iframe 与桌面：点到哪儿都收起菜单，也不会穿透去触发被盖住的控件。
+          iframe 里的点击不会冒泡到外层文档，只有这层遮罩能接住它们。 */}
+      <div className="context-shield" onPointerDown={dismiss} onContextMenu={dismiss} />
+      <div
+        ref={ref}
+        className="context-menu"
+        style={{ left: placement?.x ?? menu.x, top: placement?.y ?? menu.y }}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        {menu.entries.map((entry) => {
+          if (entry.kind === 'separator') return <div key={entry.id} className="context-separator" />
+          itemIndex += 1
+          const index = itemIndex
+          const isActive = enabledItems[index] === entry && active === index
+          return (
+            <button
+              key={entry.command}
+              type="button"
+              className={['context-item', isActive ? 'active' : '', entry.enabled ? '' : 'disabled']
+                .filter(Boolean)
+                .join(' ')}
+              disabled={!entry.enabled}
+              onMouseEnter={() => setActive(index)}
+              onClick={() => {
+                void shellRuntime.dispatchCommand(entry.command, menu.args)
+              }}
+            >
+              <span>{entry.label}</span>
+              {entry.accelerator ? <span className="context-accelerator">{entry.accelerator}</span> : null}
+            </button>
+          )
+        })}
+      </div>
+    </>
   )
 }

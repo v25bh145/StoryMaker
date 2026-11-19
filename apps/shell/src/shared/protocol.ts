@@ -23,8 +23,6 @@ export const CHANNELS = {
   flush: 'host:flush',
   flushDone: 'host:flush:done',
   windowsUpdate: 'host:windows:update',
-  smoke: 'host:smoke:line',
-  smokeDone: 'host:smoke:done',
 } as const
 
 export interface BootstrapResult {
@@ -58,8 +56,6 @@ export interface HostApi {
   /** 把窗口表镜像给 host，供插件主模块同步查询。 */
   updateWindows(windows: WindowInfo[]): void
   /** 冒烟测试输出一行结果；正式运行不会调用。 */
-  reportSmoke(line: string): void
-  reportSmokeDone(): void
 }
 
 declare global {

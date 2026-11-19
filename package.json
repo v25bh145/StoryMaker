@@ -12,10 +12,9 @@
     "build:plugins": "node scripts/build-plugins.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:smoke": "node scripts/smoke.mjs",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
-    "verify": "pnpm run typecheck && pnpm test && pnpm run build && pnpm run test:smoke"
+    "verify": "pnpm run typecheck && pnpm test && pnpm run build && pnpm run test:e2e"
   },
   "dependencies": {
     "@codemirror/commands": "^6.7.1",

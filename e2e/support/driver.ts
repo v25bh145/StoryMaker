@@ -1,0 +1,300 @@
+import { _electron as electron, type ElectronApplication, type FrameLocator, type Page } from '@playwright/test'
+import type { Address, Rect, WindowInfo, WorkspaceSnapshot } from '@storymaker/manifest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+export type { Rect, WindowInfo, WorkspaceSnapshot }
+
+/** 总线请求失败时抛这个，保留 `code` 以便断言错误码。 */
+export class BusRequestError extends Error {
+  readonly code: string | undefined
+
+  constructor(code: string | undefined, message: string) {
+    super(code ? `[${code}] ${message}` : message)
+    this.name = 'BusRequestError'
+    this.code = code
+  }
+}
+
+/**
+ * 从 `start` 向上找仓库根（有 `apps/shell/package.json` 的那层）。
+ * 仓库是 `"type": "module"`，所以不用 `__dirname`。
+ */
+function findRepoRoot(start: string): string {
+  let dir = path.resolve(start)
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (fs.existsSync(path.join(dir, 'apps', 'shell', 'package.json'))) return dir
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  throw new Error(`从 ${start} 向上找不到仓库根（缺 apps/shell/package.json）`)
+}
+
+export const repoRoot = findRepoRoot(process.cwd())
+
+/** 驱动在总线里的身份；BusHub 的 `from` 只做类型约束，运行时可以是非保留地址。 */
+const TEST_FROM = 'test' as Address
+
+
+/**
+ * 子进程环境。
+ *
+ * 从桌面端 / Electron 里起的终端常常带着 `ELECTRON_RUN_AS_NODE=1`，继承下去会让
+ * Electron 退化成纯 Node（`require('electron').app` 是 undefined，进程立刻崩），
+ * 表现成 Playwright 的 "Process failed to launch!"。这里显式剔掉。
+ */
+function launchEnv(userDataDir: string, extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue
+    if (key === 'ELECTRON_RUN_AS_NODE') continue
+    env[key] = value
+  }
+  return { ...env, STORYMAKER_TEST: '1', STORYMAKER_USER_DATA: userDataDir, ...extra }
+}
+
+export interface LaunchOptions {
+  /** 不传就自己建一个临时目录，`dispose()` 时删掉。 */
+  userDataDir?: string
+  env?: Record<string, string>
+  args?: string[]
+  /** 在应用启动前写种子文件（例如预置 workspace.json）。 */
+  prepare?: (userDataDir: string) => void
+}
+
+export interface CreateWindowInput {
+  typeId: string
+  params?: unknown
+  dedupeKey?: string
+  geometry?: Rect
+  title?: string
+}
+
+export interface WindowQuery {
+  typeId?: string
+  pluginId?: string
+  dedupeKey?: string
+}
+
+/**
+ * 真实 Electron 应用的测试驱动。
+ *
+ * 纪律（见 CONTEXT.md 的「测试驱动」）：
+ * - 行为一律走总线：`hub.request('test', 'main', topic, payload)`，保证真的经过 main 端点；
+ * - 读数直读：快照、窗口上下文、workspace.json 都从驱动这一侧直接拿。
+ */
+export class StoryMakerApp {
+  readonly userDataDir: string
+  #app: ElectronApplication | null = null
+  #page: Page | null = null
+  #ownsUserData = false
+
+  private constructor(userDataDir: string) {
+    this.userDataDir = userDataDir
+  }
+
+  /** 拉起一个真实实例并等到 `phase === 'ready'`。 */
+  static async launch(options: LaunchOptions = {}): Promise<StoryMakerApp> {
+    const owned = !options.userDataDir
+    const userDataDir = options.userDataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-e2e-user-'))
+    const instance = new StoryMakerApp(userDataDir)
+    instance.#ownsUserData = owned
+    options.prepare?.(userDataDir)
+    await instance.#start(options)
+    return instance
+  }
+
+  get app(): ElectronApplication {
+    if (!this.#app) throw new Error('应用未启动')
+    return this.#app
+  }
+
+  get page(): Page {
+    if (!this.#page) throw new Error('应用未启动')
+    return this.#page
+  }
+
+  async #start(options: LaunchOptions): Promise<void> {
+    fs.mkdirSync(this.userDataDir, { recursive: true })
+    const app = await electron.launch({
+      cwd: repoRoot,
+      args: [path.join(repoRoot, 'apps', 'shell'), ...(options.args ?? [])],
+      env: launchEnv(this.userDataDir, options.env),
+      timeout: 60_000,
+    })
+    this.#app = app
+    const page = await app.firstWindow()
+    this.#page = page
+    page.setDefaultTimeout(15_000)
+    if (process.env.E2E_DEBUG) {
+      page.on('console', (message) => console.log(`  [renderer:${message.type()}] ${message.text()}`))
+      page.on('pageerror', (error) => console.log(`  [renderer:pageerror] ${error.message}`))
+    }
+
+    await page.waitForFunction(
+      () => {
+        const sm = window.__sm
+        if (!sm) return false
+        return sm.store.getState().phase !== 'loading'
+      },
+      undefined,
+      { timeout: 30_000 },
+    )
+
+    const status = await page.evaluate(() => {
+      const state = window.__sm!.store.getState()
+      return { phase: state.phase, error: state.error }
+    })
+    if (status.phase !== 'ready') {
+      throw new Error(`应用启动失败（phase=${status.phase}）：${status.error ?? '未知错误'}`)
+    }
+  }
+
+  /** 关掉应用；可以重复调用。 */
+  async close(): Promise<void> {
+    const app = this.#app
+    this.#app = null
+    this.#page = null
+    if (!app) return
+    try {
+      await app.close()
+    } catch {
+      // 应用可能已经被用例 quit 掉了；关闭失败不应该盖住真正的断言失败。
+    }
+  }
+
+  /** 关掉应用，并删掉自己建的临时 userData。 */
+  async dispose(): Promise<void> {
+    const dir = this.userDataDir
+    const owned = this.#ownsUserData
+    await this.close()
+    if (owned) fs.rmSync(dir, { recursive: true, force: true })
+  }
+
+  /** 保存会话 → 关掉应用 → 用同一个 userData 重新拉起。 */
+  async restart(): Promise<void> {
+    await this.saveNow()
+    await this.close()
+    await this.#start({})
+  }
+
+  /* -------------------------------- 行为 -------------------------------- */
+
+  /** 从渲染层发一个总线请求（`from: 'test'`）。 */
+  async request<T = unknown>(to: string, topic: string, payload?: unknown): Promise<T> {
+    const outcome = await this.page.evaluate(
+      async (input) => {
+        try {
+          const value = await window.__sm!.hub.request(input.from as Address, input.to as Address, input.topic, input.payload)
+          return { ok: true as const, value }
+        } catch (error) {
+          const failure = error as { code?: unknown; message?: unknown }
+          return {
+            ok: false as const,
+            code: typeof failure.code === 'string' ? failure.code : undefined,
+            message: typeof failure.message === 'string' ? failure.message : String(error),
+          }
+        }
+      },
+      { from: TEST_FROM, to, topic, payload },
+    )
+    if (!outcome.ok) throw new BusRequestError(outcome.code, outcome.message)
+    return outcome.value as T
+  }
+
+  createWindow(input: CreateWindowInput): Promise<{ id: string; created: boolean }> {
+    return this.request('main', 'window.create', input)
+  }
+
+  async closeWindow(id: string, force = false): Promise<void> {
+    await this.request('main', 'window.close', { id, force })
+  }
+
+  async focusWindow(id: string): Promise<void> {
+    await this.request('main', 'window.focus', { id })
+  }
+
+  /** 执行一条命令（走 `command.execute` → `dispatchCommand`）。 */
+  async command(commandId: string, args?: Record<string, unknown>): Promise<void> {
+    await this.request('main', 'command.execute', { commandId, args })
+  }
+
+  /* -------------------------------- 读数 -------------------------------- */
+
+  windows(query: WindowQuery = {}): Promise<WindowInfo[]> {
+    return this.request('main', 'window.query', query)
+  }
+
+  windowById(id: string): Promise<WindowInfo | null> {
+    return this.request('main', 'window.get', { id })
+  }
+
+  snapshot(): Promise<WorkspaceSnapshot> {
+    return this.request('main', 'layout.snapshot')
+  }
+
+  saveNow(): Promise<boolean> {
+    return this.page.evaluate(async () => await window.__sm!.saveNow())
+  }
+
+  /** 直接读 `<userData>/workspace.json`；没写过就是 null。 */
+  readWorkspace(): WorkspaceSnapshot | null {
+    const file = path.join(this.userDataDir, 'workspace.json')
+    if (!fs.existsSync(file)) return null
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as WorkspaceSnapshot
+  }
+
+  /** 窗口自己声明的上下文（插件通过 `setContext` 写进来的）。 */
+  contextOf(id: string): Promise<Record<string, unknown>> {
+    return this.page.evaluate((windowId) => {
+      const view = window.__sm!.store.getState().windows[windowId]
+      return view ? view.context : {}
+    }, id)
+  }
+
+  desktop(): Promise<{ width: number; height: number }> {
+    return this.page.evaluate(() => window.__sm!.store.getState().desktop)
+  }
+
+  /* -------------------------------- 便利 -------------------------------- */
+
+  /** 开一个 editor 窗口并等到它的 iframe 就绪。 */
+  async openEditor(filePath: string): Promise<WindowInfo> {
+    const { id } = await this.createWindow({
+      typeId: 'editor',
+      params: { filePath },
+      dedupeKey: `file:${filePath}`,
+    })
+    return this.waitForReady(id)
+  }
+
+  async waitForReady(id: string, timeoutMs = 20_000): Promise<WindowInfo> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const info = await this.windowById(id)
+      if (info?.ready) return info
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    throw new Error(`窗口 ${id} 在 ${timeoutMs}ms 内没有就绪`)
+  }
+
+  /** 进到某个窗口的 iframe 里找元素（`plugin://` 的跨 origin 帧）。 */
+  frame(id: string): FrameLocator {
+    return this.page.frameLocator(`[data-window-id="${id}"] iframe`)
+  }
+
+  /** 按住标题栏拖 `dx, dy` 像素。 */
+  async dragWindow(id: string, dx: number, dy: number): Promise<void> {
+    const titlebar = this.page.locator(`[data-window-id="${id}"] .window-titlebar`)
+    const box = await titlebar.boundingBox()
+    if (!box) throw new Error(`窗口 ${id} 的标题栏不可见`)
+    const startX = box.x + Math.min(60, box.width / 2)
+    const startY = box.y + box.height / 2
+    await this.page.mouse.move(startX, startY)
+    await this.page.mouse.down()
+    await this.page.mouse.move(startX + dx, startY + dy, { steps: 8 })
+    await this.page.mouse.up()
+  }
+}

@@ -36,7 +36,6 @@ export const TITLEBAR_HEIGHT = 34
 export const MAXIMIZE_INSET = 8
 const SAVE_DEBOUNCE_MS = 400
 const MENU_DEBOUNCE_MS = 100
-const READY_WAIT_MS = 10_000
 
 export interface WindowView extends WindowRecord {
   iframeReady: boolean
@@ -142,13 +141,10 @@ const messageOf = (error: unknown): string => {
   return String(error)
 }
 
-const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function waitUntil(check: () => boolean, timeoutMs: number, label: string): Promise<void> {
-  const started = Date.now()
-  while (!check()) {
-    if (Date.now() - started > timeoutMs) throw new Error(`等待超时：${label}`)
-    await delay(50)
+declare global {
+  interface Window {
+    /** 只在测试模式（?test=1）下定义：e2e 驱动通过它发信封、读快照。 */
+    __sm?: ShellRuntime
   }
 }
 
@@ -166,6 +162,7 @@ export class ShellRuntime {
   #toastTimer: ReturnType<typeof setTimeout> | null = null
   #frames = new Map<string, HTMLIFrameElement>()
   #initSent = new Set<string>()
+  #loaded = new Set<string>()
   #saveErrorShown = false
   #disposed = false
 
@@ -185,6 +182,9 @@ export class ShellRuntime {
   }
 
   async start(): Promise<void> {
+    if (new URLSearchParams(window.location.search).get('test') === '1') {
+      window.__sm = this
+    }
     try {
       const { bootstrap, warnings } = await window.host.bootstrap()
       this.#bootstrap = bootstrap
@@ -211,10 +211,6 @@ export class ShellRuntime {
       this.rebuildMenu()
       this.store.setState({ phase: 'ready' })
       this.scheduleSave()
-
-      if (new URLSearchParams(window.location.search).get('smoke') === '1') {
-        void this.#runSmoke()
-      }
     } catch (error) {
       this.store.setState({ phase: 'error', error: messageOf(error) })
     }
@@ -576,6 +572,7 @@ export class ShellRuntime {
     this.hub.unregisterEndpoint(`win:${id}`)
     this.#frames.delete(id)
     this.#initSent.delete(id)
+    this.#loaded.delete(id)
     this.store.setState((state) => {
       const windows = { ...state.windows }
       delete windows[id]
@@ -721,13 +718,22 @@ export class ShellRuntime {
 
   attachFrame(id: string, frame: HTMLIFrameElement): void {
     this.#frames.set(id, frame)
+    // load 可能先于 attach 到（此时 frameLoaded 找不到 frame），补发一次 init。
+    if (this.#loaded.has(id)) {
+      this.#initSent.delete(id)
+      this.#postInit(id)
+    }
   }
 
   detachFrame(id: string, frame: HTMLIFrameElement): void {
-    if (this.#frames.get(id) === frame) this.#frames.delete(id)
+    if (this.#frames.get(id) === frame) {
+      this.#frames.delete(id)
+      this.#loaded.delete(id)
+    }
   }
 
   frameLoaded(id: string): void {
+    this.#loaded.add(id)
     this.#initSent.delete(id)
     this.patchWindow(id, { iframeReady: false })
     this.hub.setReady(`win:${id}`, false)
@@ -1128,67 +1134,6 @@ export class ShellRuntime {
 
   #pluginEnabled(pluginId: string): boolean {
     return this.registry.plugins.some((plugin) => plugin.id === pluginId && plugin.enabled)
-  }
-
-  /* ------------------------------ 冒烟测试 ------------------------------ */
-
-  async #runSmoke(): Promise<void> {
-    const report = (line: string): void => window.host.reportSmoke(line)
-    try {
-      const folderType = this.#typeMap.get('folder')
-      if (!folderType) throw new Error('folder 窗口类型未注册')
-      const folder = await this.createWindow({ typeId: 'folder' }, { silent: true })
-      await waitUntil(
-        () => this.store.getState().windows[folder.id]?.iframeReady === true,
-        READY_WAIT_MS,
-        'folder 窗口就绪',
-      )
-      this.focusWindow(folder.id)
-
-      const repoRoot = this.bootstrap.paths.repoPlugins.replace(/\/plugins$/, '')
-      const entries = await this.hub.request<unknown[]>(
-        'main',
-        'plugin:folder',
-        'folder.readDir',
-        { path: repoRoot },
-      )
-      if (!Array.isArray(entries)) throw new Error('folder.readDir 未返回数组')
-
-      const filePath = `${repoRoot}/README.md`
-      const editor = await this.createWindow({
-        typeId: 'editor',
-        params: { filePath },
-        dedupeKey: `file:${filePath}`,
-      })
-      const deduped = await this.createWindow({
-        typeId: 'editor',
-        params: { filePath },
-        dedupeKey: `file:${filePath}`,
-      })
-      if (deduped.id !== editor.id || deduped.created) throw new Error('同一文件打开了两个编辑窗口')
-
-      const file = await this.hub.request<{ content: string }>(
-        'main',
-        'plugin:editor',
-        'editor.readFile',
-        { path: filePath },
-      )
-      if (typeof file?.content !== 'string' || file.content.length === 0) {
-        throw new Error('editor.readFile 未返回内容')
-      }
-
-      const saved = await this.saveNow()
-      if (!saved) throw new Error('布局保存失败')
-
-      const state = this.store.getState()
-      report(
-        `SMOKE_OK windows=${Object.keys(state.windows).length} folder=${folder.id} editor=${editor.id} entries=${entries.length} bytes=${file.content.length}`,
-      )
-    } catch (error) {
-      report(`SMOKE_FAIL ${messageOf(error)}`)
-    } finally {
-      window.host.reportSmokeDone()
-    }
   }
 
   dispose(): void {

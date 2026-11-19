@@ -126,19 +126,33 @@ body {
 }
 
 .chevron {
-  width: 12px;
+  width: 14px;
+  height: 14px;
   flex: none;
-  color: #9aa3b4;
-  font-size: 10px;
-  transition: transform 0.12s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #5b6474;
 }
 
-.chevron.open {
-  transform: rotate(90deg);
+/* 实心三角：收起时指右，展开时指下。两个方向都直接用边框画，避免旋转导致边缘发虚。
+   比原来的 ▸ 字形更粗、更黑，一眼能看出可折叠。 */
+.chevron::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 6px 0 6px 9px;
+  border-color: transparent transparent transparent currentColor;
 }
 
-.chevron.leaf {
-  transform: none;
+.chevron.open::before {
+  border-width: 7px 6px 0 6px;
+  border-color: currentColor transparent transparent transparent;
+}
+
+.chevron.leaf::before {
+  display: none;
 }
 
 .entry-icon {

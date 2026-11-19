@@ -14,8 +14,24 @@ import { CHANNELS, type BootstrapResult, type MessageOptions } from '../shared/p
 import { PluginHost } from './plugins'
 import { WorkspaceStore } from './workspace-store'
 
-const SMOKE = process.env.STORYMAKER_SMOKE === '1'
-if (SMOKE) app.disableHardwareAcceleration()
+const TEST = process.env.STORYMAKER_TEST === '1'
+
+/**
+ * 测试用户目录必须在任何 path / cookie 读取之前落地：WorkspaceStore、PluginHost、
+ * Electron session 都从这里取根目录，晚一步就会写到真实用户目录里。
+ */
+const testUserData = process.env.STORYMAKER_USER_DATA
+if (testUserData) app.setPath('userData', path.resolve(testUserData))
+if (TEST) app.disableHardwareAcceleration()
+
+/**
+ * 测试模式下原生目录选择器的替代输入：`STORYMAKER_TEST_FOLDERS` 用 path.delimiter 分隔，
+ * 每次「添加文件夹」按顺序取一个（用完后回到第一个）。只认测试模式，不影响真实运行。
+ */
+const testFolders = (process.env.STORYMAKER_TEST_FOLDERS ?? '')
+  .split(path.delimiter)
+  .filter(Boolean)
+let testFolderCursor = 0
 
 let mainWindow: BrowserWindow | null = null
 let pluginHost: PluginHost | null = null
@@ -192,7 +208,7 @@ const createMainWindow = (): BrowserWindow => {
     if (url !== current) event.preventDefault()
   })
   window.webContents.on('console-message', (_event, level, message, line, source) => {
-    if (SMOKE || level >= 2) log(`renderer[${level}] ${message} (${source}:${line})`)
+    if (level >= 2) log(`renderer[${level}] ${message} (${source}:${line})`)
   })
   window.webContents.on('did-fail-load', (_event, code, description, url) => {
     log(`页面加载失败 ${code} ${description} ${url}`)
@@ -205,8 +221,10 @@ const createMainWindow = (): BrowserWindow => {
   })
 
   const target = path.join(__dirname, '..', 'renderer', 'index.html')
+  const query: Record<string, string> = {}
+  if (TEST) query.test = '1'
   void window
-    .loadFile(target, SMOKE ? { query: { smoke: '1' } } : undefined)
+    .loadFile(target, Object.keys(query).length > 0 ? { query } : undefined)
     .catch((error) => log('渲染层加载失败', error))
   return window
 }
@@ -252,6 +270,12 @@ const registerIpc = (): void => {
   })
 
   ipcMain.handle(CHANNELS.openFolder, async (_event, options?: { defaultPath?: string }) => {
+    // 测试模式：e2e 没办法操作系统目录选择器，用环境变量给的路径序列顶替，循环取用。
+    if (TEST && testFolders.length > 0) {
+      const picked = testFolders[testFolderCursor % testFolders.length]!
+      testFolderCursor += 1
+      return [picked]
+    }
     const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
     const result = parent
       ? await dialog.showOpenDialog(parent, {
@@ -362,16 +386,5 @@ app.on('before-quit', (event) => {
 process.on('uncaughtException', (error) => {
   log('未捕获异常：', error)
 })
-
-if (SMOKE) {
-  ipcMain.on(CHANNELS.smoke, (_event, line: string) => {
-    console.log(line)
-  })
-  ipcMain.on('host:smoke:done', () => {
-    setTimeout(() => {
-      void shutdown()
-    }, 150)
-  })
-}
 
 export { latestSnapshot }

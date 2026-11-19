@@ -81,7 +81,7 @@ manifest 里的一条声明：一个窗口类型、一个命令、一个菜单�
 总线上的收件人：`main`、`win:<id>`、`plugin:<id>`、`type:<typeId>`、`*`。请求只能发给单播地址。
 
 **就绪缓冲（Readiness Buffer）**
-目标还没准备好时（窗口 iframe 未握手、插件未 `activate`），消息暂存在内存队列里，就绪后按序补投；TTL 10s，超时回错误。
+目标还没准备好时（窗口 iframe 未握手、插件未 `activate`），消息暂存在内存队列里，就绪后按序补投；TTL 10s，超时回错误。窗口的就绪信号由 SDK 在**收到 shell 的 `init` 之后**发出，所以 `load` 与就绪的先后是确定的，不会被晚到的 `load` 事件复位。
 
 **会话状态（Session State）**
 插件自己决定要保存的不透明 JSON，框架只负责搬运。编辑器存文件与光标，文件夹存根目录与展开节点。
@@ -90,10 +90,24 @@ manifest 里的一条声明：一个窗口类型、一个命令、一个菜单�
 `workspace.json` 里的全部内容：窗口列表（几何、z、类型、会话状态）+ 焦点 + zCounter。**工作区 = 布局 + 每个窗口的会话状态。**
 
 **遮罩层（Overlay）**
-盖在所有窗口与 iframe 之上的一层，用于拖拽、缩放、吸附参考线和右键菜单。它解决的是「iframe 会吃掉指针事件」这个具体问题。
+盖在所有窗口与 iframe 之上的一层，用于拖拽、缩放、吸附参考线和右键菜单。它解决的是「iframe 会吃掉指针事件」这个具体问题。右键菜单打开时另有一层透明遮罩：菜单外的第一次按下只收起菜单，不穿透到被盖住的窗口或插件界面。
 
 **吸附（Snapping）**
 拖拽／缩放时向桌面边缘或相邻窗口边缘对齐的交互行为，阈值 8px。它不进入数据模型，持久化的只有最终几何。
+
+## 测试
+
+**测试模式（Test Mode）**
+`STORYMAKER_TEST=1` 启动时，主窗口以 `?test=1` 加载，`start()` 首行把 `shellRuntime` 挂到 `window.__sm` 上，供 Playwright 直接调用。这是测试接缝，不是产品特性：不设这个环境变量时 `__sm` 不存在，其余行为完全一致。
+
+**测试用户目录（Test User Data）**
+`STORYMAKER_USER_DATA` 指向的目录。host 在任何 `path`／cookie 读取之前 `app.setPath('userData', …)`，于是 `workspace.json`、插件安装目录都落在临时目录里。每个 e2e 用例各用一份（`mkdtemp`），互不污染，也不碰真实用户 profile；需要固定布局的用例预先写一份 `workspace.json` 进去。
+
+**测试目录选择（Test Folder Picker）**
+`STORYMAKER_TEST_FOLDERS`（`path.delimiter` 分隔的绝对路径）在测试模式下替换原生的「打开文件夹」对话框：`dialog.openFolder` 不弹窗，按顺序循环返回列表里的下一个目录。e2e 因此能反复走「插件 → main → 回填根目录」的完整往返；不设这个变量时仍然弹真实选择器。
+
+**测试驱动（Test Driver）**
+`e2e/support/driver.ts` 里的 `StoryMakerApp`，e2e 用例唯一的操作入口。它用 Playwright `_electron` 起真实的 Electron 进程，行为一律走总线（`hub.request('test', …)`），读数直接读 `window.query`、`layout.snapshot`、`store`；只有当交互本身是被测对象（拖标题栏、缩放、在插件 iframe 里输入）时才驱动真实指针与键盘。
 
 ## 容易被误解的词
 
