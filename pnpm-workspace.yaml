@@ -3,6 +3,11 @@ packages:
   - packages/*
   - plugins/*
 
+allowBuilds:
+  electron: true
+  esbuild: true
+
+# pnpm < 12 reads this key; pnpm 12+ uses allowBuilds above.
 onlyBuiltDependencies:
   - electron
   - esbuild

@@ -6,7 +6,13 @@
 
 ## 快速开始
 
-需要 Node ≥ 20、pnpm，以及能运行 Electron 的桌面环境。
+需要 Node ≥ 20、pnpm，以及能运行 Electron 的桌面环境。macOS 上没有的话：
+
+```bash
+brew install node && npm install -g pnpm
+```
+
+然后：
 
 ```bash
 pnpm install          # 安装依赖（Electron 二进制由 postinstall 下载）
