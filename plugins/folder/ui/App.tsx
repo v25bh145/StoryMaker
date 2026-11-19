@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
-import { bridge } from '@storymaker/plugin-sdk'
+import { bridge, USER_INTERACTION_TIMEOUT_MS } from '@storymaker/plugin-sdk'
 
 const PAGE_SIZE = 500
 
@@ -137,7 +137,8 @@ export function App(): ReactElement {
 
   const addRoots = useCallback(async () => {
     try {
-      await sdk.request('plugin:folder', 'folder.addRoot', {})
+      // 原生选择器可能开着很久，别让 5 秒默认超时把它打断。
+      await sdk.request('plugin:folder', 'folder.addRoot', {}, { timeoutMs: USER_INTERACTION_TIMEOUT_MS })
     } catch (error) {
       showToast(`添加失败：${errorMessage(error)}`)
     }

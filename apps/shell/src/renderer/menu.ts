@@ -179,16 +179,6 @@ export function buildNativeMenu(
     builtin('app.saveActiveTab', '保存', 'CmdOrCtrl+S', focused),
   ])
 
-  const viewItems = toItems(contributions('view'))
-  if (!context.isPackaged) {
-    if (viewItems.length > 0) viewItems.push({ type: 'separator' })
-    viewItems.push(
-      { role: 'toggleDevTools', label: '开发者工具' },
-      { role: 'reload', label: '重新加载' },
-    )
-  }
-  add('视图', viewItems)
-
   const windowItems = toItems(contributions('window'))
   const pluginWindowItems = windowItems.filter(
     (item) =>
@@ -269,7 +259,6 @@ export function buildNativeMenu(
       'CmdOrCtrl+Alt+M',
       focused,
     ),
-    builtin('app.openFolderWindow', '文件夹窗口', 'CmdOrCtrl+Shift+F', true),
   )
   if (pluginWindowItems.length > 0) {
     windowMenu.push({ type: 'separator' }, ...pluginWindowItems)
@@ -304,6 +293,14 @@ export function buildNativeMenu(
   }
 
   const helpItems = toItems(contributions('help'))
+  // 没有「视图」页了：开发期的两个动作挂在帮助里，打包后不出现。
+  if (!context.isPackaged) {
+    if (helpItems.length > 0) helpItems.push({ type: 'separator' })
+    helpItems.push(
+      { role: 'toggleDevTools', label: '开发者工具' },
+      { role: 'reload', label: '重新加载' },
+    )
+  }
   if (!isMac) {
     if (helpItems.length > 0) helpItems.push({ type: 'separator' })
     helpItems.push(builtin('app.plugins', '插件…'), builtin('app.about', '关于 StoryMaker'))

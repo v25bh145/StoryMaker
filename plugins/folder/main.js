@@ -11,6 +11,8 @@ const path = require('node:path')
 const chokidar = require('chokidar')
 
 const SKIP_SEGMENTS = new Set(['.git', 'node_modules', '.DS_Store', '.Trash'])
+/** 选目录要等用户操作，不能用总线的 5 秒默认超时。 */
+const DIALOG_TIMEOUT_MS = 5 * 60_000
 const PAGE_SIZE = 500
 const MAX_PAGE_SIZE = 2000
 const TEXT_EXTENSIONS = new Set([
@@ -120,7 +122,7 @@ module.exports = {
     }
 
     const addRoots = async () => {
-      const selected = await ctx.bus.request('main', 'dialog.openFolder', {})
+      const selected = await ctx.bus.request('main', 'dialog.openFolder', {}, { timeoutMs: DIALOG_TIMEOUT_MS })
       const paths = Array.isArray(selected) ? selected.filter((item) => typeof item === 'string') : []
       if (paths.length === 0) return { added: 0 }
       for (const root of paths) {

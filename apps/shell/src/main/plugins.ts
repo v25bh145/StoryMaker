@@ -374,12 +374,20 @@ export class PluginHost {
     plugin.storage = storage
     this.#flushers.push(() => storage.flush())
 
-    const request = (to: string, topic: string, payload?: unknown): Promise<unknown> =>
-      host.#requestFromPlugin(plugin, to, topic, payload)
+    const request = (
+      to: string,
+      topic: string,
+      payload?: unknown,
+      options?: { timeoutMs?: number },
+    ): Promise<unknown> => host.#requestFromPlugin(plugin, to, topic, payload, options?.timeoutMs)
 
     const bus: PluginMainBus = {
-      request: <T = unknown>(to: string, topic: string, payload?: unknown): Promise<T> =>
-        request(to, topic, payload) as Promise<T>,
+      request: <T = unknown>(
+        to: string,
+        topic: string,
+        payload?: unknown,
+        options?: { timeoutMs?: number },
+      ): Promise<T> => request(to, topic, payload, options) as Promise<T>,
       emit: (to, topic, payload) => host.#emitFromPlugin(plugin, to, topic, payload),
       onRequest: (topic, handler) => {
         plugin.handlers.set(topic, handler)
@@ -446,7 +454,13 @@ export class PluginHost {
     }
   }
 
-  #requestFromPlugin(plugin: LoadedPlugin, to: string, topic: string, payload?: unknown): Promise<unknown> {
+  #requestFromPlugin(
+    plugin: LoadedPlugin,
+    to: string,
+    topic: string,
+    payload?: unknown,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  ): Promise<unknown> {
     const id = `plugin:${plugin.id}#${++this.#seq}`
     const envelope: Envelope = {
       id,
@@ -461,7 +475,7 @@ export class PluginHost {
       const timer = setTimeout(() => {
         plugin.pending.delete(id)
         reject(busError('E_TIMEOUT', `插件请求 ${topic} → ${to} 超时`))
-      }, REQUEST_TIMEOUT_MS)
+      }, timeoutMs)
       plugin.pending.set(id, { resolve, reject, timer })
       this.#options.sendToRenderer(envelope)
     })

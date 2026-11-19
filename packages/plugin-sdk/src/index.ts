@@ -1,4 +1,7 @@
+import { USER_INTERACTION_TIMEOUT_MS } from '@storymaker/manifest'
 import type { Address, BootstrapPayload, BusError, Envelope } from '@storymaker/manifest'
+
+export { USER_INTERACTION_TIMEOUT_MS }
 
 /* --------------------------- iframe ↔ shell 协议 --------------------------- */
 
@@ -26,8 +29,13 @@ export type WindowToHostMessage =
 
 /* ------------------------------ 插件主进程 ------------------------------ */
 
+export interface RequestOptions {
+  /** 需要用户操作的请求可以用 USER_INTERACTION_TIMEOUT_MS，别让 5 秒默认值打断用户。 */
+  timeoutMs?: number
+}
+
 export interface PluginMainBus {
-  request<T = unknown>(to: string, topic: string, payload?: unknown): Promise<T>
+  request<T = unknown>(to: string, topic: string, payload?: unknown, options?: RequestOptions): Promise<T>
   emit(to: string, topic: string, payload?: unknown): void
   onRequest(topic: string, handler: (payload: unknown, from: string) => unknown): () => void
 }
@@ -271,14 +279,19 @@ export class WindowBridge {
   }
 
   /** 请求某个地址，等回复。 */
-  request<T = unknown>(to: string, topic: string, payload?: unknown): Promise<T> {
+  request<T = unknown>(
+    to: string,
+    topic: string,
+    payload?: unknown,
+    options?: RequestOptions,
+  ): Promise<T> {
     if (!this.windowId) return Promise.reject({ code: 'E_INVALID', message: '窗口缺少 windowId' })
     const id = `${this.address}#${++this.#seq}`
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id)
         reject({ code: 'E_TIMEOUT', message: `请求 ${topic} → ${to} 超时` })
-      }, REQUEST_TIMEOUT_MS)
+      }, options?.timeoutMs ?? REQUEST_TIMEOUT_MS)
       this.#pending.set(id, {
         resolve: resolve as (value: unknown) => void,
         reject,

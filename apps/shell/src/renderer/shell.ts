@@ -23,6 +23,7 @@ import {
 } from '@storymaker/framework'
 import {
   BEFORE_CLOSE_TIMEOUT_MS,
+  USER_INTERACTION_TIMEOUT_MS,
   MIN_WINDOW_SIZE,
   busError,
   type Address,
@@ -861,7 +862,7 @@ export class ShellRuntime {
             `win:${tab.id}`,
             'window.save',
             {},
-            { timeoutMs: BEFORE_CLOSE_TIMEOUT_MS + 900 },
+            { timeoutMs: USER_INTERACTION_TIMEOUT_MS },
           )
           if (result?.saved === false) throw new Error('保存失败')
         } catch {
@@ -910,12 +911,15 @@ export class ShellRuntime {
             `win:${tab.id}`,
             'window.before-close',
             {},
-            { timeoutMs: BEFORE_CLOSE_TIMEOUT_MS + 200 },
+            { timeoutMs: USER_INTERACTION_TIMEOUT_MS },
           )
           // 任何一个标签拒绝，整次关闭都中止：不能关掉一半。
           if (!result || result.allow === false) return
-        } catch {
-          // 超时/未就绪按允许关闭处理：卡死的窗口不能把应用拖住。
+        } catch (error) {
+          // 问不到就别关：里面可能有没保存的内容。插件没就绪（E_TARGET_NOT_READY）除外。
+          if ((error as BusError | undefined)?.code === 'E_TARGET_NOT_READY') continue
+          this.toast('error', '窗口没有响应，关闭已取消')
+          return
         }
       }
       if (this.getTab(tab.id)) closable.push(tab)
@@ -1770,7 +1774,9 @@ export class ShellRuntime {
     const payload = { commandId, args: args ?? null, windowId: focused?.id ?? null }
     try {
       if (command.target === 'plugin') {
-        await this.hub.request('main', `plugin:${command.pluginId}`, 'command.execute', payload)
+        await this.hub.request('main', `plugin:${command.pluginId}`, 'command.execute', payload, {
+          timeoutMs: USER_INTERACTION_TIMEOUT_MS,
+        })
         return
       }
       if (command.target === 'focused-ui') {
@@ -1778,7 +1784,9 @@ export class ShellRuntime {
           this.toast('info', '先选择一个窗口')
           return
         }
-        await this.hub.request('main', `win:${focused.id}`, 'window.command', payload)
+        await this.hub.request('main', `win:${focused.id}`, 'window.command', payload, {
+          timeoutMs: USER_INTERACTION_TIMEOUT_MS,
+        })
         return
       }
       this.toast('error', `命令 target 不支持执行：${command.target ?? '空'}`)
@@ -1811,7 +1819,7 @@ export class ShellRuntime {
             `win:${tab.id}`,
             'window.save',
             {},
-            { timeoutMs: BEFORE_CLOSE_TIMEOUT_MS + 900 },
+            { timeoutMs: USER_INTERACTION_TIMEOUT_MS },
           )
           if (result?.saved) this.toast('info', `已保存「${tab.title}」`)
           else this.toast('info', `「${tab.title}」没有可保存的内容`)

@@ -29,6 +29,7 @@ if (TEST) app.disableHardwareAcceleration()
  * 测试模式下原生目录选择器的替代输入：`STORYMAKER_TEST_FOLDERS` 用 path.delimiter 分隔，
  * 每次「添加文件夹」按顺序取一个（用完后回到第一个）。只认测试模式，不影响真实运行。
  */
+const testDialogDelayMs = Number(process.env.STORYMAKER_TEST_DIALOG_DELAY_MS ?? '0')
 const testFolders = (process.env.STORYMAKER_TEST_FOLDERS ?? '')
   .split(path.delimiter)
   .filter(Boolean)
@@ -275,9 +276,13 @@ const registerIpc = (): void => {
 
   ipcMain.handle(CHANNELS.openFolder, async (_event, options?: { defaultPath?: string }) => {
     // 测试模式：e2e 没办法操作系统目录选择器，用环境变量给的路径序列顶替，循环取用。
+    // 延迟用于回归「用户在原生对话框里挑很久，请求被 5 秒超时打断」这条路径。
     if (TEST && testFolders.length > 0) {
       const picked = testFolders[testFolderCursor % testFolders.length]!
       testFolderCursor += 1
+      if (testDialogDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, testDialogDelayMs))
+      }
       return [picked]
     }
     const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined

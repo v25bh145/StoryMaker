@@ -7,6 +7,11 @@ export const MAX_PLUGIN_MESSAGE_QUEUE = 1000
 export const READY_TTL_MS = 10_000
 export const REQUEST_TIMEOUT_MS = 5_000
 export const BEFORE_CLOSE_TIMEOUT_MS = 1_500
+/**
+ * 需要用户操作的请求（选目录的原生对话框、关闭前的保存确认）没有固定耗时：
+ * 用户翻目录翻两分钟是正常的，用 5 秒的默认超时会把它打断。给它一个很大的兜底。
+ */
+export const USER_INTERACTION_TIMEOUT_MS = 5 * 60_000
 export const MIN_WINDOW_SIZE = { width: 220, height: 140 }
 export const SNAP_THRESHOLD = 8
 
