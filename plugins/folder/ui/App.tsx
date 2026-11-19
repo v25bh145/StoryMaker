@@ -80,7 +80,7 @@ export function App(): ReactElement {
   }, [])
 
   // 一次只读一层；单层超过一页（PAGE_SIZE）时由「加载更多」继续取下一页。
-  const load = useCallback(async (dir: string, append = false) => {
+  const load = useCallback(async (dir: string, append = false, quiet = false) => {
     const offset = append ? stateRef.current.children[dir]?.length ?? 0 : 0
     setLoading((current) => ({ ...current, [dir]: true }))
     try {
@@ -96,7 +96,7 @@ export function App(): ReactElement {
       }))
       setHasMore((current) => ({ ...current, [dir]: result.length === PAGE_SIZE }))
     } catch (error) {
-      showToast(`读取失败：${errorMessage(error)}`)
+      if (!quiet) showToast(`读取失败：${errorMessage(error)}`)
     } finally {
       setLoading((current) => ({ ...current, [dir]: false }))
     }
@@ -295,10 +295,14 @@ export function App(): ReactElement {
         setSelected(persisted.selected)
         setShowHidden(persisted.showHidden)
         setReady(true)
-        for (const root of persisted.roots) {
-          watchRoot(root)
-          void load(root)
+        for (const root of persisted.roots) watchRoot(root)
+        // 恢复时「已展开」的目录要一次读回来：只读根目录的话，子目录会画成展开态却
+        // 没有子项，用户得先折叠再展开才触发那一层的 load。失败静默（目录可能已被删）。
+        const restoreDirs = new Set(persisted.roots)
+        for (const [dir, open] of Object.entries(persisted.expanded)) {
+          if (open) restoreDirs.add(dir)
         }
+        for (const dir of restoreDirs) void load(dir, false, true)
       } catch (error) {
         if (!disposed) setFatal(errorMessage(error))
       }
