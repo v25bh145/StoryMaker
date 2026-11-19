@@ -90,10 +90,18 @@ export interface ToastState {
   message: string
 }
 
+export interface MergeTarget {
+  groupId: string
+  /** 插到目标组标签列表的第几位。 */
+  index: number
+}
+
 export interface DragState {
   windowId: string
   mode: 'move' | 'resize'
   handle: ResizeHandle | null
+  /** 拖动中命中别的组标题栏时的投放落点。 */
+  merge?: MergeTarget | null
 }
 
 export interface ShellState {
@@ -961,6 +969,80 @@ export class ShellRuntime {
 
   setDrag(drag: DragState | null): void {
     this.store.setState({ drag })
+  }
+
+  /** 拖动过程中把投放落点写进 drag 状态，界面据此画高亮与插入线。 */
+  setMergeTarget(target: MergeTarget | null): void {
+    const { drag } = this.store.getState()
+    if (!drag || drag.mode !== 'move') return
+    const current = drag.merge ?? null
+    if (current?.groupId === target?.groupId && current?.index === target?.index) return
+    this.store.setState({ drag: { ...drag, merge: target } })
+  }
+
+  /**
+   * 指针落在哪个组的标题栏上、插到第几位。
+   *
+   * 插入位置按标签包围盒的中点算：指针在某个标签左半边就插到它前面。
+   * 只有一个标签（标签条没显示）时按组的左/右半边判断。
+   */
+  mergeTargetAt(clientX: number, clientY: number, sourceGroupId: string): MergeTarget | null {
+    const { groups } = this.store.getState()
+    const candidates = Object.values(groups)
+      .filter((group) => group.id !== sourceGroupId && group.displayState === 'normal')
+      .sort((a, b) => b.z - a.z)
+    for (const group of candidates) {
+      const { x, y, width } = group.geometry
+      if (clientX < x || clientX > x + width) continue
+      if (clientY < y || clientY > y + TITLEBAR_HEIGHT) continue
+      const strip = document.querySelector(`[data-window-id="${group.id}"] .window-tabs`)
+      const tabs = strip ? Array.from(strip.querySelectorAll<HTMLElement>('.window-tab')) : []
+      let index = 1
+      if (tabs.length > 0) {
+        index = tabs.findIndex((element) => {
+          const rect = element.getBoundingClientRect()
+          return clientX < rect.left + rect.width / 2
+        })
+        if (index === -1) index = tabs.length
+      } else if (clientX < x + width / 2) {
+        index = 0
+      }
+      return { groupId: group.id, index }
+    }
+    return null
+  }
+
+  /**
+   * 把 `sourceGroupId` 的所有标签按 `index` 插进目标组，源组随之消失。
+   * 源的活跃标签在新组里保持活跃。
+   */
+  mergeGroup(sourceGroupId: string, targetGroupId: string, index: number): boolean {
+    if (sourceGroupId === targetGroupId) return false
+    const state = this.store.getState()
+    const source = state.groups[sourceGroupId]
+    const target = state.groups[targetGroupId]
+    if (!source || !target) return false
+    const moving = this.tabsOf(source)
+    if (moving.length === 0) return false
+
+    const insertAt = Math.max(0, Math.min(index, target.tabIds.length))
+    const tabIds = [...target.tabIds]
+    tabIds.splice(insertAt, 0, ...moving.map((tab) => tab.id))
+    const tabs = { ...state.tabs }
+    for (const tab of moving) tabs[tab.id] = { ...tab, groupId: targetGroupId }
+
+    const groups = {
+      ...state.groups,
+      [targetGroupId]: { ...target, tabIds, activeTabId: source.activeTabId },
+    }
+    delete groups[sourceGroupId]
+
+    this.store.setState({ groups, tabs, drag: null, guides: [] })
+    this.activateTab(source.activeTabId)
+    this.scheduleMenuRebuild()
+    this.scheduleSave()
+    this.#mirrorWindows()
+    return true
   }
 
   desktop(): { width: number; height: number } {

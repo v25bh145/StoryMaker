@@ -351,6 +351,37 @@ export class StoryMakerApp {
     return this.page.frameLocator(`[data-window-id="${id}"] iframe:not([hidden])`)
   }
 
+  /**
+   * 按住标题栏不松手，供测试检查拖动中的投放反馈。
+   * 配合 `moveWindowDrag` + `endWindowDrag` 使用。
+   */
+  async beginWindowDrag(id: string): Promise<void> {
+    const titlebar = this.page.locator(`[data-window-id="${id}"] .window-titlebar`)
+    const box = await titlebar.boundingBox()
+    if (!box) throw new Error(`窗口 ${id} 的标题栏不可见`)
+    const startX = box.x + Math.min(60, box.width / 2)
+    const startY = box.y + box.height / 2
+    await this.page.mouse.move(startX, startY)
+    await this.page.mouse.down()
+  }
+
+  /** 拖动中把指针移到目标坐标。 */
+  async moveWindowDrag(x: number, y: number): Promise<void> {
+    await this.page.mouse.move(x, y, { steps: 8 })
+  }
+
+  /** 松手，结束拖动。 */
+  async endWindowDrag(): Promise<void> {
+    await this.page.mouse.up()
+  }
+
+  /** 把 `id` 的标题栏拖到屏幕坐标 `(x, y)` 并松手。 */
+  async dragWindowTo(id: string, x: number, y: number): Promise<void> {
+    await this.beginWindowDrag(id)
+    await this.moveWindowDrag(x, y)
+    await this.endWindowDrag()
+  }
+
   /** 按住标题栏拖 `dx, dy` 像素。 */
   async dragWindow(id: string, dx: number, dy: number): Promise<void> {
     const titlebar = this.page.locator(`[data-window-id="${id}"] .window-titlebar`)

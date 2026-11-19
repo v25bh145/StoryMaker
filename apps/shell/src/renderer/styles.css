@@ -83,6 +83,13 @@ body {
   cursor: grabbing;
 }
 
+/* 拖动时指针停在其他组标题栏上：整条标题栏亮一下，配合标签条上的插入线。 */
+.window-titlebar-drop {
+  background: linear-gradient(180deg, #e8f0ff 0%, #dce8fb 100%);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  border-radius: 6px 6px 0 0;
+}
+
 .window-title {
   display: flex;
   align-items: baseline;
@@ -145,6 +152,7 @@ body {
 /* --------------------------------- 标签条 --------------------------------- */
 /* 只在组里多于一个标签时出现；标题栏仍拖着整个组。 */
 .window-tabs {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 2px;
@@ -193,6 +201,16 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.window-tab-insert {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
 }
 
 .window-tab-dirty {

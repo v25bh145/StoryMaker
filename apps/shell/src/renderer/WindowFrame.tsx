@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import type { ResizeHandle } from '@storymaker/framework'
@@ -53,13 +53,37 @@ function TabFrame({ tab, active }: { tab: TabView; active: boolean }): ReactElem
 
 export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[] }): ReactElement {
   const focused = useStore(shellStore, (state) => state.focusedId === group.id)
+  const mergeTarget = useStore(shellStore, (state) => state.drag?.merge ?? null)
+  const isDropTarget = mergeTarget?.groupId === group.id
+  const mergeIndex = isDropTarget ? mergeTarget!.index : null
+  const stripRef = useRef<HTMLDivElement>(null)
+  const [insertLeft, setInsertLeft] = useState<number | null>(null)
   const active = tabs.find((tab) => tab.id === group.activeTabId) ?? tabs[0]
   if (!active) {
     // 组里一个标签都没有时不该渲染；留个占位避免崩溃。
     return <section className="window" data-window-id={group.id} hidden />
   }
+  // 投放目标即使只有一个标签也要把标签条亮出来，插入线才有地方画。
+  const showStrip = tabs.length > 1 || isDropTarget
   const maximized = group.displayState === 'maximized'
   const dirty = active.context['focus.dirty'] === true
+
+  useLayoutEffect(() => {
+    const strip = stripRef.current
+    if (!strip || mergeIndex === null) {
+      setInsertLeft(null)
+      return
+    }
+    const elements = Array.from(strip.querySelectorAll<HTMLElement>('.window-tab'))
+    if (elements.length === 0) {
+      setInsertLeft(4)
+      return
+    }
+    const base = strip.getBoundingClientRect().left
+    const reference = elements[Math.min(mergeIndex, elements.length - 1)]!
+    const rect = reference.getBoundingClientRect()
+    setInsertLeft((mergeIndex >= elements.length ? rect.right : rect.left) - base - 1)
+  }, [mergeIndex, tabs.length])
 
   const startInteraction = (mode: 'move' | 'resize', handle: ResizeHandle | null) => (
     event: ReactPointerEvent,
@@ -85,6 +109,9 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           y: origin.y + dy,
         })
         shellRuntime.applyRect(group.id, result.rect, result.guides)
+        shellRuntime.setMergeTarget(
+          shellRuntime.mergeTargetAt(moveEvent.clientX, moveEvent.clientY, group.id),
+        )
       } else if (handle) {
         const result = shellRuntime.snapResizeRect(
           group.id,
@@ -97,6 +124,11 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     const onUp = (): void => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      const pending = shellRuntime.store.getState().drag?.merge ?? null
+      if (mode === 'move' && pending && pending.groupId !== group.id) {
+        shellRuntime.mergeGroup(group.id, pending.groupId, pending.index)
+        return
+      }
       shellRuntime.commitInteraction(group.id)
     }
     window.addEventListener('pointermove', onMove)
@@ -132,7 +164,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
       }}
     >
       <header
-        className="window-titlebar"
+        className={isDropTarget ? 'window-titlebar window-titlebar-drop' : 'window-titlebar'}
         style={{ height: TITLEBAR_HEIGHT }}
         onPointerDown={startInteraction('move', null)}
         onDoubleClick={() => shellRuntime.toggleMaximize(group.id)}
@@ -174,8 +206,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           </button>
         </div>
       </header>
-      {tabs.length > 1 ? (
-        <div className="window-tabs" role="tablist" aria-label="窗口标签">
+      {showStrip ? (
+        <div className="window-tabs" role="tablist" aria-label="窗口标签" ref={stripRef}>
           {tabs.map((tab) => {
             const isActive = tab.id === active.id
             const tabDirty = tab.context['focus.dirty'] === true
@@ -197,6 +229,9 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
               </button>
             )
           })}
+          {insertLeft !== null ? (
+            <span className="window-tab-insert" style={{ left: insertLeft }} aria-hidden="true" />
+          ) : null}
         </div>
       ) : null}
       <div className="window-body">
