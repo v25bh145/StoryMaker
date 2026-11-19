@@ -7,6 +7,7 @@ import {
   evaluateWhen,
   maximizedRect,
   rectForNewWindow,
+  resolveCreateTarget,
   snapMove,
   snapResize,
   type Guide,
@@ -553,15 +554,29 @@ export class ShellRuntime {
     }
     const state = this.store.getState()
 
-    // 1. 去重：同类型且（单例或同 dedupeKey）命中时只激活已有标签。
-    const existingTab = Object.values(state.tabs).find((tab) => {
-      if (tab.typeId !== type.id) return false
-      if (type.singleton) return true
-      return input.dedupeKey !== undefined && tab.dedupeKey === input.dedupeKey
-    })
-    if (existingTab) {
-      this.activateTab(existingTab.id)
-      return { id: existingTab.groupId, tabId: existingTab.id, created: false }
+    // 1. 落位：去重 → 指定组 → 同类型最早的组 → 新组（判定本身在纯函数里，见 window-target.ts）。
+    const orderedGroups = Object.values(state.groups).sort(
+      (a, b) => this.#groupOrder(a.id) - this.#groupOrder(b.id),
+    )
+    const target = resolveCreateTarget(
+      {
+        typeId: type.id,
+        singleton: type.singleton === true,
+        dedupeKey: input.dedupeKey,
+        groupId: input.groupId,
+      },
+      orderedGroups.map((group) => ({
+        id: group.id,
+        tabs: this.tabsOf(group).map((tab) => ({
+          id: tab.id,
+          typeId: tab.typeId,
+          dedupeKey: tab.dedupeKey,
+        })),
+      })),
+    )
+    if (target.kind === 'tab') {
+      this.activateTab(target.tabId)
+      return { id: target.groupId, tabId: target.tabId, created: false }
     }
 
     const minSize = type.minSize ?? MIN_WINDOW_SIZE
@@ -578,17 +593,12 @@ export class ShellRuntime {
       context: {},
     }
 
-    // 2. 落位：指定组 → 同类型「序号最前」的组末尾 → 新组。
-    const target =
-      (input.groupId ? this.getGroup(input.groupId) : undefined) ??
-      Object.values(state.groups)
-        .filter((group) => this.tabsOf(group).some((tab) => tab.typeId === type.id))
-        .sort((a, b) => this.#groupOrder(a.id) - this.#groupOrder(b.id))[0]
-
-    if (target) {
+    // 2. 追加到已存在的组末尾。
+    if (target.kind === 'group') {
+      const groupId = target.groupId
       const tab = this.#insertTab(tabInput)
       this.store.setState((current) => {
-        const group = current.groups[target.id]!
+        const group = current.groups[groupId]!
         return {
           groups: {
             ...current.groups,
@@ -602,7 +612,7 @@ export class ShellRuntime {
       this.scheduleMenuRebuild()
       this.scheduleSave()
       this.#mirrorWindows()
-      return { id: target.id, tabId, created: true }
+      return { id: groupId, tabId, created: true }
     }
 
     const desktop = this.desktop()

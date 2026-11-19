@@ -142,6 +142,65 @@ body {
   color: #fff;
 }
 
+/* --------------------------------- 标签条 --------------------------------- */
+/* 只在组里多于一个标签时出现；标题栏仍拖着整个组。 */
+.window-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 3px 4px 0;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: none;
+}
+
+.window-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.window-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: default;
+}
+
+.window-tab:hover {
+  background: rgba(28, 35, 51, 0.06);
+  color: var(--ink);
+}
+
+.window-tab-active {
+  background: #fff;
+  border-color: var(--line);
+  color: var(--ink);
+  box-shadow: 0 -1px 0 var(--line) inset;
+}
+
+.window-tab-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.window-tab-dirty {
+  color: #b4541b;
+  font-size: 12px;
+  line-height: 1;
+}
+
 .window-body {
   position: relative;
   flex: 1;

@@ -174,6 +174,31 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           </button>
         </div>
       </header>
+      {tabs.length > 1 ? (
+        <div className="window-tabs" role="tablist" aria-label="窗口标签">
+          {tabs.map((tab) => {
+            const isActive = tab.id === active.id
+            const tabDirty = tab.context['focus.dirty'] === true
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                className={isActive ? 'window-tab window-tab-active' : 'window-tab'}
+                data-tab-id={tab.id}
+                title={tab.title}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => shellRuntime.activateTab(tab.id)}
+              >
+                <span className="window-tab-title">{tab.title}</span>
+                <span className="window-kind">{tab.typeId}</span>
+                {tabDirty ? <span className="window-tab-dirty">•</span> : null}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
       <div className="window-body">
         {tabs.map((tab) => (
           <TabFrame key={tab.id} tab={tab} active={tab.id === active.id} />
