@@ -58,6 +58,165 @@ async function doubleClickTitlebar(sm: StoryMakerApp, id: string): Promise<void>
   await sm.page.mouse.dblclick(box.x + 30, box.y + box.height / 2)
 }
 
+
+test('同一条边并排贴着两个窗口时，整条边线一起移动', async ({ tmpDir }) => {
+  const root = path.join(tmpDir, 'work')
+  fs.mkdirSync(root, { recursive: true })
+
+  const workspace: WorkspaceSnapshot = {
+    version: 2,
+    zCounter: 3,
+    focusedId: 'g1',
+    presets: [],
+    groups: [
+      {
+        id: 'g1',
+        geometry: { x: 0, y: 0, width: 600, height: 600 },
+        displayState: 'normal',
+        z: 3,
+        activeTabId: 'w1',
+        tabs: [folderTab('w1', root)],
+      },
+      {
+        id: 'g2',
+        geometry: { x: 600, y: 0, width: 300, height: 250 },
+        displayState: 'normal',
+        z: 1,
+        activeTabId: 'w2',
+        tabs: [folderTab('w2', root)],
+      },
+      {
+        id: 'g3',
+        geometry: { x: 600, y: 300, width: 300, height: 300 },
+        displayState: 'normal',
+        z: 2,
+        activeTabId: 'w3',
+        tabs: [folderTab('w3', root)],
+      },
+    ],
+  } as WorkspaceSnapshot
+
+  const app = await launchSeeded(workspace)
+
+  try {
+    await app.waitForReady('g1')
+    await app.waitForReady('g2')
+    await app.waitForReady('g3')
+    const before = await app.windows()
+    const aBefore = before.find((group) => group.id === 'g2')!.geometry
+    const bBefore = before.find((group) => group.id === 'g3')!.geometry
+
+    // 在 B（g3）那一段上拖 C（g1）的东边，往右 40px。
+    const handle = app.page.locator('[data-window-id="g1"] .resize-e')
+    const box = await handle.boundingBox()
+    if (!box) throw new Error('g1 的东侧缩放手柄不可见')
+    const x = box.x + box.width / 2
+    const y = box.y + box.height * 0.75
+    await app.page.mouse.move(x, y)
+    await app.page.mouse.down()
+    await app.page.mouse.move(x + 40, y, { steps: 6 })
+    await app.page.mouse.up()
+
+    const after = await app.windows()
+    // A（g2）虽然不在拖动点上，但也在同一条边线上：一起被推走、变窄。
+    expect(after.find((group) => group.id === 'g2')!.geometry).toEqual({
+      ...aBefore,
+      x: 640,
+      width: aBefore.width - 40,
+    })
+    // B（g3）同样跟着走：右边界不变，左边被推到 640。
+    expect(after.find((group) => group.id === 'g3')!.geometry).toEqual({
+      ...bBefore,
+      x: 640,
+      width: bBefore.width - 40,
+    })
+  } finally {
+    await app.dispose()
+  }
+})
+
+test('左侧两个窗口的竖边跟同一条线走，纵向不重叠也拉伸', async ({ tmpDir }) => {
+  const root = path.join(tmpDir, 'work')
+  fs.mkdirSync(root, { recursive: true })
+
+  const workspace: WorkspaceSnapshot = {
+    version: 2,
+    zCounter: 3,
+    focusedId: 'g1',
+    presets: [],
+    groups: [
+      {
+        id: 'g1',
+        // C 在右，z 最高：西侧手柄不会被左边两个窗口盖住。
+        geometry: { x: 400, y: 0, width: 600, height: 600 },
+        displayState: 'normal',
+        z: 3,
+        activeTabId: 'w1',
+        tabs: [folderTab('w1', root)],
+      },
+      {
+        id: 'g2',
+        // A 在上，和 B 隔着 350px，纵向完全不重叠。
+        geometry: { x: 100, y: 0, width: 300, height: 100 },
+        displayState: 'normal',
+        z: 1,
+        activeTabId: 'w2',
+        tabs: [folderTab('w2', root)],
+      },
+      {
+        id: 'g3',
+        geometry: { x: 100, y: 450, width: 300, height: 150 },
+        displayState: 'normal',
+        z: 2,
+        activeTabId: 'w3',
+        tabs: [folderTab('w3', root)],
+      },
+    ],
+  } as WorkspaceSnapshot
+
+  const app = await launchSeeded(workspace)
+
+  try {
+    await app.waitForReady('g1')
+    await app.waitForReady('g2')
+    await app.waitForReady('g3')
+
+    // 拖 B（g3）与 C（g1）共享的那条竖边，往左 40px。
+    const handle = app.page.locator('[data-window-id="g1"] .resize-w')
+    const box = await handle.boundingBox()
+    if (!box) throw new Error('g1 的西侧缩放手柄不可见')
+    const x = box.x + box.width / 2
+    const y = box.y + box.height * 0.83
+    await app.page.mouse.move(x, y)
+    await app.page.mouse.down()
+    await app.page.mouse.move(x - 40, y, { steps: 6 })
+    await app.page.mouse.up()
+
+    const after = await app.windows()
+    // A 在另一边、且纵向不重叠，但右边缘在同一条线上：跟着被压窄（压到最小宽度 260）。
+    expect(after.find((group) => group.id === 'g2')!.geometry).toEqual({
+      x: 100,
+      y: 0,
+      width: 260,
+      height: 300,
+    })
+    expect(after.find((group) => group.id === 'g3')!.geometry).toEqual({
+      x: 100,
+      y: 450,
+      width: 260,
+      height: 300,
+    })
+    expect(after.find((group) => group.id === 'g1')!.geometry).toEqual({
+      x: 360,
+      y: 0,
+      width: 640,
+      height: 600,
+    })
+  } finally {
+    await app.dispose()
+  }
+})
+
 test.describe('贴合的分隔线与联动拉伸', () => {
   test('贴在一起时画缝，分开后缝消失', async ({ tmpDir }) => {
     const root = path.join(tmpDir, 'work')
@@ -227,4 +386,73 @@ test.describe('贴合的分隔线与联动拉伸', () => {
       await app.dispose()
     }
   })
+})
+
+async function dragResize(
+  app: StoryMakerApp,
+  id: string,
+  edge: 'e' | 'w' | 'n' | 's',
+  dx: number,
+  dy: number,
+): Promise<void> {
+  const handle = app.page.locator(`[data-window-id="${id}"] .resize-${edge}`)
+  const box = await handle.boundingBox()
+  if (!box) throw new Error(`窗口 ${id} 的 ${edge} 侧手柄不可见`)
+  // 手柄骑在窗口边缘上，正中正好是边界线；往窗口内偏 2px 才稳定命中手柄。
+  const x = box.x + box.width / 2 + (edge === 'e' ? -2 : edge === 'w' ? 2 : 0)
+  const y = box.y + box.height / 2 + (edge === 's' ? -2 : edge === 'n' ? 2 : 0)
+  await app.page.mouse.move(x, y)
+  await app.page.mouse.down()
+  await app.page.mouse.move(x + dx, y + dy, { steps: 6 })
+  await app.page.mouse.up()
+}
+
+test('没有邻居的窗口也能从四条边拉伸', async ({ tmpDir }) => {
+  const root = path.join(tmpDir, 'work')
+  fs.mkdirSync(root, { recursive: true })
+
+  const workspace: WorkspaceSnapshot = {
+    version: 2,
+    zCounter: 1,
+    focusedId: 'g1',
+    presets: [],
+    groups: [
+      {
+        id: 'g1',
+        geometry: { x: 80, y: 80, width: 420, height: 360 },
+        displayState: 'normal',
+        z: 1,
+        activeTabId: 'w1',
+        tabs: [folderTab('w1', root)],
+      },
+    ],
+  } as WorkspaceSnapshot
+
+  const app = await launchSeeded(workspace)
+
+  try {
+    await app.waitForReady('g1')
+    const before = (await app.windows())[0]!.geometry
+
+    await dragResize(app, 'g1', 'e', 120, 0)
+    const east = (await app.windows())[0]!.geometry
+    expect(east.width).toBe(before.width + 120)
+    expect(east.height).toBe(before.height)
+
+    await dragResize(app, 'g1', 's', 0, 80)
+    const south = (await app.windows())[0]!.geometry
+    expect(south.height).toBe(before.height + 80)
+
+    await dragResize(app, 'g1', 'w', 60, 0)
+    const west = (await app.windows())[0]!.geometry
+    expect(west.x).toBe(before.x + 60)
+    expect(west.width).toBe(east.width - 60)
+
+    await dragResize(app, 'g1', 'n', 0, 40)
+    const north = (await app.windows())[0]!.geometry
+    expect(north.y).toBe(before.y + 40)
+    expect(north.height).toBe(south.height - 40)
+  } finally {
+    await app.dispose()
+  }
 })

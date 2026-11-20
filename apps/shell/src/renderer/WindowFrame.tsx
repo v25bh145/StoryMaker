@@ -99,7 +99,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     shellRuntime.activateTab(tabId)
     const onMove = (moveEvent: PointerEvent): void => {
       shellRuntime.setMergeTarget(
-        shellRuntime.mergeTargetAt(moveEvent.clientX, moveEvent.clientY, group.id),
+        shellRuntime.mergeTargetAt(moveEvent.clientX, moveEvent.clientY, group.id, { allowSource: true }),
       )
     }
     const onUp = (upEvent: PointerEvent): void => {
@@ -183,7 +183,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           resizeRect(origin, handle, dx, dy),
           handle,
         )
-        // 贴合的邻居跟着共享边一起走，否则拉开一条缝。
+        // 整条贴合边线一起走：线上所有邻居都跟着变形，否则拉开一条缝。
         const applied = shellRuntime.resizeGroup(group.id, result.rect, handle)
         shellRuntime.applyRect(group.id, applied.rect, result.guides)
         for (const partner of applied.partners) {

@@ -23,6 +23,7 @@ const api: HostApi = {
   message: (options: MessageOptions) => ipcRenderer.invoke(CHANNELS.dialogMessage, options) as Promise<void>,
   openFolder: (options) => ipcRenderer.invoke(CHANNELS.openFolder, options) as Promise<string[]>,
   openImage: (options) => ipcRenderer.invoke(CHANNELS.openImage, options) as Promise<string | null>,
+  openFile: (options) => ipcRenderer.invoke(CHANNELS.openFile, options) as Promise<string[]>,
   saveImage: (input) => ipcRenderer.invoke(CHANNELS.saveImage, input) as Promise<SavedImage | null>,
   reveal: (targetPath: string) => ipcRenderer.invoke(CHANNELS.reveal, targetPath) as Promise<void>,
   trash: (targetPath: string) => ipcRenderer.invoke(CHANNELS.fsTrash, targetPath) as Promise<void>,

@@ -116,6 +116,55 @@ test.describe('拖拽合并', () => {
     }
   })
 
+  test('标签拖到自身标签条下沿也能重排，不需要瞄准最上面一条缝', async ({ tmpDir }) => {
+    const sm = await launchWithTwoFiles(tmpDir)
+    try {
+      const editorId = await openTwoEditors(sm, tmpDir)
+      const rects = await tabRects(sm, editorId)
+      const stripY = await sm.page.evaluate((id) => {
+        const strip = document.querySelector(`[data-window-id="${id}"] .window-tabs`)
+        const rect = strip!.getBoundingClientRect()
+        return rect.bottom - 3
+      }, editorId)
+
+      const editor = (await sm.windowById(editorId))!
+      await sm.beginTabDrag(editorId, editor.tabs[0]!.id)
+      await sm.moveWindowDrag(rects[rects.length - 1]!.right - 2, stripY)
+      await sm.endWindowDrag()
+
+      await expect
+        .poll(async () => (await sm.windowById(editorId))!.tabs.map((tab) => tab.title))
+        .toEqual(['b.txt', 'a.txt'])
+    } finally {
+      await sm.dispose()
+    }
+  })
+
+  test('标签拖到另一组的标题栏：并入那一组，并按落点插序', async ({ tmpDir }) => {
+    const sm = await launchWithTwoFiles(tmpDir)
+    try {
+      const editorId = await openTwoEditors(sm, tmpDir)
+      const folderGroup = (await sm.windowById('g1'))!
+      const dropY = folderGroup.geometry.y + 12
+      const dropX = folderGroup.geometry.x + folderGroup.geometry.width - 8
+
+      const editor = (await sm.windowById(editorId))!
+      await sm.beginTabDrag(editorId, editor.tabs[0]!.id)
+      await sm.moveWindowDrag(dropX, dropY)
+      await sm.endWindowDrag()
+
+      await expect.poll(async () => (await sm.windows()).length).toBe(2)
+      await expect
+        .poll(async () => (await sm.windowById('g1'))!.tabs.map((tab) => tab.title))
+        .toEqual(['文件夹', 'a.txt'])
+      await expect
+        .poll(async () => (await sm.windowById(editorId))!.tabs.map((tab) => tab.title))
+        .toEqual(['b.txt'])
+    } finally {
+      await sm.dispose()
+    }
+  })
+
   test('拖动中目标标题栏高亮并显示插入线；拖回自己标题栏不产生变化', async ({ tmpDir }) => {
     const sm = await launchWithTwoFiles(tmpDir)
     try {

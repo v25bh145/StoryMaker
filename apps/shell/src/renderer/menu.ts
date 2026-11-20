@@ -259,7 +259,9 @@ export function buildNativeMenu(
     .filter((menu) => !KNOWN_MENUS.includes(menu))
     .sort()
   for (const menu of customMenus) {
-    add(LABELS[menu] ?? menu, toItems(contributions(menu)))
+    // 插件可以给自定义顶层菜单起显示名；同一 menu 取第一条带 label 的贡献。
+    const customLabel = registry.topMenus.find((item) => item.menu === menu && item.label)?.label
+    add(customLabel ?? LABELS[menu] ?? menu, toItems(contributions(menu)))
   }
 
   const leftoverShortcuts = [...shortcuts.entries()].filter(

@@ -117,7 +117,7 @@ test.describe('标签拆出与迁移', () => {
     }
   })
 
-  test('把标签拖回自己组的标题栏：顺序与内容都不变', async ({ tmpDir }) => {
+  test('把标签拖回自己组的标题栏：按落点重排，分组不变', async ({ tmpDir }) => {
     const { root, workspace } = seedFiles(tmpDir)
     const sm = await StoryMakerApp.launch({
       prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(workspace)),
@@ -125,16 +125,28 @@ test.describe('标签拆出与迁移', () => {
     try {
       const editor = await launch(sm, 2, root)
       const before = await sm.windows()
+      const strip = (await sm.page.evaluate(() => {
+        const row = document.querySelector<HTMLElement>('[data-window-id] .window-tabs')
+        if (!row) return null
+        const box = row.getBoundingClientRect()
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom }
+      }))!
+      const tabs = (await sm.page.evaluate(() =>
+        Array.from(document.querySelectorAll<HTMLElement>('[data-window-id] .window-tab')).map((node) => {
+          const box = node.getBoundingClientRect()
+          return { left: box.left, right: box.right, top: box.top, bottom: box.bottom }
+        }),
+      ))!
 
       await sm.beginTabDrag(editor.id, editor.tabs[0]!.id)
-      await sm.moveWindowDrag(editor.geometry.x + editor.geometry.width - 24, editor.geometry.y + 10)
+      await sm.moveWindowDrag(tabs[tabs.length - 1]!.right - 2, strip.bottom - 3)
       await sm.endWindowDrag()
 
       const after = await sm.windows()
       expect(after.map((group) => group.id)).toEqual(before.map((group) => group.id))
-      expect(after.map((group) => group.tabs.map((tab) => tab.id))).toEqual(
-        before.map((group) => group.tabs.map((tab) => tab.id)),
-      )
+      const tabIds = before.find((group) => group.id === editor.id)!.tabs.map((tab) => tab.id)
+      const reordered = after.find((group) => group.id === editor.id)!
+      expect(reordered.tabs.map((tab) => tab.id)).toEqual([tabIds[1], tabIds[0]])
     } finally {
       await sm.dispose()
     }

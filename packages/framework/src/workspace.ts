@@ -91,9 +91,10 @@ export function buildWorkspace(
   zCounter: number,
   savedAt: Date = new Date(),
   presets: LayoutPreset[] = [],
+  desktop?: { width: number; height: number },
 ): WorkspaceSnapshot {
   const persisted = [...groups].sort((a, b) => a.z - b.z).map(toPersistedGroup)
-  return {
+  const snapshot: WorkspaceSnapshot = {
     version: WORKSPACE_VERSION,
     savedAt: savedAt.toISOString(),
     zCounter,
@@ -101,6 +102,10 @@ export function buildWorkspace(
     groups: persisted,
     presets,
   }
+  if (desktop && desktop.width > 0 && desktop.height > 0) {
+    snapshot.desktop = { width: Math.round(desktop.width), height: Math.round(desktop.height) }
+  }
+  return snapshot
 }
 
 export function serializeWorkspace(snapshot: WorkspaceSnapshot): string {
@@ -307,5 +312,10 @@ export function parseWorkspace(raw: unknown, expectedVersion = WORKSPACE_VERSION
     presets,
   }
   if (typeof data.savedAt === 'string') workspace.savedAt = data.savedAt
+  if (isObject(data.desktop) && isFiniteNumber(data.desktop.width) && isFiniteNumber(data.desktop.height)) {
+    const width = Math.round(data.desktop.width)
+    const height = Math.round(data.desktop.height)
+    if (width > 0 && height > 0) workspace.desktop = { width, height }
+  }
   return { ok: true, workspace }
 }

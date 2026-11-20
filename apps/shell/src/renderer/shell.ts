@@ -3,20 +3,22 @@ import {
   BusHub,
   buildWorkspace,
   checkSessionState,
+  attachesToEdge,
   clampRect,
+  edgeLine,
   evaluateWhen,
   expandToFit,
   freeSpaceAt,
   maximizedRect,
+  moveEdgeLine,
   rectContains,
   rectForNewWindow,
   rectsIntersect,
   rescaleLayout,
   resolveCreateTarget,
-  resizePair,
-  sharesEdge,
   snapMove,
   snapResize,
+  type EdgePartner,
   type Guide,
   type ResizeEdge,
   type ResizeHandle,
@@ -429,6 +431,10 @@ export class ShellRuntime {
       const options = (payload ?? {}) as { defaultPath?: string }
       return window.host.openImage(options)
     })
+    hub.handle('main', 'dialog.openFile', async (payload) => {
+      const options = (payload ?? {}) as { defaultPath?: string; title?: string }
+      return window.host.openFile(options)
+    })
     hub.handle('main', 'fs.saveImage', async (payload) => {
       const input = (payload ?? {}) as { data?: string; sourcePath?: string; extension?: string }
       const saved = await window.host.saveImage(input)
@@ -750,6 +756,17 @@ export class ShellRuntime {
     if (snapshot.groups.length === 0) return false
     const desktop = this.desktop()
     const sorted = [...snapshot.groups].sort((a, b) => a.z - b.z)
+    // 上次保存时的桌面可能更大（比如全屏关闭、窗口模式重开）：按比例把整张布局搬过来，
+    // 贴着屏幕边/彼此贴着的窗口才会继续贴着，而不是被一个个 clamp 回来堆在一起。
+    const scaled = new Map(
+      rescaleLayout(
+        sorted
+          .filter((group) => group.displayState !== 'maximized')
+          .map((group) => ({ id: group.id, rect: group.geometry })),
+        snapshot.desktop ?? desktop,
+        desktop,
+      ).map((item) => [item.id, item.rect]),
+    )
     let restored = 0
     for (const persisted of sorted) {
       const tabs: TabView[] = []
@@ -786,7 +803,9 @@ export class ShellRuntime {
         }),
         MIN_WINDOW_SIZE,
       )
-      const geometry = maximized ? maximizedRect(desktop, MAXIMIZE_INSET) : clampRect(base, desktop, minSize)
+      const geometry = maximized
+        ? maximizedRect(desktop, MAXIMIZE_INSET)
+        : clampRect(scaled.get(persisted.id) ?? base, desktop, minSize)
       const group: GroupView = {
         id: groupId,
         geometry,
@@ -1211,25 +1230,40 @@ export class ShellRuntime {
     const group = this.resolveGroup(id)
     if (!group) return { rect, partners: [] }
     let next = clampRect(rect, this.desktop(), this.#minSizeOf(group))
-    const partners: { id: string; geometry: Rect }[] = []
     const others = Object.values(this.store.getState().groups).filter(
       (other) => other.id !== group.id && other.displayState === 'normal',
     )
+    // 一条边线可能牵动多个邻居；角落手柄会让同一邻居出现在两条边上，先记在 map 里合并。
+    const pending = new Map<string, Rect>()
+    let current = group.geometry
     for (const edge of RESIZE_EDGES[handle]) {
-      // 用拖动前的几何判断谁贴着这条边：next 已经挪过，缝隙已经张开了。
-      const partner = others.find((other) => sharesEdge(group.geometry, other.geometry, edge))
-      if (!partner) continue
-      const applied = resizePair(
-        next,
-        partner.geometry,
+      // 拖动前的几何决定这条边线在哪；next 已经挪过，缝隙已经张开了。
+      const line = edgeLine(group.geometry, edge)
+      const delta = edgeLine(next, edge) - line
+      if (delta === 0) continue
+      // 同一条线上贴着的窗口都算：不管各自贴的是哪一段，整条线一起动。
+      const matches: EdgePartner[] = []
+      for (const other of others) {
+        const side = attachesToEdge(other.geometry, edge, line)
+        if (side) matches.push({ id: other.id, rect: pending.get(other.id) ?? other.geometry, side })
+      }
+      // 没有邻居也要把这个窗口自己的边挪过去——否则单独一个窗口就完全拉不动。
+      const applied = moveEdgeLine(
+        current,
         edge,
+        delta,
+        matches,
         this.#minSizeOf(group),
-        this.#minSizeOf(partner),
+        (partnerId) => {
+          const partner = others.find((other) => other.id === partnerId)
+          return partner ? this.#minSizeOf(partner) : MIN_WINDOW_SIZE
+        },
       )
-      next = applied.rect
-      partners.push({ id: partner.id, geometry: applied.partner })
+      current = applied.rect
+      for (const item of applied.partners) pending.set(item.id, item.rect)
     }
-    return { rect: next, partners }
+    const partners = [...pending].map(([partnerId, geometry]) => ({ id: partnerId, geometry }))
+    return { rect: current, partners }
   }
 
   commitInteraction(id: string): void {
@@ -1430,16 +1464,35 @@ export class ShellRuntime {
    * 插入位置按标签包围盒的中点算：指针在某个标签左半边就插到它前面。
    * 只有一个标签（标签条没显示）时按组的左/右半边判断。
    */
-  mergeTargetAt(clientX: number, clientY: number, sourceGroupId: string): MergeTarget | null {
+  mergeTargetAt(
+    clientX: number,
+    clientY: number,
+    sourceGroupId: string,
+    options: { allowSource?: boolean } = {},
+  ): MergeTarget | null {
     const { groups } = this.store.getState()
     const candidates = Object.values(groups)
-      .filter((group) => group.id !== sourceGroupId && group.displayState === 'normal')
+      .filter(
+        (group) =>
+          (options.allowSource === true || group.id !== sourceGroupId) && group.displayState === 'normal',
+      )
       .sort((a, b) => b.z - a.z)
     for (const group of candidates) {
       const { x, y, width } = group.geometry
       if (clientX < x || clientX > x + width) continue
-      if (clientY < y || clientY > y + TITLEBAR_HEIGHT) continue
-      const strip = document.querySelector(`[data-window-id="${group.id}"] .window-tabs`)
+      const frame = document.querySelector<HTMLElement>(`[data-window-id="${group.id}"]`)
+      const strip = frame?.querySelector<HTMLElement>('.window-tabs')
+      const stripRect = strip?.getBoundingClientRect()
+      // 标题栏和标签条都算投放区：标签条单独占一行，只按标题栏高度判断时
+      // 指针压到标签中段以下就没反应，用户会以为只有最上面一条缝能放。
+      const inTitlebar = clientY >= y && clientY <= y + TITLEBAR_HEIGHT + 6
+      const inTabs = stripRect
+        ? clientX >= stripRect.left &&
+          clientX <= stripRect.right &&
+          clientY >= stripRect.top - 2 &&
+          clientY <= stripRect.bottom + 4
+        : false
+      if (!inTitlebar && !inTabs) continue
       const tabs = strip ? Array.from(strip.querySelectorAll<HTMLElement>('.window-tab')) : []
       let index = 1
       if (tabs.length > 0) {
@@ -1751,7 +1804,11 @@ export class ShellRuntime {
         if (!tab || !group) return
         const x = group.geometry.x + Number(message.x ?? 0)
         const y = group.geometry.y + TITLEBAR_HEIGHT + Number(message.y ?? 0)
-        this.openContextMenu(tab, String(message.scope ?? 'window'), x, y)
+        const extra =
+          message.extra && typeof message.extra === 'object'
+            ? (message.extra as Record<string, unknown>)
+            : {}
+        this.openContextMenu(tab, String(message.scope ?? 'window'), x, y, extra)
         break
       }
       case 'sm:log': {
@@ -2428,7 +2485,7 @@ export class ShellRuntime {
             context: tab.context,
           })),
       }))
-    return buildWorkspace(records, focusedId, this.#z, new Date(), this.presets)
+    return buildWorkspace(records, focusedId, this.#z, new Date(), this.presets, this.desktop())
   }
 
   scheduleSave(): void {

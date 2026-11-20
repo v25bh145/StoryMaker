@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   clampRect,
+  attachesToEdge,
+  edgeLine,
   expandToFit,
-  resizePair,
+  moveEdgeLine,
   sharesEdge,
   freeSpaceAt,
   maximizedRect,
@@ -123,43 +125,49 @@ describe('窗口几何', () => {
     expect(sharesEdge(left, { x: 402, y: 0, width: 300, height: 200 }, 'e')).toBe(false)
   })
 
-  it('拉东边：自己变宽，邻居跟着左移并变窄', () => {
-    const result = resizePair(
-      // 拖出来的提案：右边已经拉到 460
-      { x: 0, y: 0, width: 460, height: 300 },
-      { x: 400, y: 0, width: 300, height: 300 },
+  it('坐标相同就算贴在同一条边线上，不要求投影重叠', () => {
+    const line = 400
+    expect(attachesToEdge({ x: 400, y: 0, width: 300, height: 100 }, 'e', line)).toBe('start')
+    expect(attachesToEdge({ x: 100, y: 500, width: 300, height: 100 }, 'e', line)).toBe('end')
+    // 竖着完全不重叠也算，只要右边缘在 400。
+    expect(attachesToEdge({ x: 100, y: 900, width: 300, height: 50 }, 'e', line)).toBe('end')
+    expect(attachesToEdge({ x: 120, y: 0, width: 300, height: 100 }, 'e', line)).toBe(null)
+    expect(edgeLine({ x: 100, y: 0, width: 300, height: 100 }, 'e')).toBe(400)
+    expect(edgeLine({ x: 100, y: 30, width: 300, height: 100 }, 'n')).toBe(30)
+  })
+
+  it('拖东边线：线上所有邻居一起动，左侧的变宽、右侧的变窄', () => {
+    const result = moveEdgeLine(
+      { x: 0, y: 0, width: 400, height: 300 },
       'e',
+      60,
+      [
+        { id: 'right', rect: { x: 400, y: 0, width: 300, height: 300 }, side: 'start' },
+        { id: 'left', rect: { x: 100, y: 500, width: 300, height: 100 }, side: 'end' },
+      ],
       { width: 220, height: 140 },
-      { width: 220, height: 140 },
+      () => ({ width: 220, height: 140 }),
     )
     expect(result.rect).toEqual({ x: 0, y: 0, width: 460, height: 300 })
-    expect(result.partner).toEqual({ x: 460, y: 0, width: 240, height: 300 })
+    expect(result.partners).toEqual([
+      { id: 'right', rect: { x: 460, y: 0, width: 240, height: 300 } },
+      // 竖着完全不与主动窗口重叠，也在同一条线上：跟着变宽。
+      { id: 'left', rect: { x: 100, y: 500, width: 360, height: 100 } },
+    ])
   })
 
-  it('拉东边不会把邻居压到小于最小尺寸', () => {
-    const result = resizePair(
-      { x: 0, y: 0, width: 460, height: 300 },
-      { x: 400, y: 0, width: 230, height: 300 },
+  it('边线位移会被最小尺寸顶回去', () => {
+    const result = moveEdgeLine(
+      { x: 0, y: 0, width: 400, height: 300 },
       'e',
+      120,
+      [{ id: 'right', rect: { x: 400, y: 0, width: 260, height: 300 }, side: 'start' }],
       { width: 220, height: 140 },
-      { width: 220, height: 140 },
+      () => ({ width: 220, height: 140 }),
     )
-    // 邻居只能让到 220，所以自己最多到 410。
-    expect(result.rect.width).toBe(410)
-    expect(result.partner.width).toBe(220)
-    expect(result.partner.x).toBe(410)
-  })
-
-  it('拉北边：自己上移变矮，邻居跟着变矮', () => {
-    const result = resizePair(
-      { x: 0, y: 160, width: 300, height: 340 },
-      { x: 0, y: 0, width: 300, height: 200 },
-      'n',
-      { width: 220, height: 140 },
-      { width: 220, height: 140 },
-    )
-    expect(result.rect).toEqual({ x: 0, y: 160, width: 300, height: 340 })
-    expect(result.partner).toEqual({ x: 0, y: 0, width: 300, height: 160 })
+    // 邻居只能让到 220：线最多移动到 440。
+    expect(result.partners[0]?.rect).toEqual({ x: 440, y: 0, width: 220, height: 300 })
+    expect(result.rect.width).toBe(440)
   })
 
   it('换桌面尺寸：贴边的窗口撑到新边界，邻居跟着对齐', () => {

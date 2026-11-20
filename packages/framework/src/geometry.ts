@@ -380,65 +380,96 @@ export function sharesEdge(rect: Rect, other: Rect, edge: ResizeEdge, tolerance 
   }
 }
 
-/**
- * 拉伸贴合边时把邻居一起带走：两人共享的那条边只有一条，一方涨多少另一方就少多少。
- *
- * 两边的最小尺寸都会守住——被压到最小的那一方会反过来限制主动方的尺寸。
- */
-export function resizePair(
-  rect: Rect,
-  partner: Rect,
-  edge: ResizeEdge,
-  minSize: { width: number; height: number },
-  partnerMinSize: { width: number; height: number },
-): { rect: Rect; partner: Rect } {
+/** 边线所在的坐标：竖边看 x，横边看 y。 */
+export function edgeLine(rect: Rect, edge: ResizeEdge): number {
   switch (edge) {
-    case 'e': {
-      const partnerRight = partner.x + partner.width
-      const shared = Math.min(
-        Math.max(rect.x + rect.width, rect.x + minSize.width),
-        partnerRight - partnerMinSize.width,
-      )
-      return {
-        rect: { ...rect, width: shared - rect.x },
-        partner: { ...partner, x: shared, width: partnerRight - shared },
-      }
-    }
-    case 'w': {
-      const selfRight = rect.x + rect.width
-      const shared = Math.max(
-        Math.min(rect.x, selfRight - minSize.width),
-        partner.x + partnerMinSize.width,
-      )
-      return {
-        rect: { ...rect, x: shared, width: selfRight - shared },
-        partner: { ...partner, width: shared - partner.x },
-      }
-    }
-    case 's': {
-      const partnerBottom = partner.y + partner.height
-      const shared = Math.min(
-        Math.max(rect.y + rect.height, rect.y + minSize.height),
-        partnerBottom - partnerMinSize.height,
-      )
-      return {
-        rect: { ...rect, height: shared - rect.y },
-        partner: { ...partner, y: shared, height: partnerBottom - shared },
-      }
-    }
-    case 'n': {
-      const selfBottom = rect.y + rect.height
-      const shared = Math.max(
-        Math.min(rect.y, selfBottom - minSize.height),
-        partner.y + partnerMinSize.height,
-      )
-      return {
-        rect: { ...rect, y: shared, height: selfBottom - shared },
-        partner: { ...partner, height: shared - partner.y },
-      }
-    }
+    case 'e':
+      return rect.x + rect.width
+    case 'w':
+      return rect.x
+    case 's':
+      return rect.y + rect.height
+    case 'n':
+      return rect.y
   }
 }
+
+export type EdgeSide = 'start' | 'end'
+
+/**
+ * `rect` 是否贴在这条边线上。
+ *
+ * 这里只看坐标是否相同，不看投影有没有重叠：贴在同一条线上的窗口，
+ * 不管各自贴的是哪一段，边线一动就都该跟着动。
+ */
+export function attachesToEdge(
+  rect: Rect,
+  edge: ResizeEdge,
+  line: number,
+  tolerance = 1,
+): EdgeSide | null {
+  const horizontal = edge === 'e' || edge === 'w'
+  const start = horizontal ? rect.x : rect.y
+  const end = horizontal ? rect.x + rect.width : rect.y + rect.height
+  if (Math.abs(start - line) <= tolerance) return 'start'
+  if (Math.abs(end - line) <= tolerance) return 'end'
+  return null
+}
+
+export interface EdgePartner {
+  id: string
+  rect: Rect
+  /** start = 这条边是它的起始边（线在它右侧/下侧），end = 是它的结束边。 */
+  side: EdgeSide
+}
+
+/**
+ * 把一整条边线移动 `delta`，主动窗口与线上所有邻居一起变形。
+ *
+ * 起始边贴线的邻居跟着线走、尺寸反向变化；结束边贴线的邻居保持另一端不动、
+ * 尺寸同向变化。任何一方碰到最小尺寸都会把整条线的位移顶回去。
+ */
+export function moveEdgeLine(
+  rect: Rect,
+  handle: ResizeEdge,
+  delta: number,
+  partners: readonly EdgePartner[],
+  minSize: Size,
+  minSizeOf: (id: string) => Size,
+): { rect: Rect; partners: { id: string; rect: Rect }[] } {
+  const horizontal = handle === 'e' || handle === 'w'
+  const sizeKey = horizontal ? 'width' : 'height'
+  const posKey = horizontal ? 'x' : 'y'
+  const ownSize = rect[sizeKey]
+  let next = delta
+  if (handle === 'e' || handle === 's') next = Math.max(next, minSize[sizeKey] - ownSize)
+  else next = Math.min(next, ownSize - minSize[sizeKey])
+  for (const partner of partners) {
+    const min = minSizeOf(partner.id)[sizeKey]
+    const size = partner.rect[sizeKey]
+    if (partner.side === 'start') next = Math.min(next, size - min)
+    else next = Math.max(next, min - size)
+  }
+  const moved: Rect = { ...rect }
+  if (handle === 'e' || handle === 's') moved[sizeKey] = ownSize + next
+  else {
+    moved[posKey] = rect[posKey] + next
+    moved[sizeKey] = ownSize - next
+  }
+  const applied: { id: string; rect: Rect }[] = []
+  for (const partner of partners) {
+    const updated: Rect = { ...partner.rect }
+    if (partner.side === 'start') {
+      updated[posKey] = partner.rect[posKey] + next
+      updated[sizeKey] = partner.rect[sizeKey] - next
+    } else {
+      updated[sizeKey] = partner.rect[sizeKey] + next
+    }
+    applied.push({ id: partner.id, rect: updated })
+  }
+  return { rect: moved, partners: applied }
+}
+
 
 const uniquePush = (list: number[], value: number): void => {
   if (!list.includes(value)) list.push(value)

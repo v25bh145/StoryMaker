@@ -24,7 +24,7 @@ export type WindowToHostMessage =
   | { type: 'sm:state'; state: unknown }
   | { type: 'sm:title'; title: string }
   | { type: 'sm:context'; patch: Record<string, unknown> }
-  | { type: 'sm:contextmenu'; scope: string; x: number; y: number }
+  | { type: 'sm:contextmenu'; scope: string; x: number; y: number; extra?: Record<string, unknown> }
   | { type: 'sm:log'; level: 'info' | 'warn' | 'error'; message: string }
 
 /* ------------------------------ 插件主进程 ------------------------------ */
@@ -105,6 +105,7 @@ export class WindowBridge {
   readonly whenReady: Promise<WindowInit>
   #init: WindowInit | null = null
   #announced = false
+  #pointer = { x: 0, y: 0 }
 
   constructor() {
     const params = new URLSearchParams(window.location.search)
@@ -128,11 +129,16 @@ export class WindowBridge {
 
     window.addEventListener(
       'pointerdown',
-      () => this.#post({ type: 'sm:activate' }),
+      (event: PointerEvent) => {
+        this.#pointer = { x: event.clientX, y: event.clientY }
+        this.#post({ type: 'sm:activate' })
+      },
       true,
     )
 
     window.addEventListener('contextmenu', (event: MouseEvent) => {
+      // 插件自己处理过（为了带上点中了哪一行）就不再补发。
+      if (event.defaultPrevented) return
       const target = event.target as HTMLElement | null
       const scopeElement = target?.closest?.('[data-context-scope]') as HTMLElement | null
       const scope = scopeElement?.dataset.contextScope ?? 'window'
@@ -341,6 +347,24 @@ export class WindowBridge {
     set.add(handler)
     this.#requests.set(topic, set)
     return () => set.delete(handler)
+  }
+
+  /**
+   * 主动打开 context menu，并把「点中的是哪一项」一起带过去（自动右键没有这个信息）。
+   * 调用后 shell 会把 extra 合并进 when 求值的 facts，并在点击命令时作为 args 传回。
+   */
+  openContextMenu(
+    scope: string,
+    extra: Record<string, unknown> = {},
+    point?: { x: number; y: number },
+  ): void {
+    this.#post({
+      type: 'sm:contextmenu',
+      scope,
+      x: point?.x ?? this.#pointer.x,
+      y: point?.y ?? this.#pointer.y,
+      extra,
+    })
   }
 
   onBeforeClose(callback: () => boolean | Promise<boolean>): () => void {

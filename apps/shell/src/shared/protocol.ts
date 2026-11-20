@@ -18,6 +18,7 @@ export const CHANNELS = {
   dialogMessage: 'host:dialog:message',
   openFolder: 'host:dialog:open-folder',
   openImage: 'host:dialog:open-image',
+  openFile: 'host:dialog:open-file',
   saveImage: 'host:fs:save-image',
   reveal: 'host:reveal',
   fsTrash: 'host:fs:trash',
@@ -65,6 +66,8 @@ export interface HostApi {
   openFolder(options?: { defaultPath?: string }): Promise<string[]>
   /** 选一张图片，取消时返回 null。 */
   openImage(options?: { defaultPath?: string }): Promise<string | null>
+  /** 选文件（可多选），取消时返回空数组。 */
+  openFile(options?: { defaultPath?: string; title?: string }): Promise<string[]>
   /** 把图片落到 `<userData>/resource/image/`，返回绝对路径与可渲染的 asset URL。 */
   saveImage(input: SaveImageInput): Promise<SavedImage | null>
   reveal(path: string): Promise<void>

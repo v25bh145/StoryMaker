@@ -52,6 +52,31 @@ describe('workspace 持久化', () => {
     expect(parsed.workspace).toEqual(workspace)
   })
 
+  it('桌面尺寸跟工作区一起存，恢复时按比例搬布局', () => {
+    const workspace = buildWorkspace(
+      [group('g1', 1, [tab('w1')])],
+      'g1',
+      1,
+      new Date('2026-01-01T00:00:00.000Z'),
+      [],
+      { width: 1600, height: 1000 },
+    )
+    expect(workspace.desktop).toEqual({ width: 1600, height: 1000 })
+    const parsed = parseWorkspace(serializeWorkspace(workspace))
+    expect(parsed.ok).toBe(true)
+    expect(parsed.workspace!.desktop).toEqual({ width: 1600, height: 1000 })
+  })
+
+  it('旧文件没有 desktop、或 desktop 非法时照常解析', () => {
+    const workspace = buildWorkspace([group('g1', 1, [tab('w1')])], 'g1', 1)
+    expect(workspace.desktop).toBeUndefined()
+    const parsed = parseWorkspace(
+      JSON.stringify({ ...workspace, desktop: { width: 0, height: 'tall' } }),
+    )
+    expect(parsed.ok).toBe(true)
+    expect(parsed.workspace!.desktop).toBeUndefined()
+  })
+
   it('一个组里能存多个标签，活跃标签跟着走', () => {
     const workspace = buildWorkspace(
       [

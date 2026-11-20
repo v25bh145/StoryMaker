@@ -1,0 +1,148 @@
+{
+  "id": "agent",
+  "name": "代理agent",
+  "version": "1.1.0",
+  "description": "把 dsh（DeepSeek Harness）的 ACP 会话接进 StoryMaker：工作区窗口管文件夹与对话，对话窗口负责对话本身。",
+  "engines": { "framework": "^0.1.0" },
+  "main": "main.js",
+  "windowTypes": [
+    {
+      "id": "agent-workspace",
+      "title": "代理agent 工作区",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "launchable": true,
+      "defaultSize": { "width": 420, "height": 720 },
+      "minSize": { "width": 320, "height": 420 }
+    },
+    {
+      "id": "agent-conversation",
+      "title": "代理agent 对话",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "launchable": true,
+      "defaultSize": { "width": 900, "height": 760 },
+      "minSize": { "width": 520, "height": 420 }
+    }
+  ],
+  "commands": [
+    { "id": "agent.open", "title": "打开代理agent", "target": "plugin" },
+    {
+      "id": "agent.folder.remove",
+      "title": "删除文件夹…",
+      "target": "focused-ui",
+      "when": "focus.type == 'agent-workspace'"
+    },
+    {
+      "id": "agent.conversation.pin",
+      "title": "置顶",
+      "target": "focused-ui",
+      "when": "focus.type == 'agent-workspace'"
+    },
+    {
+      "id": "agent.conversation.unpin",
+      "title": "取消置顶",
+      "target": "focused-ui",
+      "when": "focus.type == 'agent-workspace'"
+    },
+    {
+      "id": "agent.conversation.rename",
+      "title": "重命名…",
+      "target": "focused-ui",
+      "when": "focus.type == 'agent-workspace'"
+    },
+    {
+      "id": "agent.conversation.copySession",
+      "title": "复制 session id",
+      "target": "focused-ui",
+      "when": "focus.type == 'agent-workspace'"
+    },
+    {
+      "id": "agent.conversation.delete",
+      "title": "删除对话…",
+      "target": "focused-ui",
+      "when": "focus.type == 'agent-workspace'"
+    },
+    {
+      "id": "agent.message.copy",
+      "title": "复制消息",
+      "target": "focused-ui",
+      "when": "focus.type == 'agent-conversation'"
+    },
+    {
+      "id": "agent.message.usage",
+      "title": "查看用量…",
+      "target": "focused-ui",
+      "when": "focus.type == 'agent-conversation'"
+    }
+  ],
+  "menus": {
+    "top": [
+      { "menu": "file", "command": "agent.open", "group": "open", "order": 30 }
+    ],
+    "context": [
+      {
+        "scope": "agent.folder",
+        "command": "agent.folder.remove",
+        "label": "将文件夹从工作区移除",
+        "group": "4-danger",
+        "order": 10
+      },
+      {
+        "scope": "agent.conversation",
+        "command": "agent.conversation.pin",
+        "label": "置顶",
+        "group": "1-pin",
+        "order": 10,
+        "when": "conversationPinned == false"
+      },
+      {
+        "scope": "agent.conversation",
+        "command": "agent.conversation.unpin",
+        "label": "取消置顶",
+        "group": "1-pin",
+        "order": 10,
+        "when": "conversationPinned == true"
+      },
+      {
+        "scope": "agent.conversation",
+        "command": "agent.conversation.rename",
+        "label": "重命名…",
+        "group": "2-edit",
+        "order": 10
+      },
+      {
+        "scope": "agent.conversation",
+        "command": "agent.conversation.copySession",
+        "label": "复制 session id",
+        "group": "3-copy",
+        "order": 10,
+        "when": "conversationHasSession == true"
+      },
+      {
+        "scope": "agent.conversation",
+        "command": "agent.conversation.delete",
+        "label": "删除对话…",
+        "group": "4-danger",
+        "order": 10
+      },
+      {
+        "scope": "agent.message",
+        "command": "agent.message.copy",
+        "label": "复制消息",
+        "group": "1-copy",
+        "order": 10
+      },
+      {
+        "scope": "agent.message",
+        "command": "agent.message.usage",
+        "label": "查看用量…",
+        "group": "2-usage",
+        "order": 10
+      }
+    ]
+  },
+  "keybindings": [
+    { "command": "agent.open", "accelerator": "CmdOrCtrl+Shift+A" }
+  ]
+}

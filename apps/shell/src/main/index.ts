@@ -332,6 +332,19 @@ const registerIpc = (): void => {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
+  ipcMain.handle(CHANNELS.openFile, async (_event, options?: { defaultPath?: string; title?: string }) => {
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const openOptions = {
+      title: options?.title ?? '选择附件',
+      properties: ['openFile', 'multiSelections'] as const,
+      defaultPath: options?.defaultPath,
+    }
+    const result = parent
+      ? await dialog.showOpenDialog(parent, openOptions as never)
+      : await dialog.showOpenDialog(openOptions as never)
+    return result.canceled ? [] : result.filePaths
+  })
+
   ipcMain.handle(CHANNELS.saveImage, async (_event, input: SaveImageInput): Promise<SavedImage | null> => {
     let bytes: Buffer
     let extension: string

@@ -142,12 +142,17 @@ function readTopMenu(raw: unknown, index: number, errors: string[]): MenuTopCont
     errors.push(`menus.top[${index}].order 必须是数字`)
     return undefined
   }
+  if (raw.label !== undefined && (typeof raw.label !== 'string' || raw.label.trim() === '')) {
+    errors.push(`menus.top[${index}].label 必须是非空字符串`)
+    return undefined
+  }
   return {
     menu: raw.menu,
     command: raw.command,
     ...(typeof raw.group === 'string' ? { group: raw.group } : {}),
     ...(typeof raw.order === 'number' ? { order: raw.order } : {}),
     ...(typeof raw.when === 'string' ? { when: raw.when } : {}),
+    ...(typeof raw.label === 'string' ? { label: raw.label } : {}),
   }
 }
 

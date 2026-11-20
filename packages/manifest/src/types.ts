@@ -156,6 +156,8 @@ export interface LayoutPreset {
 export interface WorkspaceSnapshot {
   version: number
   savedAt?: string
+  /** 保存时的桌面尺寸；恢复时用来把贴边/相邻关系按比例搬回新桌面。 */
+  desktop?: { width: number; height: number }
   zCounter: number
   focusedId: string | null
   groups: PersistedGroup[]
@@ -194,6 +196,8 @@ export interface MenuTopContribution {
   group?: string
   order?: number
   when?: string
+  /** 顶层菜单的显示名；同一 menu 的第一条带 label 的贡献说话，缺省回退到内置名或 menu id。 */
+  label?: string
 }
 
 export interface MenuContextContribution {
