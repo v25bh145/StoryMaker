@@ -174,11 +174,55 @@ test.describe('贴合的分隔线与联动拉伸', () => {
       const desktop = await app.desktop()
       const g1 = (await app.windowById('g1'))!.geometry
       const g2 = (await app.windowById('g2'))!.geometry
-      // 贴右、贴下的窗口跟着新边界走；没贴边的原地不动。
+      // 贴右、贴下的窗口撑到新边界。
       expect(g1.x + g1.width).toBe(desktop.width)
       expect(g1.y + g1.height).toBe(desktop.height)
-      expect(g2.x).toBe(loose.x)
-      expect(g2.y).toBe(loose.y)
+      // 没贴边的窗口按比例挪位置（尺寸也按比例）。
+      const sx = desktop.width / before.width
+      const sy = desktop.height / before.height
+      expect(Math.abs(g2.x - loose.x * sx)).toBeLessThanOrEqual(1)
+      expect(Math.abs(g2.y - loose.y * sy)).toBeLessThanOrEqual(1)
+      expect(Math.abs(g2.width - loose.width * sx)).toBeLessThanOrEqual(1)
+    } finally {
+      await app.dispose()
+    }
+  })
+
+  test('换桌面尺寸：相邻的两个窗口仍贴着彼此，同时各自贴边', async ({ tmpDir }) => {
+    const root = path.join(tmpDir, 'work')
+    fs.mkdirSync(root, { recursive: true })
+    const app = await launchSeeded(
+      seed(root, { x: 40, y: 40, width: 400, height: 300 }, { x: 900, y: 500, width: 240, height: 200 }),
+    )
+
+    try {
+      await app.waitForReady('g1')
+      const before = await app.desktop()
+      // B 在左：贴上下、不贴左；A 在右：贴右上下，左边贴着 B。
+      const b = { x: 120, y: 0, width: 280, height: before.height }
+      const a = { x: 400, y: 0, width: before.width - 400, height: before.height }
+      await app.page.evaluate(
+        (next) => {
+          window.__sm!.applyGeometry('g1', next.b)
+          window.__sm!.applyGeometry('g2', next.a)
+        },
+        { a, b },
+      )
+
+      await app.resizeMainWindow(before.width + 200, before.height + 120)
+      await expect.poll(async () => (await app.desktop()).width).toBeGreaterThan(before.width)
+
+      const desktop = await app.desktop()
+      const gb = (await app.windowById('g1'))!.geometry
+      const ga = (await app.windowById('g2'))!.geometry
+      expect(ga.x + ga.width).toBe(desktop.width)
+      expect(ga.y).toBe(0)
+      expect(ga.y + ga.height).toBe(desktop.height)
+      // A 的左边仍然等于 B 的右边：中间没有缝，且这条界线在屏幕里的比例不变。
+      expect(gb.x + gb.width).toBe(ga.x)
+      expect(Math.abs(ga.x - a.x * (desktop.width / before.width))).toBeLessThanOrEqual(1)
+      expect(gb.y).toBe(0)
+      expect(gb.y + gb.height).toBe(desktop.height)
     } finally {
       await app.dispose()
     }

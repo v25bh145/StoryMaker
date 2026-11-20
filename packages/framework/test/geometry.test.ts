@@ -6,6 +6,7 @@ import {
   sharesEdge,
   freeSpaceAt,
   maximizedRect,
+  rescaleLayout,
   rectForNewWindow,
   snapMove,
   snapResize,
@@ -159,5 +160,43 @@ describe('窗口几何', () => {
     )
     expect(result.rect).toEqual({ x: 0, y: 160, width: 300, height: 340 })
     expect(result.partner).toEqual({ x: 0, y: 0, width: 300, height: 160 })
+  })
+
+  it('换桌面尺寸：贴边的窗口撑到新边界，邻居跟着对齐', () => {
+    const from = { width: 1200, height: 800 }
+    const to = { width: 1600, height: 1000 }
+    const result = rescaleLayout(
+      [
+        { id: 'b', rect: { x: 100, y: 0, width: 300, height: 800 } },
+        { id: 'a', rect: { x: 400, y: 0, width: 800, height: 800 } },
+      ],
+      from,
+      to,
+    )
+    const a = result.find((item) => item.id === 'a')!.rect
+    const b = result.find((item) => item.id === 'b')!.rect
+    // A 贴着右/上/下：右边撑到新宽度，宽度按比例。
+    expect(a.y).toBe(0)
+    expect(a.y + a.height).toBe(1000)
+    expect(a.x + a.width).toBe(1600)
+    expect(a.width).toBe(Math.round(800 * (1600 / 1200)))
+    // B 不贴左边、贴着 A：右边跟着 A 的左边走。
+    expect(b.x).toBe(Math.round(100 * (1600 / 1200)))
+    expect(b.x + b.width).toBe(a.x)
+    expect(b.y).toBe(0)
+    expect(b.y + b.height).toBe(1000)
+  })
+
+  it('换桌面尺寸：没贴边的窗口等比缩放，满宽窗口铺满', () => {
+    const result = rescaleLayout(
+      [
+        { id: 'loose', rect: { x: 300, y: 200, width: 300, height: 200 } },
+        { id: 'full', rect: { x: 0, y: 0, width: 1200, height: 800 } },
+      ],
+      { width: 1200, height: 800 },
+      { width: 600, height: 400 },
+    )
+    expect(result.find((item) => item.id === 'loose')!.rect).toEqual({ x: 150, y: 100, width: 150, height: 100 })
+    expect(result.find((item) => item.id === 'full')!.rect).toEqual({ x: 0, y: 0, width: 600, height: 400 })
   })
 })

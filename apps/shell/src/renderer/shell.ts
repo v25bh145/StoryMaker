@@ -11,6 +11,7 @@ import {
   rectContains,
   rectForNewWindow,
   rectsIntersect,
+  rescaleLayout,
   resolveCreateTarget,
   resizePair,
   sharesEdge,
@@ -2262,35 +2263,21 @@ export class ShellRuntime {
     const previous = this.store.getState().desktop
     const desktop = initialDesktop()
     const state = this.store.getState()
+    const normal = Object.values(state.groups).filter((group) => group.displayState !== 'maximized')
+    const scaled = new Map(
+      rescaleLayout(
+        normal.map((group) => ({ id: group.id, rect: group.geometry })),
+        previous,
+        desktop,
+      ).map((item) => [item.id, item.rect]),
+    )
     const groups: Record<string, GroupView> = {}
-    const tolerance = 1
     for (const [id, group] of Object.entries(state.groups)) {
-      if (group.displayState === 'maximized') {
-        groups[id] = { ...group, geometry: maximizedRect(desktop, MAXIMIZE_INSET) }
-        continue
-      }
-      const rect = group.geometry
-      const width = Math.min(rect.width, desktop.width)
-      const height = Math.min(rect.height, desktop.height)
-      // 原来贴着哪条边，换完桌面还贴那条边；没贴边的保持原位置。
-      const flushLeft = rect.x <= tolerance
-      const flushTop = rect.y <= tolerance
-      const flushRight = rect.x + rect.width >= previous.width - tolerance
-      const flushBottom = rect.y + rect.height >= previous.height - tolerance
-      const x = flushRight
-        ? Math.max(0, desktop.width - width)
-        : flushLeft
-          ? 0
-          : Math.min(rect.x, Math.max(0, desktop.width - width))
-      const y = flushBottom
-        ? Math.max(0, desktop.height - height)
-        : flushTop
-          ? 0
-          : Math.min(rect.y, Math.max(0, desktop.height - height))
-      groups[id] = {
-        ...group,
-        geometry: clampRect({ x, y, width, height }, desktop, this.#minSizeOf(group)),
-      }
+      const geometry =
+        group.displayState === 'maximized'
+          ? maximizedRect(desktop, MAXIMIZE_INSET)
+          : clampRect(scaled.get(id) ?? group.geometry, desktop, this.#minSizeOf(group))
+      groups[id] = { ...group, geometry }
     }
     this.store.setState({ desktop, groups })
     this.scheduleSave()

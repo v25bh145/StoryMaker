@@ -117,6 +117,129 @@ export function maximizedRect(desktop: DesktopBounds, inset = MAXIMIZE_INSET): R
   }
 }
 
+/** 缩放布局时的一块：`rect` 是缩放前的几何。 */
+export interface LayoutRect {
+  id: string
+  rect: Rect
+}
+
+/**
+ * 桌面尺寸变了以后重排窗口：整体按比例缩放，但贴边关系不破。
+ *
+ * 把每个窗口的左/右、上/下边看成约束点：原来贴在一起的边（窗口之间、
+ * 窗口与桌面之间）缩放后仍然相等，贴桌面的那条边直接落到新边界上。
+ * 于是「贴右的窗口把右边撑到新边界、它的邻居跟着把右边对齐」这类联动
+ * 自然成立，而没贴边的窗口只是等比缩放。
+ */
+export function rescaleLayout(
+  items: readonly LayoutRect[],
+  from: DesktopBounds,
+  to: DesktopBounds,
+  tolerance = 1,
+): LayoutRect[] {
+  if (from.width <= 0 || from.height <= 0) {
+    return items.map(({ id, rect }) => ({ id, rect: { ...rect } }))
+  }
+  const sx = to.width / from.width
+  const sy = to.height / from.height
+
+  // 每条边一个节点：0..n-1 是各行（左/右）边，n..2n-1 是竖（上/下）边。
+  const n = items.length
+  const parent = Array.from({ length: n * 4 }, (_, index) => index)
+  const find = (index: number): number => {
+    let root = index
+    while (parent[root] !== root) {
+      parent[root] = parent[parent[root]!]!
+      root = parent[root]!
+    }
+    return root
+  }
+  const union = (a: number, b: number): void => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[rb] = ra
+  }
+  const horizontalEdge = (index: number, kind: 'left' | 'right'): number =>
+    (kind === 'left' ? 0 : 1) * n + index
+  const verticalEdge = (index: number, kind: 'top' | 'bottom'): number =>
+    (kind === 'top' ? 2 : 3) * n + index
+
+  const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number): boolean =>
+    Math.min(aEnd, bEnd) - Math.max(aStart, bStart) > tolerance
+
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      const a = items[i]!.rect
+      const b = items[j]!.rect
+      if (overlaps(a.y, a.y + a.height, b.y, b.y + b.height)) {
+        if (Math.abs(a.x + a.width - b.x) <= tolerance) union(horizontalEdge(i, 'right'), horizontalEdge(j, 'left'))
+        if (Math.abs(b.x + b.width - a.x) <= tolerance) union(horizontalEdge(j, 'right'), horizontalEdge(i, 'left'))
+      }
+      if (overlaps(a.x, a.x + a.width, b.x, b.x + b.width)) {
+        if (Math.abs(a.y + a.height - b.y) <= tolerance) union(verticalEdge(i, 'bottom'), verticalEdge(j, 'top'))
+        if (Math.abs(b.y + b.height - a.y) <= tolerance) union(verticalEdge(j, 'bottom'), verticalEdge(i, 'top'))
+      }
+    }
+  }
+
+  // 每个节点组的落点：贴桌面就用新边界，否则延用等比缩放后的位置。
+  const anchored = new Map<number, number>()
+  const scaled = new Map<number, number>()
+  for (let i = 0; i < n; i += 1) {
+    const rect = items[i]!.rect
+    const horizontal = [
+      { node: horizontalEdge(i, 'left'), value: rect.x * sx },
+      { node: horizontalEdge(i, 'right'), value: (rect.x + rect.width) * sx },
+    ]
+    const vertical = [
+      { node: verticalEdge(i, 'top'), value: rect.y * sy },
+      { node: verticalEdge(i, 'bottom'), value: (rect.y + rect.height) * sy },
+    ]
+    for (const edge of horizontal) {
+      const root = find(edge.node)
+      scaled.set(root, scaled.get(root) ?? 0)
+      scaled.set(root, scaled.get(root)! + edge.value)
+      if (rect.x <= tolerance) anchored.set(find(horizontalEdge(i, 'left')), 0)
+      if (rect.x + rect.width >= from.width - tolerance) anchored.set(find(horizontalEdge(i, 'right')), to.width)
+    }
+    for (const edge of vertical) {
+      const root = find(edge.node)
+      scaled.set(root, scaled.get(root) ?? 0)
+      scaled.set(root, scaled.get(root)! + edge.value)
+      if (rect.y <= tolerance) anchored.set(find(verticalEdge(i, 'top')), 0)
+      if (rect.y + rect.height >= from.height - tolerance) anchored.set(find(verticalEdge(i, 'bottom')), to.height)
+    }
+  }
+  const counts = new Map<number, number>()
+  for (let node = 0; node < n * 4; node += 1) {
+    const root = find(node)
+    counts.set(root, (counts.get(root) ?? 0) + 1)
+  }
+  const positionOf = (node: number): number => {
+    const root = find(node)
+    const fixed = anchored.get(root)
+    if (fixed !== undefined) return fixed
+    const total = scaled.get(root) ?? 0
+    return total / (counts.get(root) ?? 1)
+  }
+  const round = (value: number): number => Math.round(value)
+  return items.map(({ id, rect }, index) => {
+    const left = round(positionOf(horizontalEdge(index, 'left')))
+    const right = round(positionOf(horizontalEdge(index, 'right')))
+    const top = round(positionOf(verticalEdge(index, 'top')))
+    const bottom = round(positionOf(verticalEdge(index, 'bottom')))
+    return {
+      id,
+      rect: {
+        x: left,
+        y: top,
+        width: Math.max(0, right - left),
+        height: Math.max(0, bottom - top),
+      },
+    }
+  })
+}
+
 /** 两个矩形是否相交（贴边不算）。 */
 export function rectsIntersect(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
