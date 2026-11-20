@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
+import { EditorState } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import Placeholder from '@tiptap/extension-placeholder'
@@ -170,6 +171,12 @@ export function App(): ReactElement {
       applyingRef.current = true
       try {
         editor.commands.setContent(content, { contentType: 'markdown', emitUpdate: false })
+        // 载入文件不算一次用户编辑：重建 state 把撤销栈清空。
+        // 否则第一次撤销会退回「空文档」，看起来就是刚打开的文件被清空了。
+        const { view, state } = editor
+        view.updateState(
+          EditorState.create({ schema: state.schema, doc: state.doc, plugins: state.plugins }),
+        )
       } finally {
         applyingRef.current = false
       }
