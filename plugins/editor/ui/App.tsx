@@ -294,16 +294,19 @@ export function App(): ReactElement {
     if (phase !== 'ready') return
     const offCommand = sdk.onRequest('window.command', async (payload) => {
       const commandId = (payload as { commandId?: string } | null)?.commandId
-      if (commandId === 'editor.save') await save()
+      if (commandId === 'editor.save') {
+        await save()
+        return { handled: true }
+      }
       if (commandId === 'app.undo' || commandId === 'app.redo') {
         const view = viewRef.current
-        if (view) {
-          if (commandId === 'app.undo') undo(view)
-          else redo(view)
-          view.focus()
-        }
+        if (!view) return { handled: false }
+        // 只有真的撤销/重做了才说 handled，主进程据此决定要不要撤布局。
+        const done = commandId === 'app.undo' ? undo(view) : redo(view)
+        view.focus()
+        return { handled: done }
       }
-      return { ok: true }
+      return { handled: false }
     })
     // 组关闭时的「保存全部并关闭」走这里；dryRun 是能力探针，不落盘。
     const offSave = sdk.onRequest('window.save', async (payload) => {

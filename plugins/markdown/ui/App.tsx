@@ -312,10 +312,17 @@ export function App(): ReactElement {
   useEffect(() => {
     void sdk.onRequest('window.command', async (payload) => {
       const commandId = (payload as { commandId?: string } | null)?.commandId
-      if (commandId === 'markdown.save') await save()
-      if (commandId === 'app.undo') editor?.chain().focus().undo().run()
-      if (commandId === 'app.redo') editor?.chain().focus().redo().run()
-      return { handled: true }
+      if (commandId === 'markdown.save') {
+        await save()
+        return { handled: true }
+      }
+      if (commandId === 'app.undo' || commandId === 'app.redo') {
+        const chain = editor?.chain().focus()
+        if (!chain) return { handled: false }
+        const done = commandId === 'app.undo' ? chain.undo().run() : chain.redo().run()
+        return { handled: done === true }
+      }
+      return { handled: false }
     })
     void sdk.onRequest('window.save', async (payload) => {
       if ((payload as { dryRun?: boolean } | null)?.dryRun) return { supported: true }

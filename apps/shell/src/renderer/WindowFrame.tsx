@@ -151,6 +151,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     }
     // 最大化窗口铺满桌面，不接受拖动：拖它只会把状态弄成「半还原」。
     if (mode === 'move' && maximized) return
+    // 记一份布局，松手时真的换了位置/尺寸才进撤销栈。
+    shellRuntime.beginInteraction(mode === 'move' ? '移动窗口' : '调整窗口大小')
     const origin =
       mode === 'move'
         ? shellRuntime.beginMove(group.id, event.clientX, event.clientY) ?? group.geometry

@@ -351,8 +351,11 @@ export function App(): ReactElement {
     if (!ready) return
     const off = sdk.onRequest('window.command', async (payload) => {
       const commandId = (payload as { commandId?: string } | null)?.commandId
-      if (commandId) await runCommand(commandId)
-      return { ok: true }
+      if (!commandId) return { handled: false }
+      // 文件夹窗口没有自己的撤销栈：交给主进程去撤布局。
+      if (commandId === 'app.undo' || commandId === 'app.redo') return { handled: false }
+      await runCommand(commandId)
+      return { handled: true }
     })
     return off
   }, [ready, runCommand])

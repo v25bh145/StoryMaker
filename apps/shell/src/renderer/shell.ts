@@ -129,6 +129,33 @@ export interface DragState {
   merge?: MergeTarget | null
 }
 
+/** 布局历史里的一条标签：只留重建窗口需要的东西，内容状态原样带走。 */
+export interface LayoutTabSnapshot {
+  id: string
+  typeId: string
+  pluginId: string
+  title: string
+  dedupeKey?: string
+  sessionState: unknown
+  context: Record<string, unknown>
+  minSize: { width: number; height: number }
+  resizable: boolean
+}
+
+/**
+ * 布局历史里的一条：只记「窗口怎么摆」。
+ *
+ * 标签的 sessionState 会原样存下来，撤销「关闭窗口」时窗口回到原来的位置，
+ * 里面打开的文件/文件夹也跟着回来；撤销文本编辑不在这一层。
+ */
+export interface LayoutSnapshot {
+  label: string
+  groups: GroupView[]
+  tabs: LayoutTabSnapshot[]
+  focusedId: string | null
+  zCounter: number
+}
+
 export interface ShellState {
   phase: 'loading' | 'ready' | 'error'
   error: string | null
@@ -232,6 +259,13 @@ export class ShellRuntime {
   #z = 0
   #seq = 0
   #gseq = 0
+  /** 布局撤销/重做栈；只放窗口怎么摆，不放标签内容。 */
+  #undoStack: LayoutSnapshot[] = []
+  #redoStack: LayoutSnapshot[] = []
+  /** 拖动/拉伸开始前的布局，松手时只有真的动了才入栈。 */
+  #pendingInteraction: LayoutSnapshot | null = null
+  /** 启动阶段（恢复会话、开默认窗口）不算用户操作，不进历史。 */
+  #historyEnabled = false
   #saveTimer: ReturnType<typeof setTimeout> | null = null
   #menuTimer: ReturnType<typeof setTimeout> | null = null
   #toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -283,6 +317,7 @@ export class ShellRuntime {
         }
       }
 
+      this.#historyEnabled = true
       this.rebuildMenu()
       this.store.setState({ phase: 'ready' })
       this.scheduleSave()
@@ -664,6 +699,7 @@ export class ShellRuntime {
 
     // 2. 追加到已存在的组末尾。
     if (target.kind === 'group') {
+      this.#recordLayout('添加窗口')
       const groupId = target.groupId
       const tab = this.#insertTab(tabInput)
       this.store.setState((current) => {
@@ -692,6 +728,7 @@ export class ShellRuntime {
       desktop,
       minSize,
     )
+    this.#recordLayout('添加窗口')
     const { group, tab } = this.#insertGroup({
       id: `g${++this.#gseq}`,
       geometry,
@@ -936,6 +973,7 @@ export class ShellRuntime {
       if (this.getTab(tab.id)) closable.push(tab)
     }
     if (closable.length === 0) return
+    this.#recordLayout('关闭窗口')
 
     const removedGroups = new Set<string>()
     this.store.setState((state) => {
@@ -1021,6 +1059,7 @@ export class ShellRuntime {
       if (group) this.focusWindow(group.id)
       return
     }
+    this.#recordLayout('最大化窗口')
     this.patchGroup(group.id, {
       displayState: 'maximized',
       restoreGeometry: group.geometry,
@@ -1038,6 +1077,7 @@ export class ShellRuntime {
     if (!id) return
     const group = this.resolveGroup(id)
     if (!group || group.displayState !== 'maximized') return
+    this.#recordLayout('还原窗口')
     const geometry = clampRect(
       group.restoreGeometry ?? { ...group.geometry, x: 48, y: 48 },
       this.desktop(),
@@ -1076,6 +1116,7 @@ export class ShellRuntime {
     }
     // 铺开过一次了：再双击一次退回铺开前的几何，和「最大化 → 再点一下还原」同一套语义。
     if (group.restoreGeometry) {
+      this.#recordLayout('铺开窗口')
       this.patchGroup(group.id, {
         geometry: clampRect(group.restoreGeometry, this.desktop(), this.#minSizeOf(group)),
         displayState: 'normal',
@@ -1193,6 +1234,9 @@ export class ShellRuntime {
 
   commitInteraction(id: string): void {
     this.store.setState({ guides: [], drag: null })
+    const pending = this.#pendingInteraction
+    this.#pendingInteraction = null
+    if (pending && this.#layoutChanged(pending)) this.#pushUndo(pending)
     const group = this.resolveGroup(id)
     if (!group) return
     // 联动拉伸可能改了两个窗口的几何，逐个通知，插件才知道自己的窗口变了。
@@ -1200,6 +1244,169 @@ export class ShellRuntime {
       const tab = this.activeTab(item)
       if (tab) this.#broadcastWindowEvent('window.geometry', tab)
     }
+    this.scheduleSave()
+    this.#mirrorWindows()
+  }
+
+
+  /** 拖动/拉伸开始前记一份布局；松手时只有真的改了才进撤销栈。 */
+  beginInteraction(label: '移动窗口' | '调整窗口大小'): void {
+    this.#pendingInteraction = this.#captureLayout(label)
+  }
+
+  /** 布局撤销：先让焦点窗口处理文本撤销，它说没处理才回退到布局。 */
+  layoutUndo(): boolean {
+    const entry = this.#undoStack.pop()
+    if (!entry) {
+      this.toast('info', '没有可撤销的布局操作')
+      return false
+    }
+    this.#redoStack.push(this.#captureLayout(entry.label))
+    this.#applyLayout(entry)
+    this.toast('info', `已撤销：${entry.label}`)
+    return true
+  }
+
+  layoutRedo(): boolean {
+    const entry = this.#redoStack.pop()
+    if (!entry) {
+      this.toast('info', '没有可重做的布局操作')
+      return false
+    }
+    this.#undoStack.push(this.#captureLayout(entry.label))
+    this.#applyLayout(entry)
+    this.toast('info', `已重做：${entry.label}`)
+    return true
+  }
+
+  #recordLayout(label: string): void {
+    if (!this.#historyEnabled) return
+    this.#pushUndo(this.#captureLayout(label))
+  }
+
+  #pushUndo(snapshot: LayoutSnapshot): void {
+    this.#undoStack.push(snapshot)
+    if (this.#undoStack.length > 60) this.#undoStack.shift()
+    // 新的操作把重做栈截断：历史是一条线，不是树。
+    this.#redoStack = []
+  }
+
+  #captureLayout(label: string): LayoutSnapshot {
+    const state = this.store.getState()
+    return {
+      label,
+      groups: Object.values(state.groups).map((group) => ({
+        ...group,
+        geometry: { ...group.geometry },
+        restoreGeometry: group.restoreGeometry ? { ...group.restoreGeometry } : undefined,
+        tabIds: [...group.tabIds],
+      })),
+      tabs: Object.values(state.tabs).map((tab) => ({
+        id: tab.id,
+        typeId: tab.typeId,
+        pluginId: tab.pluginId,
+        title: tab.title,
+        dedupeKey: tab.dedupeKey,
+        sessionState: tab.sessionState,
+        context: tab.context,
+        minSize: tab.minSize,
+        resizable: tab.resizable,
+      })),
+      focusedId: state.focusedId,
+      zCounter: state.zCounter,
+    }
+  }
+
+  #layoutChanged(before: LayoutSnapshot): boolean {
+    const current = this.#captureLayout(before.label)
+    if (current.groups.length !== before.groups.length) return true
+    const previous = new Map(before.groups.map((group) => [group.id, group]))
+    return current.groups.some((group) => {
+      const old = previous.get(group.id)
+      if (!old) return true
+      return (
+        old.displayState !== group.displayState ||
+        old.geometry.x !== group.geometry.x ||
+        old.geometry.y !== group.geometry.y ||
+        old.geometry.width !== group.geometry.width ||
+        old.geometry.height !== group.geometry.height ||
+        old.tabIds.join('\u0000') !== group.tabIds.join('\u0000')
+      )
+    })
+  }
+
+  /**
+   * 把布局恢复到快照描述的样子。
+   *
+   * 能留的都留：还存在的标签保留同一个 iframe（别让编辑器重挂、丢掉滚动位置）；
+   * 撤销「关闭窗口」时才重建被关掉的那几个；撤销「添加窗口」时把多出来的移除。
+   */
+  #applyLayout(snapshot: LayoutSnapshot): void {
+    const current = this.store.getState()
+    const target = new Map(snapshot.tabs.map((tab) => [tab.id, tab]))
+    const removed = Object.values(current.tabs).filter((tab) => !target.has(tab.id))
+
+    for (const tab of removed) {
+      this.hub.unregisterEndpoint(`win:${tab.id}`)
+      this.#frames.delete(tab.id)
+      this.#initSent.delete(tab.id)
+      this.#loaded.delete(tab.id)
+    }
+    for (const tab of snapshot.tabs) {
+      if (current.tabs[tab.id]) continue
+      this.#insertTab({
+        id: tab.id,
+        typeId: tab.typeId,
+        pluginId: tab.pluginId,
+        title: tab.title,
+        dedupeKey: tab.dedupeKey,
+        sessionState: tab.sessionState,
+        minSize: tab.minSize,
+        resizable: tab.resizable,
+        context: tab.context,
+      })
+    }
+
+    const live = this.store.getState().tabs
+    const tabs: Record<string, TabView> = { ...live }
+    for (const tab of removed) delete tabs[tab.id]
+
+    const groups: Record<string, GroupView> = {}
+    for (const group of snapshot.groups) {
+      groups[group.id] = {
+        ...group,
+        geometry: { ...group.geometry },
+        restoreGeometry: group.restoreGeometry ? { ...group.restoreGeometry } : undefined,
+        tabIds: [...group.tabIds],
+      }
+    }
+    for (const group of snapshot.groups) {
+      for (const tabId of group.tabIds) {
+        const tab = tabs[tabId]
+        if (tab && tab.groupId !== group.id) tabs[tabId] = { ...tab, groupId: group.id }
+      }
+    }
+
+    const maxZ = Object.values(groups).reduce((max, group) => Math.max(max, group.z), 0)
+    const focusedId =
+      snapshot.focusedId && groups[snapshot.focusedId] ? snapshot.focusedId : null
+    this.store.setState({
+      groups,
+      tabs,
+      focusedId,
+      zCounter: Math.max(snapshot.zCounter, maxZ),
+    })
+    this.#z = Math.max(this.#z, maxZ)
+
+    for (const tab of removed) this.#broadcastWindowEvent('window.closed', tab)
+    for (const tab of snapshot.tabs) {
+      if (current.tabs[tab.id]) continue
+      const created = this.getTab(tab.id)
+      if (created) this.#broadcastWindowEvent('window.created', created)
+    }
+
+    if (focusedId) this.focusWindow(focusedId, { raise: false, silent: true })
+    this.scheduleMenuRebuild()
     this.scheduleSave()
     this.#mirrorWindows()
   }
@@ -1324,6 +1531,7 @@ export class ShellRuntime {
       }
     }
 
+    this.#recordLayout('移动标签')
     const origin = this.#detachTab(tabId)
     if (!origin) return false
     const next = this.store.getState()
@@ -1352,6 +1560,7 @@ export class ShellRuntime {
     const state = this.store.getState()
     const tab = state.tabs[tabId]
     if (!tab) return false
+    this.#recordLayout('拆出窗口')
     const origin = this.#detachTab(tabId)
     if (!origin) return false
 
@@ -1396,6 +1605,7 @@ export class ShellRuntime {
     const moving = this.tabsOf(source)
     if (moving.length === 0) return false
 
+    this.#recordLayout('合并窗口')
     const insertAt = Math.max(0, Math.min(index, target.tabIds.length))
     const tabIds = [...target.tabIds]
     tabIds.splice(insertAt, 0, ...moving.map((tab) => tab.id))
@@ -1808,6 +2018,24 @@ export class ShellRuntime {
     }
   }
 
+  /** 让焦点窗口处理文本撤销；返回 true 表示它真的动了（布局不要跟着动）。 */
+  async #undoInFocusedWindow(commandId: string): Promise<boolean> {
+    const tab = this.focusedWindow()
+    if (!tab) return false
+    try {
+      const result = await this.hub.request<{ handled?: boolean }>(
+        'main',
+        `win:${tab.id}`,
+        'window.command',
+        { commandId },
+        { timeoutMs: 1_500 },
+      )
+      return result?.handled === true
+    } catch {
+      return false
+    }
+  }
+
   async #runBuiltin(commandId: string): Promise<void> {
     const focused = this.focusedWindow()
     switch (commandId) {
@@ -1843,18 +2071,10 @@ export class ShellRuntime {
       }
       case 'app.undo':
       case 'app.redo': {
-        const tab = this.focusedWindow()
-        if (!tab) {
-          this.toast('info', '先选择一个窗口')
-          return
-        }
-        try {
-          await this.hub.request('main', `win:${tab.id}`, 'window.command', { commandId }, {
-            timeoutMs: USER_INTERACTION_TIMEOUT_MS,
-          })
-        } catch {
-          this.toast('info', `「${tab.title}」不支持${commandId === 'app.undo' ? '撤销' : '重做'}`)
-        }
+        // 先问焦点窗口：文本编辑器能撤就撤文本，它说没处理（或没有焦点窗口）才撤布局。
+        if (await this.#undoInFocusedWindow(commandId)) return
+        if (commandId === 'app.undo') this.layoutUndo()
+        else this.layoutRedo()
         return
       }
       case 'app.openFolderWindow': {
@@ -1978,6 +2198,7 @@ export class ShellRuntime {
       defaultId: 1,
     })
     if (choice !== 1) return false
+    this.#recordLayout('应用预设')
     this.#replaceWithPreset(preset)
     return true
   }
