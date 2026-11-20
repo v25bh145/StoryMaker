@@ -10,7 +10,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands'
 import {
   bracketMatching,
   defaultHighlightStyle,
@@ -295,6 +295,14 @@ export function App(): ReactElement {
     const offCommand = sdk.onRequest('window.command', async (payload) => {
       const commandId = (payload as { commandId?: string } | null)?.commandId
       if (commandId === 'editor.save') await save()
+      if (commandId === 'app.undo' || commandId === 'app.redo') {
+        const view = viewRef.current
+        if (view) {
+          if (commandId === 'app.undo') undo(view)
+          else redo(view)
+          view.focus()
+        }
+      }
       return { ok: true }
     })
     // 组关闭时的「保存全部并关闭」走这里；dryRun 是能力探针，不落盘。

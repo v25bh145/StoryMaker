@@ -167,8 +167,9 @@ export function buildNativeMenu(
   add('文件', fileItems)
 
   add('编辑', [
-    { role: 'undo', label: '撤销' },
-    { role: 'redo', label: '重做' },
+    // 不用 role: 'undo'：原生编辑命令只作用于主文档，进不到插件 iframe。
+    builtin('app.undo', '撤销', 'CmdOrCtrl+Z', focused),
+    builtin('app.redo', '重做', 'CmdOrCtrl+Shift+Z', focused),
     { type: 'separator' },
     { role: 'cut', label: '剪切' },
     { role: 'copy', label: '复制' },

@@ -1767,6 +1767,8 @@ export class ShellRuntime {
       'app.quit',
       'app.closeFocusedWindow',
       'app.saveActiveTab',
+      'app.undo',
+      'app.redo',
       'app.openFolderWindow',
       'app.maximizeFocusedWindow',
       'app.plugins',
@@ -1836,6 +1838,22 @@ export class ShellRuntime {
           else this.toast('info', `「${tab.title}」没有可保存的内容`)
         } catch {
           this.toast('error', `「${tab.title}」不支持保存`)
+        }
+        return
+      }
+      case 'app.undo':
+      case 'app.redo': {
+        const tab = this.focusedWindow()
+        if (!tab) {
+          this.toast('info', '先选择一个窗口')
+          return
+        }
+        try {
+          await this.hub.request('main', `win:${tab.id}`, 'window.command', { commandId }, {
+            timeoutMs: USER_INTERACTION_TIMEOUT_MS,
+          })
+        } catch {
+          this.toast('info', `「${tab.title}」不支持${commandId === 'app.undo' ? '撤销' : '重做'}`)
         }
         return
       }

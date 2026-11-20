@@ -313,6 +313,8 @@ export function App(): ReactElement {
     void sdk.onRequest('window.command', async (payload) => {
       const commandId = (payload as { commandId?: string } | null)?.commandId
       if (commandId === 'markdown.save') await save()
+      if (commandId === 'app.undo') editor?.chain().focus().undo().run()
+      if (commandId === 'app.redo') editor?.chain().focus().redo().run()
       return { handled: true }
     })
     void sdk.onRequest('window.save', async (payload) => {
