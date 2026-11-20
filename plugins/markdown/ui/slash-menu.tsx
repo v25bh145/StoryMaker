@@ -3,7 +3,6 @@ import type { ReactElement } from 'react'
 import { Extension, type Editor, type Range } from '@tiptap/core'
 import Suggestion, { type SuggestionOptions } from '@tiptap/suggestion'
 import { ReactRenderer } from '@tiptap/react'
-import { computePosition, flip, offset, shift } from '@floating-ui/dom'
 
 export interface SlashItem {
   id: string
@@ -16,10 +15,18 @@ export interface SlashItem {
 /** 需要用户输入 LaTeX 时，由 App 注入弹窗实现。 */
 type LatexPrompt = (mode: 'inline' | 'block') => Promise<string | null>
 
+/** 选图片并落到资源目录，返回文档里要写的绝对路径；由 App 注入。 */
+type ImagePicker = () => Promise<string | null>
+
 let latexPrompt: LatexPrompt | null = null
+let imagePicker: ImagePicker | null = null
 
 export function setLatexPrompt(prompt: LatexPrompt | null): void {
   latexPrompt = prompt
+}
+
+export function setImagePicker(picker: ImagePicker | null): void {
+  imagePicker = picker
 }
 
 const chainFrom = (editor: Editor, range: Range) => editor.chain().focus().deleteRange(range)
@@ -35,12 +42,20 @@ async function insertMath(editor: Editor, range: Range, mode: 'inline' | 'block'
   else editor.chain().focus().insertBlockMath({ latex }).run()
 }
 
+async function insertImage(editor: Editor, range: Range): Promise<void> {
+  if (!imagePicker) return
+  // 先删掉 `/图片` 再弹窗：弹窗期间旧 range 会失效。
+  chainFrom(editor, range).run()
+  const target = await imagePicker()
+  if (!target) return
+  editor.chain().focus().setImage({ src: target, alt: target.split('/').pop() ?? '' }).run()
+}
+
 /** 斜杠菜单里的块级命令。 */
 const ITEMS: SlashItem[] = [
   { id: 'h1', title: '标题 1', hint: '# ', keywords: 'heading 标题', run: (e, r) => void chainFrom(e, r).setNode('heading', { level: 1 }).run() },
   { id: 'h2', title: '标题 2', hint: '## ', keywords: 'heading 标题', run: (e, r) => void chainFrom(e, r).setNode('heading', { level: 2 }).run() },
   { id: 'h3', title: '标题 3', hint: '### ', keywords: 'heading 标题', run: (e, r) => void chainFrom(e, r).setNode('heading', { level: 3 }).run() },
-  { id: 'text', title: '正文', hint: '普通段落', keywords: 'text paragraph 正文 段落', run: (e, r) => void chainFrom(e, r).setParagraph().run() },
   { id: 'bullet', title: '无序列表', hint: '- ', keywords: 'ul bullet 列表', run: (e, r) => void chainFrom(e, r).toggleBulletList().run() },
   { id: 'ordered', title: '有序列表', hint: '1. ', keywords: 'ol ordered 列表 编号', run: (e, r) => void chainFrom(e, r).toggleOrderedList().run() },
   { id: 'task', title: '任务列表', hint: '- [ ] ', keywords: 'task todo 待办', run: (e, r) => void chainFrom(e, r).toggleTaskList().run() },
@@ -49,6 +64,7 @@ const ITEMS: SlashItem[] = [
   { id: 'table', title: '表格', hint: '3 × 3', keywords: 'table 表格', run: (e, r) => void chainFrom(e, r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   { id: 'math-inline', title: '行内公式', hint: '$…$', keywords: 'math latex 公式', run: (e, r) => void insertMath(e, r, 'inline') },
   { id: 'math-block', title: '块级公式', hint: '$$…$$', keywords: 'math latex 公式', run: (e, r) => void insertMath(e, r, 'block') },
+  { id: 'image', title: '图片', hint: '插入图片', keywords: 'image picture 图片 截图', run: (e, r) => void insertImage(e, r) },
   { id: 'divider', title: '分割线', hint: '---', keywords: 'hr divider 分割线', run: (e, r) => void chainFrom(e, r).setHorizontalRule().run() },
 ]
 
@@ -130,17 +146,34 @@ const render: SuggestionOptions<SlashItem>['render'] = () => {
   let component: ReactRenderer | null = null
   let host: HTMLDivElement | null = null
 
+  let reference: DOMRect | null = null
+
+  /**
+   * 自己算位置而不是用 floating-ui 的 flip：宿主要先渲染出来才有高度，
+   * flip 在高度还是 0 的时候会误判「下面放得下」，菜单就压到屏幕外。
+   * 这里按实测尺寸摆放，下面放不下就翻到输入行上方，再整体夹进视口。
+   */
   const place = (rect: DOMRect | null): void => {
-    if (!host || !rect) return
-    const reference = { getBoundingClientRect: () => rect }
-    void computePosition(reference, host, {
-      placement: 'bottom-start',
-      strategy: 'fixed',
-      middleware: [offset(6), flip(), shift({ padding: 8 })],
-    }).then(({ x, y }) => {
-      if (!host) return
-      host.style.transform = `translate(${x}px, ${y}px)`
-    })
+    reference = rect ?? reference
+    if (!host || !reference) return
+    const margin = 8
+    const box = host.getBoundingClientRect()
+    const width = box.width || 240
+    const height = box.height || 320
+    let x = reference.left
+    let y = reference.bottom + 6
+    if (y + height > window.innerHeight - margin) y = reference.top - height - 6
+    y = Math.max(margin, Math.min(y, window.innerHeight - margin - height))
+    x = Math.max(margin, Math.min(x, window.innerWidth - margin - width))
+    host.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
+  }
+
+  // 内容变化（过滤后条目变少）会改高度，重新摆一次。
+  let observer: ResizeObserver | null = null
+  const watchSize = (): void => {
+    if (!host || observer) return
+    observer = new ResizeObserver(() => place(null))
+    observer.observe(host)
   }
 
   return {
@@ -158,11 +191,15 @@ const render: SuggestionOptions<SlashItem>['render'] = () => {
         },
       })
       host.appendChild(component.element)
+      watchSize()
       place(props.clientRect?.() ?? null)
+      // 首帧样式还没落地，等一帧用真实尺寸再摆一次。
+      requestAnimationFrame(() => place(null))
     },
     onUpdate: (props) => {
       component?.updateProps({ items: props.items, command: (item: SlashItem) => runItem(props.editor, props.range, item) })
       place(props.clientRect?.() ?? null)
+      requestAnimationFrame(() => place(null))
     },
     onKeyDown: (props) => {
       if (props.event.key === 'Escape') return true
@@ -170,6 +207,9 @@ const render: SuggestionOptions<SlashItem>['render'] = () => {
       return handle?.onKeyDown?.(props.event) ?? false
     },
     onExit: () => {
+      observer?.disconnect()
+      observer = null
+      reference = null
       component?.destroy()
       component = null
       host?.remove()

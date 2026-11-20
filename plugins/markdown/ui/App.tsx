@@ -13,7 +13,7 @@ import { TableKit } from '@tiptap/extension-table'
 import { Mathematics } from '@tiptap/extension-mathematics'
 import 'katex/dist/katex.min.css'
 import { bridge } from '@storymaker/plugin-sdk'
-import { setLatexPrompt, SlashCommands } from './slash-menu'
+import { setImagePicker, setLatexPrompt, SlashCommands } from './slash-menu'
 
 const sdk = bridge()
 
@@ -190,12 +190,6 @@ export function App(): ReactElement {
     [editor, flash],
   )
 
-  const pickImage = useCallback(async () => {
-    const picked = await sdk.request<string | null>('main', 'dialog.openImage')
-    if (!picked) return
-    await insertImage({ sourcePath: picked, alt: baseName(picked) })
-  }, [insertImage])
-
   const onPaste = useCallback(
     (event: React.ClipboardEvent<HTMLDivElement>) => {
       const file = Array.from(event.clipboardData.files).find((item) => item.type.startsWith('image/'))
@@ -207,25 +201,6 @@ export function App(): ReactElement {
     },
     [flash, insertImage],
   )
-
-  const openInSource = useCallback(async () => {
-    const target = pathRef.current
-    if (!target) return
-    if (dirtyRef.current) {
-      flash('error', '先保存，再用源码编辑器打开')
-      return
-    }
-    try {
-      const real = await sdk.request<string>('plugin:markdown', 'markdown.realpath', { path: target })
-      await sdk.request('main', 'window.create', {
-        typeId: 'editor',
-        params: { filePath: target },
-        dedupeKey: `file:${real}`,
-      })
-    } catch (error) {
-      flash('error', `打开源码编辑器失败：${(error as Error).message}`)
-    }
-  }, [flash])
 
   const save = useCallback(async (): Promise<boolean> => {
     const target = pathRef.current
@@ -325,6 +300,16 @@ export function App(): ReactElement {
   }, [askPrompt])
 
   useEffect(() => {
+    setImagePicker(async () => {
+      const picked = await sdk.request<string | null>('main', 'dialog.openImage')
+      if (!picked) return null
+      const saved = await sdk.request<SavedImage>('main', 'fs.saveImage', { sourcePath: picked })
+      return saved.path
+    })
+    return () => setImagePicker(null)
+  }, [])
+
+  useEffect(() => {
     void sdk.onRequest('window.command', async (payload) => {
       const commandId = (payload as { commandId?: string } | null)?.commandId
       if (commandId === 'markdown.save') await save()
@@ -387,24 +372,6 @@ export function App(): ReactElement {
         <div className="md-path" title={filePath}>
           {filePath}
         </div>
-        <button
-          className="md-source"
-          type="button"
-          disabled={phase === 'loading'}
-          title="用源码编辑器打开同一个文件（各自独立保存）"
-          onClick={() => void openInSource()}
-        >
-          源码
-        </button>
-        <button
-          className="md-image"
-          type="button"
-          disabled={busy || phase === 'loading'}
-          title="插入一张图片（也可以直接粘贴截图）"
-          onClick={() => void pickImage()}
-        >
-          插入图片
-        </button>
         <button
           className="md-save"
           type="button"

@@ -147,4 +147,40 @@ test.describe('贴合的分隔线与联动拉伸', () => {
       await app.dispose()
     }
   })
+
+  test('换桌面尺寸后，贴着边的窗口仍贴着边', async ({ tmpDir }) => {
+    const root = path.join(tmpDir, 'work')
+    fs.mkdirSync(root, { recursive: true })
+    const app = await launchSeeded(
+      seed(root, { x: 40, y: 40, width: 400, height: 300 }, { x: 900, y: 500, width: 240, height: 200 }),
+    )
+
+    try {
+      await app.waitForReady('g1')
+      const before = await app.desktop()
+      const flush = { x: before.width - 400, y: before.height - 300, width: 400, height: 300 }
+      const loose = { x: 120, y: 90, width: 300, height: 220 }
+      await app.page.evaluate(
+        (next) => {
+          window.__sm!.applyGeometry('g1', next.flush)
+          window.__sm!.applyGeometry('g2', next.loose)
+        },
+        { flush, loose },
+      )
+
+      await app.resizeMainWindow(before.width + 160, before.height + 100)
+      await expect.poll(async () => (await app.desktop()).width).toBeGreaterThan(before.width)
+
+      const desktop = await app.desktop()
+      const g1 = (await app.windowById('g1'))!.geometry
+      const g2 = (await app.windowById('g2'))!.geometry
+      // 贴右、贴下的窗口跟着新边界走；没贴边的原地不动。
+      expect(g1.x + g1.width).toBe(desktop.width)
+      expect(g1.y + g1.height).toBe(desktop.height)
+      expect(g2.x).toBe(loose.x)
+      expect(g2.y).toBe(loose.y)
+    } finally {
+      await app.dispose()
+    }
+  })
 })

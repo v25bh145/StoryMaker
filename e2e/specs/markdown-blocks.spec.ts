@@ -153,4 +153,43 @@ test.describe('markdown 块编辑', () => {
       await sm.dispose()
     }
   })
+
+  test('斜杠菜单在屏幕下方时向上翻，不越过视口底部', async ({ tmpDir }) => {
+    const file = path.join(tmpDir, 'long.md')
+    fs.writeFileSync(file, Array.from({ length: 40 }, (_, index) => `第 ${index} 段`).join('\n\n') + '\n', 'utf8')
+
+    const sm = await StoryMakerApp.launch({
+      prepare: (dir) =>
+        fs.writeFileSync(
+          path.join(dir, 'workspace.json'),
+          JSON.stringify(folderWorkspace({ roots: [tmpDir], expanded: { [tmpDir]: true } })),
+          'utf8',
+        ),
+    })
+    try {
+      await sm.frame('g1').locator(`.tree-row[title="${file}"]`).click()
+      await expect.poll(async () => (await sm.windows({ typeId: 'markdown' })).length).toBe(1)
+      const [group] = await sm.windows({ typeId: 'markdown' })
+      await sm.waitForReady(group!.id)
+      const doc = sm.frame(group!.id)
+
+      // 在文末新起一段再输入 `/`：Suggestion 默认只认「行首或空白之后」。
+      await doc.locator('.md-prose p').last().click()
+      await sm.page.keyboard.press('End')
+      await sm.page.keyboard.press('Enter')
+      await sm.page.keyboard.type('/')
+
+      const menu = doc.locator('.md-slash')
+      await expect(menu).toBeVisible()
+      // 坐标要在 iframe 自己的视口里比：boundingBox() 给的是主窗口坐标。
+      const fit = await menu.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        return { top: box.top, bottom: box.bottom, viewport: window.innerHeight }
+      })
+      expect(fit.bottom).toBeLessThanOrEqual(fit.viewport - 7)
+      expect(fit.top).toBeGreaterThanOrEqual(7)
+    } finally {
+      await sm.dispose()
+    }
+  })
 })

@@ -135,32 +135,4 @@ test.describe('markdown 编辑器', () => {
       await sm.dispose()
     }
   })
-  test('「源码」按钮把同一个文件交给源码编辑器，去重键与富文本分开', async ({ tmpDir }) => {
-    const file = path.join(tmpDir, 'source-entry.md')
-    fs.writeFileSync(file, '# 源码\n\n正文\n', 'utf8')
-
-    const sm = await launchWithFolder(tmpDir)
-    try {
-      await sm.frame('g1').locator(`.tree-row[title="${file}"]`).click()
-      await expect.poll(async () => (await sm.windows({ typeId: 'markdown' })).length).toBe(1)
-      const [md] = await sm.windows({ typeId: 'markdown' })
-      await sm.waitForReady(md!.id)
-
-      await sm.frame(md!.id).locator('.md-source').click()
-      await expect
-        .poll(async () => (await sm.windows({ typeId: 'editor' })).length, {
-          message: '源码编辑器没有打开',
-        })
-        .toBe(1)
-
-      const [editor] = await sm.windows({ typeId: 'editor' })
-      await sm.waitForReady(editor!.id)
-      expect(editor!.tabs[0]!.dedupeKey).toBe(`file:${fs.realpathSync(file)}`)
-      await expect(sm.frame(editor!.id).locator('.cm-content')).toContainText('正文')
-      // 富文本窗口还开着，两者互不去重。
-      expect((await sm.windows({ typeId: 'markdown' })).length).toBe(1)
-    } finally {
-      await sm.dispose()
-    }
-  })
 })

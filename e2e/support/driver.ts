@@ -211,6 +211,14 @@ export class StoryMakerApp {
   }
 
   /** 关掉应用；可以重复调用。 */
+  /** 改主窗口内容尺寸（用来验证换桌面尺寸时窗口还贴着边）。 */
+  async resizeMainWindow(width: number, height: number): Promise<void> {
+    await this.app.evaluate(({ BrowserWindow }, size) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      win?.setContentSize(Math.round(size.width), Math.round(size.height))
+    }, { width, height })
+  }
+
   async close(): Promise<void> {
     const app = this.#app
     this.#app = null

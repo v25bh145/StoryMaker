@@ -1,6 +1,7 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import type { NativeMenuItem } from '@storymaker/manifest'
-import { expect, StoryMakerApp, repoRoot, test } from '../support/fixtures'
+import { expect, folderWorkspace, StoryMakerApp, repoRoot, test } from '../support/fixtures'
 
 const findMenu = (items: NativeMenuItem[], label: string): NativeMenuItem | undefined =>
   items.find((item) => item.label === label && item.submenu)
@@ -108,6 +109,49 @@ test.describe('布局预设', () => {
       await sm.restart()
       await expect.poll(async () => presetNames(await sm.menuTemplate())).toEqual(['布局 1'])
       expect(sm.readWorkspace()!.presets).toHaveLength(1)
+    } finally {
+      await sm.dispose()
+    }
+  })
+
+  test('预设不存窗口内部信息，应用时沿用当前窗口的', async ({ tmpDir }) => {
+    const rootA = path.join(tmpDir, 'a')
+    const rootB = path.join(tmpDir, 'b')
+    fs.mkdirSync(rootA)
+    fs.mkdirSync(rootB)
+    const seed = folderWorkspace({ roots: [rootA], expanded: { [rootA]: true } })
+    const sm = await StoryMakerApp.launch({
+      env: { STORYMAKER_TEST_CONFIRM: '1', STORYMAKER_TEST_FOLDERS: rootB },
+      prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(seed), 'utf8'),
+    })
+    try {
+      await sm.waitForReady('g1')
+
+      const saving = sm.command('preset.save')
+      await expect
+        .poll(async () => sm.page.evaluate(() => window.__sm!.store.getState().prompt?.title))
+        .toBe('保存为新预设')
+      await sm.page.evaluate(() => window.__sm!.resolvePrompt('布局 1'))
+      await saving
+      await sm.saveNow()
+      const preset = sm.readWorkspace()!.presets[0]!
+      expect(preset.groups[0]!.tabs[0]!.sessionState).toBeNull()
+
+      // 让当前窗口的内部信息变一下：再加一个根目录。
+      await sm.frame('g1').locator('.tool-button[title="添加文件夹"]').click()
+      await expect
+        .poll(async () => sm.frame('g1').locator('.toolbar-count').innerText())
+        .toBe('2 个位置')
+      const rootsNow = () =>
+        sm.page.evaluate(() => {
+          const tab = window.__sm!.store.getState().tabs['w1']
+          return (tab?.sessionState as { roots?: string[] } | null)?.roots ?? []
+        })
+      await expect.poll(async () => (await rootsNow()).length).toBe(2)
+
+      await sm.command(`preset.apply:${preset.id}`)
+      await expect.poll(async () => (await rootsNow()).length).toBe(2)
+      expect(await rootsNow()).toEqual([rootA, rootB])
     } finally {
       await sm.dispose()
     }

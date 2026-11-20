@@ -1888,7 +1888,7 @@ export class ShellRuntime {
     const taken = new Set(this.presets.map((preset) => preset.name))
     let index = 1
     while (taken.has(`布局 ${index}`)) index += 1
-    const snap = this.snapshot()
+    const snap = this.#presetSnapshot()
     const preset: LayoutPreset = {
       id: crypto.randomUUID(),
       name: name?.trim() || `布局 ${index}`,
@@ -1919,7 +1919,7 @@ export class ShellRuntime {
   /** 用当前窗口覆盖预设内容，名字与 id 不变。 */
   overwritePreset(id: string): boolean {
     if (!this.presets.some((item) => item.id === id)) return false
-    const snap = this.snapshot()
+    const snap = this.#presetSnapshot()
     this.store.setState((state) => ({
       presets: state.presets.map((item) =>
         item.id === id
@@ -1969,8 +1969,33 @@ export class ShellRuntime {
    * id 一律重新分配：预设里的组/标签 id 可能和当前窗口撞车，直接沿用会让
    * 端点注册和 React 的 key 都乱掉。几何、叠放、标签顺序与活跃标签照抄。
    */
+  /** 预设只记「窗口怎么摆」，不记内部信息（打开的文件夹、文件等）。 */
+  #presetSnapshot(): WorkspaceSnapshot {
+    const snap = this.snapshot()
+    return {
+      ...snap,
+      groups: snap.groups.map((group) => ({
+        ...group,
+        tabs: group.tabs.map((tab) => ({ ...tab, sessionState: null })),
+      })),
+    }
+  }
+
+  /** 应用预设时，同类型（同去重键优先）的已开窗口把内部信息借给新窗口。 */
+  #reuseSessionStates(): { byKey: Map<string, unknown>; byType: Map<string, unknown> } {
+    const byKey = new Map<string, unknown>()
+    const byType = new Map<string, unknown>()
+    for (const tab of Object.values(this.store.getState().tabs)) {
+      if (tab.sessionState === null || tab.sessionState === undefined) continue
+      byType.set(tab.typeId, tab.sessionState)
+      byKey.set(`${tab.typeId}\u0000${tab.dedupeKey ?? ''}`, tab.sessionState)
+    }
+    return { byKey, byType }
+  }
+
   #replaceWithPreset(preset: LayoutPreset): void {
     const before = this.store.getState()
+    const reuse = this.#reuseSessionStates()
     for (const tabId of Object.keys(before.tabs)) {
       this.hub.unregisterEndpoint(`win:${tabId}`)
       this.#frames.delete(tabId)
@@ -1998,7 +2023,11 @@ export class ShellRuntime {
             pluginId: persistedTab.pluginId,
             title: persistedTab.title || type.title,
             dedupeKey: persistedTab.dedupeKey ?? undefined,
-            sessionState: persistedTab.sessionState ?? null,
+            sessionState:
+              reuse.byKey.get(`${persistedTab.typeId}\u0000${persistedTab.dedupeKey ?? ''}`) ??
+              reuse.byType.get(persistedTab.typeId) ??
+              persistedTab.sessionState ??
+              null,
             minSize: type.minSize ?? MIN_WINDOW_SIZE,
             resizable: type.resizable !== false,
             context: {},
@@ -2230,18 +2259,40 @@ export class ShellRuntime {
   }
 
   #onDesktopResize(): void {
+    const previous = this.store.getState().desktop
     const desktop = initialDesktop()
-    this.store.setState({ desktop })
     const state = this.store.getState()
     const groups: Record<string, GroupView> = {}
+    const tolerance = 1
     for (const [id, group] of Object.entries(state.groups)) {
-      const geometry =
-        group.displayState === 'maximized'
-          ? maximizedRect(desktop, MAXIMIZE_INSET)
-          : clampRect(group.geometry, desktop, this.#minSizeOf(group))
-      groups[id] = { ...group, geometry }
+      if (group.displayState === 'maximized') {
+        groups[id] = { ...group, geometry: maximizedRect(desktop, MAXIMIZE_INSET) }
+        continue
+      }
+      const rect = group.geometry
+      const width = Math.min(rect.width, desktop.width)
+      const height = Math.min(rect.height, desktop.height)
+      // 原来贴着哪条边，换完桌面还贴那条边；没贴边的保持原位置。
+      const flushLeft = rect.x <= tolerance
+      const flushTop = rect.y <= tolerance
+      const flushRight = rect.x + rect.width >= previous.width - tolerance
+      const flushBottom = rect.y + rect.height >= previous.height - tolerance
+      const x = flushRight
+        ? Math.max(0, desktop.width - width)
+        : flushLeft
+          ? 0
+          : Math.min(rect.x, Math.max(0, desktop.width - width))
+      const y = flushBottom
+        ? Math.max(0, desktop.height - height)
+        : flushTop
+          ? 0
+          : Math.min(rect.y, Math.max(0, desktop.height - height))
+      groups[id] = {
+        ...group,
+        geometry: clampRect({ x, y, width, height }, desktop, this.#minSizeOf(group)),
+      }
     }
-    this.store.setState({ groups })
+    this.store.setState({ desktop, groups })
     this.scheduleSave()
     this.scheduleMenuRebuild()
   }

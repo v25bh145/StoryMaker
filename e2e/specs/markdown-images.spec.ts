@@ -29,7 +29,10 @@ test.describe('markdown 图片', () => {
       await sm.waitForReady(group!.id)
       const doc = sm.frame(group!.id)
 
-      await doc.locator('.md-image').click()
+      // 图片入口在斜杠菜单里：输入 `/图片` 回车。
+      await doc.locator('.md-prose').click()
+      await sm.page.keyboard.type('/图片')
+      await sm.page.keyboard.press('Enter')
 
       const img = doc.locator('.md-prose img')
       await expect(img).toHaveCount(1)
@@ -44,6 +47,19 @@ test.describe('markdown 图片', () => {
       await expect
         .poll(async () => fs.readFileSync(file, 'utf8'), { timeout: 10_000 })
         .toMatch(/!\[[^\]]*\]\(.*\/resource\/image\/img-.*\.png\)/)
+
+      // 关掉重新打开：从磁盘读回来的绝对路径也要能渲染（asset:// 协议）。
+      await sm.closeWindow(group!.id)
+      await expect.poll(async () => (await sm.windows({ typeId: 'markdown' })).length).toBe(0)
+      await sm.frame('g1').locator(`.tree-row[title="${file}"]`).click()
+      await expect.poll(async () => (await sm.windows({ typeId: 'markdown' })).length).toBe(1)
+      const [reopened] = await sm.windows({ typeId: 'markdown' })
+      await sm.waitForReady(reopened!.id)
+      const again = sm.frame(reopened!.id).locator('.md-prose img')
+      await expect(again).toHaveCount(1)
+      await expect
+        .poll(async () => again.evaluate((element) => (element as HTMLImageElement).naturalWidth))
+        .toBeGreaterThan(0)
     } finally {
       await sm.dispose()
     }
