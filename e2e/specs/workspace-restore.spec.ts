@@ -43,7 +43,7 @@ test.describe('会话恢复', () => {
 
     const restored = (await sm.windows({ typeId: 'editor' }))[0]!
     await sm.waitForReady(restored.id)
-    expect(restored.tabs[0]!.dedupeKey).toBe(`file:${file}`)
+    expect(restored.tabs[0]!.dedupeKey).toBe(`file:${fs.realpathSync(file)}`)
     // editor 的会话状态（filePath）要回到 iframe 里：标题是 UI 自己按文件名 setTitle 的
     await expect.poll(async () => (await sm.activeTab(restored.id))!.title).toContain('restore')
   })

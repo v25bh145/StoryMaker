@@ -12,6 +12,25 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+export interface DragDropView {
+  kind: string
+  targetPath?: string
+  accept?: boolean
+  hint?: string
+  groupId?: string
+  reason?: string
+}
+
+/** 拖拽会话在控制面上的投影：e2e 只看这里，不读组件内部状态。 */
+export interface DragView {
+  mode: 'move' | 'resize' | 'tab' | 'entries'
+  external: boolean
+  entries: Array<{ path: string; kind: string }>
+  drop: DragDropView | null
+  merge: { groupId: string; index: number } | null
+  point: { x: number; y: number } | null
+}
+
 export type { Rect, WindowGroupInfo, WindowInfo, WindowTabInfo, WorkspaceSnapshot }
 
 /** 总线请求失败时抛这个，保留 `code` 以便断言错误码。 */
@@ -341,10 +360,13 @@ export class StoryMakerApp {
 
   /** 开一个 editor 窗口并等到它的 iframe 就绪。 */
   async openEditor(filePath: string): Promise<WindowGroupInfo> {
+    // dedupeKey 用 realpath：插件（比如文件夹窗口的 drag-drop）也是这么拼的，
+    // 否则 /var 与 /private/var 两个写法会让「同一个文件」被当成两个。
+    const real = fs.realpathSync(filePath)
     const { id } = await this.createWindow({
       typeId: 'editor',
       params: { filePath },
-      dedupeKey: `file:${filePath}`,
+      dedupeKey: `file:${real}`,
     })
     return this.waitForReady(id)
   }
@@ -379,6 +401,114 @@ export class StoryMakerApp {
     await this.page.mouse.down()
   }
 
+  /* ------------------------------ 文件拖拽 ------------------------------ */
+
+  /** 文件树里某一行的中心点（组内坐标换算到整个页面的坐标）。 */
+  async rowCenter(groupId: string, target: string): Promise<{ x: number; y: number }> {
+    const row = this.frame(groupId).locator(`.tree-row[data-path="${escapeAttribute(target)}"]`)
+    await row.scrollIntoViewIfNeeded()
+    const box = await row.boundingBox()
+    if (!box) throw new Error(`看不到 ${target} 这一行`)
+    return { x: box.x + Math.min(90, box.width / 2), y: box.y + box.height / 2 }
+  }
+
+  /** 按住某个文件/文件夹行开始拖：先按下指针，再挪过 4px 的阈值。 */
+  async beginFileDrag(groupId: string, target: string): Promise<void> {
+    // 源窗口可能被别的窗口盖住；先抬起来，指针才真的落在它里面。
+    await this.focusWindow(groupId)
+    const point = await this.rowCenter(groupId, target)
+    await this.page.mouse.move(point.x, point.y)
+    await this.page.mouse.down()
+    // 拖拽要过 4px 阈值才会真正开始。
+    await this.page.mouse.move(point.x + 8, point.y, { steps: 2 })
+  }
+
+  /** 拖动中把指针挪到某个坐标（松手由 `dropDrag` / `cancelDrag` 决定）。 */
+  async moveDragTo(x: number, y: number): Promise<void> {
+    await this.page.mouse.move(x, y, { steps: 6 })
+  }
+
+  /** 松手，结束这次拖拽。 */
+  async dropDrag(): Promise<void> {
+    await this.page.mouse.up()
+  }
+
+  /** 按 Esc 取消拖拽（松手不产生任何动作）。 */
+  async cancelDrag(): Promise<void> {
+    await this.page.keyboard.press('Escape')
+    await this.page.mouse.up()
+  }
+
+  /** 把一行拖到某个坐标并松手。 */
+  async dragFileTo(groupId: string, target: string, x: number, y: number): Promise<void> {
+    await this.beginFileDrag(groupId, target)
+    await this.moveDragTo(x, y)
+    await this.dropDrag()
+  }
+
+  /** 拖影上的文案；没有拖影时返回 null。 */
+  dragGhost(): Promise<string | null> {
+    return this.page.evaluate(() => {
+      const ghost = document.querySelector('.drag-ghost')
+      return ghost ? (ghost.textContent ?? '') : null
+    })
+  }
+
+  /** 拖拽会话的实时状态（payload / 当前落点）。 */
+  dragState(): Promise<DragView | null> {
+    return this.page.evaluate(() => {
+      const drag = window.__sm?.store.getState().drag
+      if (!drag) return null
+      return {
+        mode: drag.mode,
+        external: drag.external === true,
+        entries: (drag.entries ?? []).map((entry) => ({ path: entry.path, kind: entry.kind })),
+        drop: drag.drop ?? null,
+        merge: drag.merge ?? null,
+        point: drag.point ?? null,
+      }
+    })
+  }
+
+  /** 树里空白区域的一个点（最后一行下面）。 */
+  async treeEmptyPoint(groupId: string): Promise<{ x: number; y: number }> {
+    const tree = this.frame(groupId).locator('.tree')
+    const box = await tree.boundingBox()
+    if (!box) throw new Error(`组 ${groupId} 的树不可见`)
+    return { x: box.x + 40, y: box.y + box.height - 12 }
+  }
+
+  /** 组的标题栏中心（拖到组里 = 在这个组打开）。 */
+  async titlebarPoint(groupId: string): Promise<{ x: number; y: number }> {
+    const box = await this.page.locator(`[data-window-id="${groupId}"] .window-titlebar`).boundingBox()
+    if (!box) throw new Error(`组 ${groupId} 的标题栏不可见`)
+    return { x: box.x + box.width - 30, y: box.y + box.height / 2 }
+  }
+
+  /**
+   * 模拟一次从 Finder 拖进来。
+   *
+   * 真实拖入的路径来自 `webUtils.getPathForFile`，测试里造不出带真实路径的 File，
+   * 所以这里直接走 shell 处理外部拖入的那一段；「插件举手 → 遮罩接管」那一跳由
+   * `arm` 开关单独覆盖。
+   */
+  async simulateExternalDrop(
+    paths: string[],
+    x: number,
+    y: number,
+    options: { altKey?: boolean; arm?: boolean } = {},
+  ): Promise<void> {
+    await this.page.evaluate(
+      async ({ paths: list, x: pointX, y: pointY, altKey, arm }) => {
+        const shell = window.__sm
+        if (!shell) throw new Error('没有 __sm')
+        if (arm !== false) shell.beginExternalDrag()
+        await shell.simulateExternalDrop(list, pointX, pointY, altKey === true)
+      },
+      { paths, x, y, altKey: options.altKey === true, arm: options.arm },
+    )
+  }
+
   /** 按住某个缩放手柄拖动，结束再松手——用于验证贴合边的联动拉伸。 */
   async resizeWindowBy(id: string, handle: string, dx: number, dy: number): Promise<void> {
     const grip = this.page.locator(`[data-window-id="${id}"] .resize-handle.resize-${handle}`)
@@ -403,6 +533,8 @@ export class StoryMakerApp {
 
   /** 按住某个标签不松手，用于拆出/迁移。 */
   async beginTabDrag(groupId: string, tabId: string): Promise<void> {
+    // 先抬到最上面：被别的窗口压住时，mouse.down 落在别人身上，拖拽压根不会开始。
+    await this.focusWindow(groupId)
     const locator = this.page.locator(
       `[data-window-id="${groupId}"] .window-tab[data-tab-id="${tabId}"]`,
     )
@@ -460,3 +592,7 @@ export class StoryMakerApp {
     await this.page.mouse.up()
   }
 }
+
+/** 把路径塞进 CSS 属性选择器。 */
+const escapeAttribute = (value: string): string =>
+  value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')

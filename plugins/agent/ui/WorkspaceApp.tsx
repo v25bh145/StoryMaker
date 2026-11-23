@@ -4,6 +4,7 @@ import { sdk, call, messageOf } from './api'
 import { AgentPicker } from './AgentPicker'
 import { PromptDialog } from './dialogs'
 import { useAgentState } from './useAgentState'
+import { useExternalDragArmed } from './externalDrag'
 import {
   PERMISSION_LABEL,
   formatRelative,
@@ -25,6 +26,8 @@ export function WorkspaceApp(): ReactElement {
   const [renaming, setRenaming] = useState<Conversation | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<number | null>(null)
+
+  useExternalDragArmed()
 
   const state = data?.state ?? null
   const detection: Detection = data?.detection ?? { ok: false, error: '正在检测…' }
@@ -120,6 +123,39 @@ export function WorkspaceApp(): ReactElement {
       return null
     }
   }, [refresh, showToast])
+
+  /** 拖进来的文件夹直接加进工作区（不弹选择器）。 */
+  const addFolders = useCallback(
+    async (paths: string[]): Promise<void> => {
+      try {
+        await call('agent.folders.add', { paths })
+        await refresh()
+      } catch (error) {
+        showToast(messageOf(error))
+      }
+    },
+    [refresh, showToast],
+  )
+
+  useEffect(() => {
+    const offHit = sdk.onDropHit((query) => {
+      if (query.entries.length === 0) return { zone: 'agent-workspace', accept: false, hint: '工作区只收文件夹' }
+      if (query.entries.some((entry) => entry.kind === 'file')) {
+        return { zone: 'agent-workspace', accept: false, hint: '工作区只收文件夹，文件请拖到对话' }
+      }
+      return { zone: 'agent-workspace', accept: true, hint: '松开加入工作区' }
+    })
+    const offAccept = sdk.onDropAccept(({ entries }) => {
+      const paths = entries.filter((entry) => entry.kind === 'dir').map((entry) => entry.path)
+      if (paths.length === 0) return { ok: false, reason: '工作区只收文件夹' }
+      void addFolders(paths)
+      return { ok: true }
+    })
+    return () => {
+      offHit()
+      offAccept()
+    }
+  }, [addFolders])
 
   const openConversation = useCallback(
     async (conversation: Conversation): Promise<void> => {

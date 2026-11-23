@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import { messageOf } from './api'
+import { messageOf, sdk } from './api'
 import { Markdown } from './Markdown'
 import {
   formatClock,
@@ -226,6 +226,33 @@ export function ConversationPane(props: ConversationPaneProps): ReactElement {
     [attachments, props, text],
   )
 
+  // 拖进来的文件变成输入框上方的引用 chip；工作区/对话各收各的类型。
+  useEffect(() => {
+    const offHit = sdk.onDropHit((query) => {
+      if (query.entries.length === 0) return { zone: 'agent-conversation', accept: false, hint: '对话只收文件' }
+      if (query.entries.some((entry) => entry.kind === 'dir')) {
+        return { zone: 'agent-conversation', accept: false, hint: '文件夹请拖到工作区' }
+      }
+      return { zone: 'agent-conversation', accept: true, hint: '松开添加引用' }
+    })
+    const offAccept = sdk.onDropAccept(({ entries }) => {
+      const files = entries.filter((entry) => entry.kind === 'file')
+      if (files.length === 0) return { ok: false, reason: '对话只收文件' }
+      setAttachments((current) => {
+        const seen = new Set(current.map((item) => item.path))
+        const added: Attachment[] = files
+          .filter((entry) => !seen.has(entry.path))
+          .map((entry) => ({ path: entry.path, name: entry.name, mimeType: mimeOf(entry.path) }))
+        return added.length === 0 ? current : [...current, ...added]
+      })
+      return { ok: true }
+    })
+    return () => {
+      offHit()
+      offAccept()
+    }
+  }, [])
+
   const addAttachments = async (): Promise<void> => {
     try {
       const picked = await props.onPickAttachments()
@@ -391,7 +418,7 @@ export function ConversationPane(props: ConversationPaneProps): ReactElement {
         {attachments.length > 0 ? (
           <div className="attachment-list">
             {attachments.map((attachment) => (
-              <span key={attachment.path} className="attachment" title={attachment.path}>
+              <span key={attachment.path} className="attachment" data-attachment title={attachment.path}>
                 {attachment.kind === 'skill' ? <span className="attachment-kind">技能</span> : null}
                 {attachment.name}
                 <button

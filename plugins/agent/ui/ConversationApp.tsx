@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import { sdk, call, messageOf } from './api'
 import { ConversationPane } from './ConversationPane'
 import { useAgentState } from './useAgentState'
+import { useExternalDragArmed } from './externalDrag'
 import {
   PERMISSION_HINT,
   PERMISSION_LABEL,
@@ -54,6 +55,7 @@ const mimeOf = (target: string): string => {
 
 export function ConversationApp(): ReactElement {
   const { ready, fatal, data, approvals, refresh, clearApproval } = useAgentState()
+  useExternalDragArmed()
   const [active, setActive] = useState<ActiveState | null>(null)
   const [activeLoaded, setActiveLoaded] = useState(false)
   const [agentOptions, setAgentOptions] = useState<ConfigOption[]>([])

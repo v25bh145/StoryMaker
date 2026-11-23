@@ -41,6 +41,25 @@ const entryKind = async (fullPath, dirent) => {
   return 'other'
 }
 
+/** 目标文件/文件夹是否已经存在。 */
+const exists = async (target) => {
+  try {
+    await fsp.access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 复制撞名时的新名字：「文件A 2.md」「文件夹A 2」。 */
+const copyName = (name, index) => {
+  const ext = path.extname(name)
+  const stem = ext ? name.slice(0, -ext.length) : name
+  return `${stem} ${index}${ext}`
+}
+
+const sameDir = (a, b) => path.resolve(a) === path.resolve(b)
+
 const assertName = (name) => {
   const value = String(name ?? '').trim()
   if (!value || value === '.' || value === '..') throw fail('E_INVALID', '名称不能为空')
@@ -200,6 +219,117 @@ module.exports = {
           throw fail('E_IO', `重命名失败：${error.message}`)
         }
         return { path: next }
+      },
+      /**
+       * 「把这些移到这个文件夹里」会变成哪些动作。
+       *
+       * 只算不动：UI 拿它去弹确认框、判断会不会撞名。目标就是来源现在的父目录
+       * 的条目直接跳过（拖回原位不该产生一次移动）。
+       */
+      'folder.move.plan': async (payload) => {
+        const target = String((payload && payload.target) || '')
+        const paths = Array.isArray(payload && payload.paths) ? payload.paths.map(String) : []
+        if (!target) throw fail('E_INVALID', '缺少目标文件夹')
+        if (paths.length === 0) throw fail('E_INVALID', '没有要移动的条目')
+        let stat
+        try {
+          stat = await fsp.stat(target)
+        } catch (error) {
+          throw fail('E_IO', `无法访问目标文件夹：${error.message}`)
+        }
+        if (!stat.isDirectory()) throw fail('E_INVALID', '目标不是文件夹')
+        const moves = []
+        const errors = []
+        for (const source of paths) {
+          try {
+            const info = await fsp.lstat(source)
+            if (sameDir(path.dirname(source), target)) continue
+            const to = path.join(target, path.basename(source))
+            if (to === source) continue
+            if (info.isDirectory()) {
+              // 不能把文件夹放进它自己或它的子目录里。
+              const realSource = await fsp.realpath(source)
+              const realTarget = await fsp.realpath(target)
+              if (realTarget === realSource || realTarget.startsWith(realSource + path.sep)) {
+                errors.push({ path: source, message: '不能移动到它自己里面' })
+                continue
+              }
+            }
+            moves.push({
+              from: source,
+              to,
+              name: path.basename(source),
+              kind: info.isDirectory() ? 'dir' : 'file',
+              conflict: await exists(to),
+            })
+          } catch (error) {
+            errors.push({ path: source, message: error.message })
+          }
+        }
+        return { target, moves, errors }
+      },
+      /** 执行移动：撞名时先把这个名字送进废纸篓，再放新的进去。跨卷退化成复制后删源。 */
+      'folder.move': async (payload) => {
+        const moves = Array.isArray(payload && payload.moves) ? payload.moves : []
+        const replace = payload && payload.replace === true
+        if (moves.length === 0) return { moved: 0, paths: [], errors: [] }
+        const moved = []
+        const errors = []
+        for (const move of moves) {
+          const from = String((move && move.from) || '')
+          const to = String((move && move.to) || '')
+          if (!from || !to) continue
+          try {
+            if (replace && (await exists(to))) {
+              await ctx.bus.request('main', 'fs.trash', { path: to })
+            }
+            try {
+              await fsp.rename(from, to)
+            } catch (error) {
+              if (!error || error.code !== 'EXDEV') throw error
+              // 跨卷 rename 不行：复制过去再把源删掉，语义仍是「移动」。
+              await fsp.cp(from, to, { recursive: true, force: false, errorOnExist: true })
+              await fsp.rm(from, { recursive: true, force: true })
+            }
+            moved.push({ from, to })
+          } catch (error) {
+            errors.push({ path: from, message: error.message })
+          }
+        }
+        for (const item of moved) broadcast('folder.changed', { root: path.dirname(item.to), event: 'moved', path: item.to })
+        return { moved: moved.length, paths: moved, errors }
+      },
+      /** 外部拖入（Finder）的复制：撞名自动改名，绝不覆盖。 */
+      'folder.copyIn': async (payload) => {
+        const target = String((payload && payload.target) || '')
+        const paths = Array.isArray(payload && payload.paths) ? payload.paths.map(String) : []
+        if (!target) throw fail('E_INVALID', '缺少目标文件夹')
+        if (paths.length === 0) throw fail('E_INVALID', '没有要复制的条目')
+        // replace 是用户已经确认过的「覆盖」：目标先整体进废纸篓，再复制。
+        // 没确认时仍然自动改名——复制绝不能悄悄覆盖别人的东西。
+        const replace = payload && payload.replace === true
+        const created = []
+        const errors = []
+        for (const source of paths) {
+          try {
+            const info = await fsp.lstat(source)
+            const dir = info.isDirectory()
+            let to = path.join(target, path.basename(source))
+            if (replace && (await exists(to))) {
+              await ctx.bus.request('main', 'fs.trash', { path: to })
+            }
+            let index = 2
+            while (!replace && (await exists(to))) {
+              to = path.join(target, copyName(path.basename(source), index++))
+            }
+            await fsp.cp(source, to, { recursive: dir, force: true, errorOnExist: false })
+            created.push({ path: to, name: path.basename(to) })
+          } catch (error) {
+            errors.push({ path: source, message: error.message })
+          }
+        }
+        for (const item of created) broadcast('folder.changed', { root: target, event: 'copied', path: item.path })
+        return { created, errors }
       },
       'folder.delete': async (payload) => {
         const targets = Array.isArray(payload && payload.paths) ? payload.paths : []

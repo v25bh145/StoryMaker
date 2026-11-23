@@ -70,6 +70,16 @@ const isMarkdownPath = (target: string): boolean => {
   return MARKDOWN_EXTENSIONS.some((extension) => lower.endsWith(extension))
 }
 
+const errorCode = (error: unknown): string => {
+  if (error && typeof error === 'object' && 'code' in error) return String((error as { code: unknown }).code)
+  return ''
+}
+
+const parentOf = (target: string): string => {
+  const index = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'))
+  return index > 0 ? target.slice(0, index) : ''
+}
+
 const errorMessage = (error: unknown): string => {
   if (error && typeof error === 'object' && 'message' in error) {
     return String((error as { message: unknown }).message)
@@ -105,6 +115,8 @@ export function App(): ReactElement {
   const dirtyRef = useRef(false)
   const mtimeRef = useRef<number | null>(null)
   const pathRef = useRef('')
+  /** 引用的文件已经不在了：保存时问新位置。 */
+  const missingRef = useRef(false)
   const applyingRef = useRef(true)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -130,6 +142,12 @@ export function App(): ReactElement {
     promptResolve.current?.(value)
     promptResolve.current = null
     setPrompt(null)
+  }, [])
+
+  const setMissingState = useCallback((next: boolean) => {
+    if (missingRef.current === next) return
+    missingRef.current = next
+    sdk.setMissing(next)
   }, [])
 
   const setDirtyFlag = useCallback((next: boolean) => {
@@ -209,9 +227,47 @@ export function App(): ReactElement {
     [flash, insertImage],
   )
 
+  const saveAs = useCallback(async (): Promise<boolean> => {
+    if (!editor) return false
+    const current = pathRef.current
+    const picked = await sdk.saveFile({
+      title: '另存为',
+      ...(parentOf(current) ? { defaultPath: parentOf(current) } : {}),
+      ...(baseName(current) ? { defaultName: baseName(current) } : {}),
+    })
+    if (!picked) return false
+    setBusy(true)
+    try {
+      const markdown = editor.getMarkdown()
+      const content = markdown.endsWith('\n') ? markdown : `${markdown}\n`
+      const result = await sdk.request<WriteResult>('plugin:markdown', 'markdown.writeFile', {
+        path: picked,
+        content,
+        expectedMtimeMs: null,
+      })
+      pathRef.current = picked
+      setFilePath(picked)
+      mtimeRef.current = result.mtimeMs
+      setDirtyFlag(false)
+      setExternal(null)
+      setMissingState(false)
+      sdk.retarget(`md:${picked}`)
+      sdk.setTitle(baseName(picked))
+      void sdk.request('plugin:markdown', 'markdown.watch', { path: picked }).catch(() => undefined)
+      flash('info', '已另存')
+      return true
+    } catch (error) {
+      flash('error', `另存失败：${errorMessage(error)}`)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }, [editor, flash, setDirtyFlag, setMissingState])
+
   const save = useCallback(async (): Promise<boolean> => {
     const target = pathRef.current
     if (!target || !editor) return false
+    if (missingRef.current) return saveAs()
     setBusy(true)
     try {
       const markdown = editor.getMarkdown()
@@ -228,13 +284,17 @@ export function App(): ReactElement {
       return true
     } catch (error) {
       const message = errorMessage(error)
+      if (errorCode(error) === 'E_NOT_FOUND') {
+        setMissingState(true)
+        return saveAs()
+      }
       setExternal(message)
       flash('error', `保存失败：${message}`)
       return false
     } finally {
       setBusy(false)
     }
-  }, [editor, flash, setDirtyFlag])
+  }, [editor, flash, saveAs, setDirtyFlag, setMissingState])
 
   useEffect(() => {
     let disposed = false
@@ -260,6 +320,15 @@ export function App(): ReactElement {
         applyContent(file.content)
       } catch (error) {
         if (disposed) return
+        if (errorCode(error) === 'E_NOT_FOUND') {
+          setMissingState(true)
+          setFilePath(pathRef.current)
+          setPhase('ready')
+          sdk.setTitle(baseName(pathRef.current))
+          applyContent('')
+          flash('info', '文件已不在原处；保存时会问存到哪儿')
+          return
+        }
         setFailure(errorMessage(error))
         setPhase('error')
       }
@@ -276,7 +345,8 @@ export function App(): ReactElement {
       const change = payload as { path?: string; mtimeMs?: number; missing?: boolean }
       if (change.path !== pathRef.current) return
       if (change.missing) {
-        setExternal('文件已被删除或移动')
+        setMissingState(true)
+        setExternal('文件已不在原处；保存时会问存到哪儿')
         return
       }
       if (dirtyRef.current) {
@@ -288,12 +358,13 @@ export function App(): ReactElement {
         .request<ReadResult>('plugin:markdown', 'markdown.readFile', { path: pathRef.current })
         .then((file) => {
           mtimeRef.current = file.mtimeMs
+          setMissingState(false)
           applyContent(file.content)
           flash('info', '文件已在外部更新，已重新载入')
         })
         .catch(() => setExternal('文件已被删除或移动'))
     })
-  }, [applyContent, flash])
+  }, [applyContent, flash, setMissingState])
 
   useEffect(() => {
     setLatexPrompt((mode) =>

@@ -147,6 +147,23 @@ rl.on('line', (line) => {
       .filter((part) => part.type === 'text')
       .map((part) => part.text)
       .join('')
+    // 附件链路用：把 resource_link 的名字念回来，e2e 才有得断言。
+    const links = (message.params?.prompt ?? []).filter((part) => part.type === 'resource_link')
+    if (links.length > 0) {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: `附件：${links.map((part) => part.name).join('、')}` },
+          },
+        },
+      })
+      send({ jsonrpc: '2.0', id: message.id, result: { stopReason: 'end_turn' } })
+      return
+    }
     // 冒烟用：这一轮故意什么都不说，验证「空回复」占位而不是一条空白消息。
     if (promptText.includes('markdown')) {
       send({

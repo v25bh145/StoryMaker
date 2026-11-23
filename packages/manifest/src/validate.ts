@@ -84,6 +84,16 @@ function readWindowType(raw: unknown, index: number, errors: string[]): WindowTy
     errors.push(`windowTypes[${index}].minSize 不能大于 defaultSize`)
     return undefined
   }
+  // 声明「建窗参数里哪些键是文件路径」：shell 建窗时按它把参数解析成标签携带的文件。
+  let files: string[] | undefined
+  if (raw.files !== undefined) {
+    if (Array.isArray(raw.files) && raw.files.every((key) => typeof key === 'string' && key.length > 0)) {
+      files = raw.files as string[]
+    } else {
+      errors.push(`windowTypes[${index}].files 必须是字符串数组`)
+      return undefined
+    }
+  }
   return {
     id: raw.id,
     title: raw.title,
@@ -93,6 +103,7 @@ function readWindowType(raw: unknown, index: number, errors: string[]): WindowTy
     resizable: raw.resizable !== false,
     defaultSize,
     minSize,
+    ...(files ? { files } : {}),
   }
 }
 

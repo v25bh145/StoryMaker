@@ -6,6 +6,36 @@ import { PromptDialog } from './PromptDialog'
 import { WindowFrame } from './WindowFrame'
 import { shellRuntime, shellStore } from './shell'
 
+/**
+ * 拖动时跟着指针的小影子。
+ *
+ * 拖标签时它是那个标签的名字，拖文件时是文件名或「N 项」，下面一行写这次松手
+ * 会发生什么（「移动到「文件夹A」」「在这里打开」）。它不参与命中，也从不吃
+ * 指针事件。
+ */
+function DragGhost(): ReactElement | null {
+  const drag = useStore(shellStore, (state) => state.drag)
+  const tabs = useStore(shellStore, (state) => state.tabs)
+  if (!drag || !drag.point) return null
+  // 带文件的窗口被拖动时也有拖影：平时显示窗口标题，指针进了接收区才换成文件名。
+  const carries = drag.mode === 'move' && (drag.files?.length ?? 0) > 0
+  if (drag.mode !== 'tab' && drag.mode !== 'entries' && !carries) return null
+  const entries = drag.mode === 'entries' || (carries && Boolean(drag.drop))
+  const title = tabs[drag.sourceTabId ?? drag.tabId ?? '']?.title ?? ''
+  const label = entries ? shellRuntime.entryGhostLabel() : title
+  const hint = entries ? shellRuntime.entryDropHint() : null
+  return (
+    <div
+      className={entries ? 'drag-ghost drag-ghost-entries' : 'drag-ghost'}
+      style={{ left: drag.point.x + 12, top: drag.point.y + 12 }}
+      aria-hidden="true"
+    >
+      <span className="drag-ghost-label">{label}</span>
+      {hint ? <span className="drag-ghost-hint">{hint}</span> : null}
+    </div>
+  )
+}
+
 export function App(): ReactElement {
   const phase = useStore(shellStore, (state) => state.phase)
   const error = useStore(shellStore, (state) => state.error)
@@ -81,6 +111,8 @@ export function App(): ReactElement {
       )}
 
       {drag ? <div className="drag-overlay" /> : null}
+
+      <DragGhost />
 
       {warnings.length > 0 ? (
         <div className="warning-strip" title={warnings.join('\n')}>

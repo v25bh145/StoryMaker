@@ -26,6 +26,15 @@ if (testUserData) app.setPath('userData', path.resolve(testUserData))
 if (TEST) app.disableHardwareAcceleration()
 
 /**
+ * 测试模式默认在后台跑，不抢 macOS 前台：
+ * - `accessory` 激活策略让 app 不进 Dock、不激活、不切 Space；
+ * - 主窗口不 show（渲染照常进行，CDP 输入与 rAF 都不受影响）。
+ * 需要盯着窗口看时设 `STORYMAKER_TEST_SHOW=1`。
+ */
+const testBackground = TEST && process.env.STORYMAKER_TEST_SHOW !== '1'
+if (testBackground && process.platform === 'darwin') app.setActivationPolicy('accessory')
+
+/**
  * 测试模式下原生目录选择器的替代输入：`STORYMAKER_TEST_FOLDERS` 用 path.delimiter 分隔，
  * 每次「添加文件夹」按顺序取一个（用完后回到第一个）。只认测试模式，不影响真实运行。
  */
@@ -59,6 +68,14 @@ const assetUrl = (abs: string): string => `asset://image?path=${encodeURICompone
  * 测试模式下原生确认框的替代输入：`STORYMAKER_TEST_CONFIRM` 是逗号分隔的按钮下标，
  * 每弹一次按顺序取一个（用完后循环）。点不到的原生弹窗靠它驱动。
  */
+/**
+ * 测试模式下「另存为」的替代输入：`STORYMAKER_TEST_SAVE_FILE` 是 path.delimiter 分隔的路径，
+ * 每弹一次按顺序取一个（用完后循环）。
+ */
+const testSaveFiles = (process.env.STORYMAKER_TEST_SAVE_FILE ?? '').split(path.delimiter).filter(Boolean)
+let testSaveCursor = 0
+
+const testTrashDir = process.env.STORYMAKER_TEST_TRASH ?? ''
 const scriptedConfirms = (process.env.STORYMAKER_TEST_CONFIRM ?? '')
   .split(',')
   .map((item) => Number(item.trim()))
@@ -247,10 +264,14 @@ const createMainWindow = (): BrowserWindow => {
       sandbox: true,
       webSecurity: true,
       spellcheck: false,
+      // 后台模式下窗口一直不 show；关掉节流，保证 timer / rAF 仍是前台节奏。
+      backgroundThrottling: !testBackground,
     },
   })
 
-  window.once('ready-to-show', () => window.show())
+  window.once('ready-to-show', () => {
+    if (!testBackground) window.show()
+  })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event, url) => {
     const current = window.webContents.getURL()
@@ -311,6 +332,30 @@ const registerIpc = (): void => {
       noLink: true,
     })
     return result.response
+  })
+
+  ipcMain.handle(CHANNELS.saveFile, async (_event, options?: { title?: string; defaultPath?: string; defaultName?: string }) => {
+    if (TEST && testSaveFiles.length > 0) {
+      const picked = testSaveFiles[testSaveCursor % testSaveFiles.length]!
+      testSaveCursor += 1
+      console.log(`[test] dialog.saveFile -> ${picked}（${options?.title ?? '保存'}）`)
+      return picked
+    }
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const suggested =
+      options?.defaultPath && options?.defaultName
+        ? path.join(options.defaultPath, options.defaultName)
+        : options?.defaultPath
+    const saveOptions: Electron.SaveDialogOptions = {
+      title: options?.title ?? '另存为',
+      defaultPath: suggested,
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    }
+    const result = parent
+      ? await dialog.showSaveDialog(parent, saveOptions)
+      : await dialog.showSaveDialog(saveOptions)
+    if (result.canceled || !result.filePath) return null
+    return result.filePath
   })
 
   ipcMain.handle(CHANNELS.openImage, async (_event, options?: { defaultPath?: string }) => {
@@ -409,7 +454,31 @@ const registerIpc = (): void => {
   })
 
   ipcMain.handle(CHANNELS.fsTrash, async (_event, targetPath: string) => {
+    // 测试里没有真的废纸篓：挪进一个目录，测试据此断言「东西还在、可恢复」。
+    if (TEST && testTrashDir) {
+      await fs.promises.mkdir(testTrashDir, { recursive: true })
+      const name = path.basename(targetPath)
+      let next = path.join(testTrashDir, name)
+      let index = 2
+      while (fs.existsSync(next)) next = path.join(testTrashDir, `${name} ${index++}`)
+      await fs.promises.rename(targetPath, next)
+      return
+    }
     await shell.trashItem(targetPath)
+  })
+
+  ipcMain.handle(CHANNELS.stat, async (_event, paths: string[]) => {
+    const list = Array.isArray(paths) ? paths : []
+    return Promise.all(
+      list.map(async (target) => {
+        try {
+          const info = await fs.promises.stat(target)
+          return { path: target, kind: info.isDirectory() ? 'dir' : 'file' }
+        } catch {
+          return { path: target, kind: 'missing' }
+        }
+      }),
+    )
   })
 
   ipcMain.on(CHANNELS.menuSet, (_event, items: NativeMenuItem[]) => {

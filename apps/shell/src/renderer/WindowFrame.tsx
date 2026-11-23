@@ -57,8 +57,14 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
   const allGroups = useStore(shellStore, (state) => state.groups)
   const mergeTarget = useStore(shellStore, (state) => state.drag?.merge ?? null)
   const draggingTabId = useStore(shellStore, (state) => state.drag?.tabId ?? null)
-  const isDropTarget = mergeTarget?.groupId === group.id
-  const mergeIndex = isDropTarget ? mergeTarget!.index : null
+  const dropGroupId = useStore(shellStore, (state) =>
+    state.drag?.mode === 'entries' && state.drag.drop?.kind === 'group'
+      ? state.drag.drop.groupId
+      : null,
+  )
+  const isDropTarget = mergeTarget?.groupId === group.id || dropGroupId === group.id
+  // 只有「拖标签到这里」才有插入位；拖文件过来时 mergeTarget 是空的。
+  const mergeIndex = mergeTarget && mergeTarget.groupId === group.id ? mergeTarget.index : null
   const stripRef = useRef<HTMLDivElement>(null)
   // 双击自己判：标题栏一按下就会盖一层 drag-overlay，第二次点击常常落在遮罩上，
   // 浏览器派发的 dblclick 到不了 React 的 onDoubleClick。
@@ -73,6 +79,9 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
   const showStrip = tabs.length > 1 || isDropTarget
   const maximized = group.displayState === 'maximized'
   const dirty = active.context['focus.dirty'] === true
+  // 插件报过「引用的文件不在了」：标题加后缀并划掉，但窗口不动——文件可能只是
+  // 被拖走了，用户还可能从废纸篓里拿回来。
+  const missing = active.context['file.missing'] === true
 
   /** 同一处 350ms 内再按一次算双击。 */
   const isDoublePress = (event: React.PointerEvent<Element>): boolean => {
@@ -98,6 +107,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     // 所以不能指望 onClick 来完成切换。
     shellRuntime.activateTab(tabId)
     const onMove = (moveEvent: PointerEvent): void => {
+      shellRuntime.setDragPoint(moveEvent.clientX, moveEvent.clientY)
       shellRuntime.setMergeTarget(
         shellRuntime.mergeTargetAt(moveEvent.clientX, moveEvent.clientY, group.id, { allowSource: true }),
       )
@@ -118,7 +128,14 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
-    shellRuntime.setDrag({ windowId: group.id, mode: 'tab', handle: null, tabId, merge: null })
+    shellRuntime.setDrag({
+      windowId: group.id,
+      mode: 'tab',
+      handle: null,
+      tabId,
+      merge: null,
+      point: { x: event.clientX, y: event.clientY },
+    })
   }
 
   useLayoutEffect(() => {
@@ -158,6 +175,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         ? shellRuntime.beginMove(group.id, event.clientX, event.clientY) ?? group.geometry
         : group.geometry
     shellRuntime.setDrag({ windowId: group.id, mode, handle })
+    // 这个窗口带着文件（manifest 声明过）时，拖它同时也是一次「拖文件」。
+    const carriesFiles = mode === 'move' && shellRuntime.attachWindowFiles(group.id)
     const startX = event.clientX
     const startY = event.clientY
     // 指针要真的动起来才算拖动：双击最大化时手指的抖动不该改几何。
@@ -177,6 +196,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         shellRuntime.setMergeTarget(
           shellRuntime.mergeTargetAt(moveEvent.clientX, moveEvent.clientY, group.id),
         )
+        if (carriesFiles) shellRuntime.moveWindowFilesTo(moveEvent.clientX, moveEvent.clientY)
       } else if (handle) {
         const result = shellRuntime.snapResizeRect(
           group.id,
@@ -191,9 +211,19 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         }
       }
     }
-    const onUp = (): void => {
+    const onUp = async (upEvent: PointerEvent): Promise<void> => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      // 带文件的窗口落在别人的内容区上：这一下是「投文件」，窗口要回原位。
+      // 没动过就不是在投文件（点击/双击的第一次按下也会走到这儿）。
+      if (mode === 'move' && carriesFiles && moved) {
+        const dropped = await shellRuntime.finishWindowFileDrop(upEvent.clientX, upEvent.clientY)
+        if (dropped) {
+          shellRuntime.applyRect(group.id, origin)
+          shellRuntime.commitInteraction(group.id)
+          return
+        }
+      }
       const pending = shellRuntime.store.getState().drag?.merge ?? null
       if (mode === 'move' && pending && pending.groupId !== group.id) {
         shellRuntime.mergeGroup(group.id, pending.groupId, pending.index)
@@ -258,8 +288,18 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         onContextMenu={onTitlebarContextMenu}
       >
         <div className="window-title">
-          <span className={dirty ? 'window-title-text dirty' : 'window-title-text'}>
+          <span
+            className={[
+              'window-title-text',
+              dirty ? 'dirty' : '',
+              missing ? 'window-title-missing' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            title={missing ? `${active.title}（文件已不在原处）` : undefined}
+          >
             {active.title}
+            {missing ? ' (已删除)' : ''}
             {dirty ? ' •' : ''}
           </span>
           <span className="window-kind">{active.typeId}</span>
@@ -308,6 +348,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           {tabs.map((tab) => {
             const isActive = tab.id === active.id
             const tabDirty = tab.context['focus.dirty'] === true
+            const tabMissing = tab.context['file.missing'] === true
             return (
               <div
                 key={tab.id}
@@ -336,7 +377,12 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                   shellRuntime.openTabMenu(tab.id, event.clientX, event.clientY)
                 }}
               >
-                <span className="window-tab-title">{tab.title}</span>
+                <span
+                  className={tabMissing ? 'window-tab-title window-tab-missing' : 'window-tab-title'}
+                >
+                  {tab.title}
+                  {tabMissing ? ' (已删除)' : ''}
+                </span>
                 <span className="window-kind">{tab.typeId}</span>
                 {tabDirty ? <span className="window-tab-dirty">•</span> : null}
                 {tabs.length > 1 ? (

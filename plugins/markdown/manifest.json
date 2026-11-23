@@ -11,6 +11,9 @@
     {
       "id": "markdown",
       "title": "Markdown",
+      "files": [
+        "filePath"
+      ],
       "entry": "dist/index.html",
       "defaultSize": {
         "width": 900,

@@ -89,6 +89,8 @@ export interface WindowTabInfo {
   title: string
   dedupeKey?: string
   ready: boolean
+  /** 这个标签携带的文件（由 `windowTypes[].files` 从建窗参数解析）。 */
+  files?: TabFileRef[]
 }
 
 /** 控制面看到的组：几何、叠放与焦点都以组为单位。 */
@@ -108,6 +110,8 @@ export interface TabRecord {
   pluginId: string
   title: string
   dedupeKey?: string
+  /** 这个窗口携带的文件（由窗口类型在 manifest 里声明）。 */
+  files?: TabFileRef[]
   minSize: Size
   resizable: boolean
   sessionState: unknown
@@ -131,6 +135,7 @@ export interface PersistedTab {
   title: string
   dedupeKey: string | null
   sessionState: unknown
+  files?: TabFileRef[]
 }
 
 export interface PersistedGroup {
@@ -181,6 +186,19 @@ export interface WindowTypeManifest {
   launchable?: boolean
   defaultSize: Size
   minSize?: Size
+  /**
+   * 建窗参数里哪些键是文件路径（如 `["filePath"]`）。
+   *
+   * 声明过的窗口可以被「当文件拖走」：拖它的标题栏时，载荷是这几份文件而不是
+   * 窗口本身。没声明的窗口拖拽仍然只影响窗口。
+   */
+  files?: string[]
+}
+
+/** 标签携带的文件：从建窗参数里按 `windowTypes[].files` 解析出来的。 */
+export interface TabFileRef {
+  path: string
+  name: string
 }
 
 export interface CommandManifest {

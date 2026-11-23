@@ -42,6 +42,7 @@ import {
   type LayoutPreset,
   type NativeMenuItem,
   type GroupRecord,
+  type TabFileRef,
   type TabRecord,
   type WindowGroupInfo,
   type WindowInfo,
@@ -49,8 +50,21 @@ import {
   type WorkspaceSnapshot,
 } from '@storymaker/manifest'
 import { buildNativeMenu, type WindowMenuActions } from './menu'
+import {
+  baseName,
+  dropHint,
+  ghostLabel,
+  moveIsNoop,
+  parentDir,
+  rejectOpen,
+  tabFilesFromParams,
+  type DropTarget,
+  type EntryRef,
+} from './drop'
 
 export const TITLEBAR_HEIGHT = 34
+/** 拖标签时，指针压在某个标签上停这么久就切过去。 */
+const TAB_HOVER_ACTIVATE_MS = 500
 export const MAXIMIZE_INSET = 0
 const SAVE_DEBOUNCE_MS = 400
 const MENU_DEBOUNCE_MS = 100
@@ -123,12 +137,29 @@ export interface MergeTarget {
 
 export interface DragState {
   windowId: string
-  mode: 'move' | 'resize' | 'tab'
+  mode: 'move' | 'resize' | 'tab' | 'entries'
   handle: ResizeHandle | null
   /** 正在拖的标签（只有 mode === 'tab' 时有值）。 */
   tabId?: string
   /** 拖动中命中别的组标题栏时的投放落点。 */
   merge?: MergeTarget | null
+  /** 指针在桌面坐标系里的位置；拖影跟着它走，命中判定也用它。 */
+  point?: { x: number; y: number }
+  /** 拖文件时的载荷（只有 mode === 'entries' 时有值）。 */
+  entries?: EntryRef[]
+  /** 发起这次文件拖拽的标签。 */
+  sourceTabId?: string
+  /** 文件拖拽当前解析出的落点，界面据此画高亮与提示。 */
+  drop?: DropTarget | null
+  /** 这批文件是从窗口外拖进来的（Finder）：没有源标签，也没有条目列表。 */
+  external?: boolean
+  /**
+   * 拖窗口时它携带的文件（`windowTypes[].files` 声明过的窗口才有）。
+   *
+   * 有它的时候这次 window 拖拽就多一层语义：指针进了别人的内容区，拖的就是
+   * 这几份文件，松手投出去，窗口回原位。
+   */
+  files?: EntryRef[]
 }
 
 /** 布局历史里的一条标签：只留重建窗口需要的东西，内容状态原样带走。 */
@@ -138,6 +169,7 @@ export interface LayoutTabSnapshot {
   pluginId: string
   title: string
   dedupeKey?: string
+  files?: TabFileRef[]
   sessionState: unknown
   context: Record<string, unknown>
   minSize: { width: number; height: number }
@@ -216,6 +248,12 @@ interface CreateWindowInput {
   title?: string
   /** 指定并进哪个组；不传时按「去重 → 同类型归并 → 新组」解析。 */
   groupId?: string
+  /**
+   * 需要新建组时，新窗口的左上角放在这儿（桌面坐标）。
+   *
+   * 拖文件到桌面空白处就是这条路：同组里开的话位置由组决定，用不上它。
+   */
+  near?: { x: number; y: number }
 }
 
 interface InsertTabInput {
@@ -224,6 +262,7 @@ interface InsertTabInput {
   pluginId: string
   title: string
   dedupeKey?: string
+  files?: TabFileRef[]
   sessionState: unknown
   minSize: { width: number; height: number }
   resizable: boolean
@@ -264,6 +303,8 @@ export class ShellRuntime {
   /** 布局撤销/重做栈；只放窗口怎么摆，不放标签内容。 */
   #undoStack: LayoutSnapshot[] = []
   #redoStack: LayoutSnapshot[] = []
+  /** 文件拖拽期间挂在 window 上的指针监听（插件 iframe 拿不到出框后的事件）。 */
+  #entryPointerCleanup: (() => void) | null = null
   /** 拖动/拉伸开始前的布局，松手时只有真的动了才入栈。 */
   #pendingInteraction: LayoutSnapshot | null = null
   /** 启动阶段（恢复会话、开默认窗口）不算用户操作，不进历史。 */
@@ -276,6 +317,20 @@ export class ShellRuntime {
   #loaded = new Set<string>()
   #saveErrorShown = false
   #disposed = false
+  /** 文件拖拽的命中节流：指针一直在动，别每个事件都往前问一轮。 */
+  #hitTimer: ReturnType<typeof setTimeout> | null = null
+  #hitPending: { x: number; y: number } | null = null
+  #hitInFlight = false
+  #hitSeq = 0
+  /** 松手后每次落点执行一个序号，过期的结果直接丢掉。 */
+  #dropSeq = 0
+  /** 上一次问过的标签：离开它时要发 window.drop.leave 收回高亮。 */
+  #hoverTabId: string | null = null
+  /** 拖标签时的「悬停切标签」计时器：停够时间才切，来回划过去不算。 */
+  #tabHoverTimer: number | null = null
+  #tabHoverCandidate: string | null = null
+  /** 外部拖入（Finder）的兜底计时：macOS 有时不给 dragleave。 */
+  #externalTimer: ReturnType<typeof setTimeout> | null = null
 
   get hub(): BusHub {
     if (!this.#hub) throw new Error('总线尚未初始化')
@@ -435,6 +490,14 @@ export class ShellRuntime {
       const options = (payload ?? {}) as { defaultPath?: string; title?: string }
       return window.host.openFile(options)
     })
+    hub.handle('main', 'dialog.saveFile', async (payload) => {
+      const options = (payload ?? {}) as {
+        title?: string
+        defaultPath?: string
+        defaultName?: string
+      }
+      return window.host.saveFile(options)
+    })
     hub.handle('main', 'fs.saveImage', async (payload) => {
       const input = (payload ?? {}) as { data?: string; sourcePath?: string; extension?: string }
       const saved = await window.host.saveImage(input)
@@ -451,6 +514,53 @@ export class ShellRuntime {
       const { path } = (payload ?? {}) as { path?: string }
       if (!path) throw busError('E_INVALID', '缺少 path')
       await window.host.reveal(path)
+      return { ok: true }
+    })
+
+    /* ---------------------------- 文件拖拽 ---------------------------- */
+
+    hub.handle('main', 'drag.begin', async (payload) => {
+      const input = (payload ?? {}) as { tabId?: string; entries?: EntryRef[]; x?: number; y?: number }
+      if (!input.tabId) throw busError('E_INVALID', '缺少 tabId')
+      this.beginEntryDrag({
+        tabId: input.tabId,
+        entries: input.entries ?? [],
+        x: input.x,
+        y: input.y,
+      })
+      return { ok: true }
+    })
+    hub.handle('main', 'drag.move', async (payload) => {
+      const input = (payload ?? {}) as { tabId?: string; x?: number; y?: number }
+      this.moveEntryDrag(input)
+      return { ok: true }
+    })
+    hub.handle('main', 'drag.end', async (payload) => {
+      const input = (payload ?? {}) as { tabId?: string; x?: number; y?: number }
+      void this.endEntryDrag(input)
+      return { ok: true }
+    })
+    hub.handle('main', 'drag.cancel', async () => {
+      this.cancelEntryDrag()
+      return { ok: true }
+    })
+    hub.handle('main', 'window.drop.external-enter', async () => {
+      this.beginExternalDrag()
+      return { ok: true }
+    })
+    hub.handle('main', 'window.missing', async (payload, ctx) => {
+      const tabId = ctx.from.startsWith('win:') ? ctx.from.slice(4) : null
+      if (!tabId) return { ok: false }
+      const { missing } = (payload ?? {}) as { missing?: boolean }
+      this.setTabMissing(tabId, missing !== false)
+      return { ok: true }
+    })
+    hub.handle('main', 'window.retarget', async (payload, ctx) => {
+      const tabId = ctx.from.startsWith('win:') ? ctx.from.slice(4) : null
+      if (!tabId) return { ok: false }
+      const { dedupeKey } = (payload ?? {}) as { dedupeKey?: string }
+      if (!dedupeKey) throw busError('E_INVALID', '缺少 dedupeKey')
+      this.retargetTab(tabId, dedupeKey)
       return { ok: true }
     })
 
@@ -478,6 +588,39 @@ export class ShellRuntime {
   #setupDom(): void {
     window.addEventListener('message', (event) => this.#onFrameMessage(event))
     window.addEventListener('resize', () => this.#onDesktopResize())
+    this.#setupNativeDrop()
+  }
+
+  /**
+   * 外部拖入的收尾。
+   *
+   * 路径与 drop 事件都在 preload 里接（那里才有 webUtils）；这里只管两件事：
+   * 拖拽过程中让拖影跟着指针走，以及真的离开窗口时把这次拖拽收掉。
+   */
+  #setupNativeDrop(): void {
+    try {
+      window.host.onExternalDrop((payload) => {
+        void this.#handleExternalDrop(payload)
+      })
+    } catch {
+      // host 没有这项能力：当成没有外部拖入。
+    }
+    window.addEventListener('dragover', (event) => {
+      const drag = this.store.getState().drag
+      if (!drag || drag.mode !== 'entries' || !drag.external) return
+      this.moveEntryDragTo(event.clientX, event.clientY)
+    })
+    window.addEventListener('dragleave', (event) => {
+      const drag = this.store.getState().drag
+      if (!drag || drag.mode !== 'entries' || !drag.external) return
+      // 只有真的离开窗口才取消：在子元素之间移动也会派发 dragleave。
+      if (event.relatedTarget) return
+      this.cancelEntryDrag()
+    })
+    window.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return
+      if (this.#hasEntryDrag()) this.cancelEntryDrag()
+    })
   }
 
   /* -------------------------------- 窗口 -------------------------------- */
@@ -536,6 +679,7 @@ export class ShellRuntime {
       title: tab.title,
       dedupeKey: tab.dedupeKey,
       ready: tab.iframeReady,
+      ...(tab.files && tab.files.length > 0 ? { files: tab.files } : {}),
     }
   }
 
@@ -617,6 +761,7 @@ export class ShellRuntime {
       pluginId: input.pluginId,
       title: input.title,
       dedupeKey: input.dedupeKey,
+      files: input.files,
       minSize: input.minSize,
       resizable: input.resizable,
       sessionState: input.sessionState,
@@ -697,6 +842,7 @@ export class ShellRuntime {
       pluginId: type.pluginId,
       title: input.title ?? type.title,
       dedupeKey: input.dedupeKey,
+      files: tabFilesFromParams(type.files, input.params),
       sessionState: input.params ?? null,
       minSize,
       resizable: type.resizable !== false,
@@ -728,9 +874,11 @@ export class ShellRuntime {
 
     const desktop = this.desktop()
     const focused = this.focusedGroup()
-    const geometry = clampRect(
+    const placed =
       input.geometry ??
-        rectForNewWindow(desktop, type.defaultSize, focused ? focused.geometry : null, minSize),
+      rectForNewWindow(desktop, type.defaultSize, focused ? focused.geometry : null, minSize)
+    const geometry = clampRect(
+      input.near ? { ...placed, x: input.near.x, y: input.near.y } : placed,
       desktop,
       minSize,
     )
@@ -783,6 +931,7 @@ export class ShellRuntime {
           pluginId: persistedTab.pluginId,
           title: persistedTab.title || type.title,
           dedupeKey: persistedTab.dedupeKey ?? undefined,
+          files: persistedTab.files,
           sessionState: persistedTab.sessionState ?? null,
           minSize: type.minSize ?? MIN_WINDOW_SIZE,
           resizable: type.resizable !== false,
@@ -1341,6 +1490,7 @@ export class ShellRuntime {
         pluginId: tab.pluginId,
         title: tab.title,
         dedupeKey: tab.dedupeKey,
+        files: tab.files,
         sessionState: tab.sessionState,
         context: tab.context,
         minSize: tab.minSize,
@@ -1394,6 +1544,7 @@ export class ShellRuntime {
         pluginId: tab.pluginId,
         title: tab.title,
         dedupeKey: tab.dedupeKey,
+        files: tab.files,
         sessionState: tab.sessionState,
         minSize: tab.minSize,
         resizable: tab.resizable,
@@ -1447,6 +1598,15 @@ export class ShellRuntime {
 
   setDrag(drag: DragState | null): void {
     this.store.setState({ drag })
+  }
+
+  /** 拖动中记录指针位置：拖影靠它定位，脚本拖拽也能用。 */
+  setDragPoint(x: number, y: number): void {
+    const { drag } = this.store.getState()
+    if (!drag) return
+    if (drag.mode !== 'tab' && drag.mode !== 'entries') return
+    if (drag.point && drag.point.x === x && drag.point.y === y) return
+    this.store.setState({ drag: { ...drag, point: { x, y } } })
   }
 
   /** 拖动过程中把投放落点写进 drag 状态，界面据此画高亮与插入线。 */
@@ -1504,9 +1664,49 @@ export class ShellRuntime {
       } else if (clientX < x + width / 2) {
         index = 0
       }
+      const dragMode = this.store.getState().drag?.mode
+      if (inTabs && (dragMode === 'tab' || dragMode === 'move' || dragMode === 'entries')) {
+        // 插入位已经说明指针压在哪一个标签上了：指针在某标签左半边就插到它前面，
+        // 所以 index 就是那个标签；落在末尾时取最后一个。
+        const hovered = tabs.length > 0 ? tabs[Math.min(index, tabs.length - 1)] : undefined
+        this.#noteTabHover(hovered?.dataset.tabId ?? null)
+      }
       return { groupId: group.id, index }
     }
+    this.#noteTabHover(null)
     return null
+  }
+
+  /**
+   * 拖标签时停在一个标签上够久，就把那个标签激活。
+   *
+   * 激活之后不再还原：用户停在那里是在说「我要放进这组、并且看着它」，
+   * 指针挪开又跳回去只会让人以为点错了。
+   */
+  #noteTabHover(tabId: string | null): void {
+    const drag = this.store.getState().drag
+    // 三种拖拽都适用（拖标签、拖文件、拖窗口）：停半秒就把目标组的标签切过去。
+    // 调窗口大小不参与——那时候用户在看尺寸，不是在挑窗口。
+    const pending = drag && drag.mode !== 'resize' ? drag : null
+    const ownTabId = pending?.tabId ?? pending?.sourceTabId ?? null
+    const candidate = pending && tabId && tabId !== ownTabId ? tabId : null
+    if (candidate === this.#tabHoverCandidate) return
+    this.#clearTabHover()
+    if (!candidate) return
+    this.#tabHoverCandidate = candidate
+    this.#tabHoverTimer = window.setTimeout(() => {
+      this.#tabHoverTimer = null
+      this.#tabHoverCandidate = null
+      this.activateTab(candidate)
+    }, TAB_HOVER_ACTIVATE_MS)
+  }
+
+  #clearTabHover(): void {
+    if (this.#tabHoverTimer !== null) {
+      window.clearTimeout(this.#tabHoverTimer)
+      this.#tabHoverTimer = null
+    }
+    this.#tabHoverCandidate = null
   }
 
   /** 指针落在哪个组身上（含标题栏与内容区）。 */
@@ -1526,6 +1726,14 @@ export class ShellRuntime {
 
   /** 放弃当前拖拽，不改变任何窗口状态。 */
   cancelDrag(): void {
+    const drag = this.store.getState().drag
+    this.#unwatchEntryPointer()
+    this.#clearTabHover()
+    if (drag?.external) this.#setExternalArmed(false)
+    if (this.#hub && this.#hoverTabId) {
+      this.hub.emit('main', `win:${this.#hoverTabId}` as Address, 'window.drop.leave', {})
+    }
+    this.#hoverTabId = null
     this.store.setState({ drag: null, guides: [] })
   }
 
@@ -1677,6 +1885,820 @@ export class ShellRuntime {
     this.scheduleSave()
     this.#mirrorWindows()
     return true
+  }
+
+
+  /* ------------------------------ 文件拖拽 ------------------------------ */
+
+  /**
+   * 插件 iframe 的左上角在桌面坐标系里的位置。
+   *
+   * 插件只知道自己窗口里的坐标；换算成桌面坐标之后，命中判定才能和窗口几何
+   * 用同一套数字。
+   */
+  #frameOrigin(tabId: string): { left: number; top: number } | null {
+    const frame =
+      this.#frames.get(tabId) ??
+      document.querySelector<HTMLIFrameElement>(`iframe[data-tab-id="${tabId}"]`)
+    if (!frame) return null
+    const rect = frame.getBoundingClientRect()
+    return { left: rect.left, top: rect.top }
+  }
+
+  /** 有文件正在被拖：遮罩要盖住所有 iframe，桌面要能收到 drop。 */
+  #hasEntryDrag(): boolean {
+    const drag = this.store.getState().drag
+    return drag?.mode === 'entries'
+  }
+
+  /** 这次拖拽带的文件：插件发的条目拖拽，或者「带文件的窗口」被拖起来。 */
+  #dropEntriesOf(drag: DragState): EntryRef[] | null {
+    if (drag.mode === 'entries') return drag.entries ?? []
+    if (drag.mode === 'move' && drag.files && drag.files.length > 0) return drag.files
+    return null
+  }
+
+  /**
+   * 拖窗口时把它携带的文件挂到这次拖拽上。
+   *
+   * 声明过 `files` 的窗口才有；返回 false 时这只是一次普通的窗口拖动。
+   */
+  attachWindowFiles(groupId: string): boolean {
+    const group = this.store.getState().groups[groupId]
+    const tab = group ? this.activeTab(group) : null
+    const files = tab?.files ?? []
+    if (!tab || files.length === 0) return false
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'move') return false
+    this.store.setState({
+      drag: {
+        ...drag,
+        sourceTabId: tab.id,
+        files: files.map((file) => ({ path: file.path, name: file.name, kind: 'file' as const })),
+      },
+    })
+    return true
+  }
+
+  /** 拖窗口过程中指针位置：只用来解析「落在谁的内容区」，不改窗口几何。 */
+  moveWindowFilesTo(x: number, y: number): void {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'move' || !drag.files?.length) return
+    if (drag.point && drag.point.x === x && drag.point.y === y) return
+    this.store.setState({ drag: { ...drag, point: { x, y } } })
+    this.#scheduleHit(x, y)
+  }
+
+  /**
+   * 拖窗口松手：这一下是不是在投文件？
+   *
+   * 是就把文件投出去（与拖文件同一个执行器），并返回 true——调用方负责把窗口
+   * 放回原位，因为「投文件」不该同时把窗口挪走。
+   */
+  async finishWindowFileDrop(x: number, y: number): Promise<boolean> {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'move' || !drag.files?.length) return false
+    const files = drag.files.map((file) => ({ ...file }))
+    const sourceGroupId = drag.windowId
+    const sourceTabId = drag.sourceTabId ?? null
+    this.#clearHitTimer()
+    const seq = ++this.#dropSeq
+    let target: DropTarget | null = null
+    try {
+      target = await this.#resolveWindowFileDropAt(x, y, files, sourceGroupId)
+    } catch {
+      target = null
+    }
+    if (seq !== this.#dropSeq) return false
+    const accepting =
+      target !== null &&
+      (target.kind === 'entries' ||
+        target.kind === 'agent-workspace' ||
+        target.kind === 'agent-conversation')
+    // 没投成文件就把拖拽原样交回给调用方：它可能正打算合并窗口。
+    if (!accepting) return false
+    this.cancelDrag()
+    try {
+      await this.#performDrop(target, files, { x, y }, { sourceTabId, external: false })
+    } catch (error) {
+      this.toast('error', messageOf(error))
+    }
+    return true
+  }
+
+  /**
+   * 带文件的窗口落在哪儿。
+   *
+   * 只认别的组的内容区：标题栏/标签条仍是合并，桌面空白仍是 no-op——拖窗口到
+   * 空白处顺手打开一个文件，是没人要的行为。
+   */
+  async #resolveWindowFileDropAt(
+    x: number,
+    y: number,
+    files: EntryRef[],
+    sourceGroupId: string,
+  ): Promise<DropTarget | null> {
+    // 被拖着的窗口就在指针底下，得先把它排除掉，否则永远命中它自己。
+    const group = this.groupAt(x, y, sourceGroupId)
+    if (!group) return null
+    const tab = this.activeTab(group)
+    if (!tab) return null
+    // 只有内容区算「投文件」：标题栏/标签条还是合并，那得由合并那条路决定。
+    const frame = this.#frames.get(tab.id) ?? document.querySelector<HTMLIFrameElement>(`iframe[data-tab-id="${tab.id}"]`)
+    const rect = frame?.getBoundingClientRect()
+    if (!rect) return null
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null
+    return this.#askDropHit(tab, x, y, files)
+  }
+
+  /**
+   * 插件报告「我开始拖这几个文件了」。
+   *
+   * 载荷由 shell 持有：shell 自己画拖影、自己做命中，插件只在松手时收指令。
+   */
+  beginEntryDrag(input: { tabId: string; entries?: EntryRef[]; x?: number; y?: number }): void {
+    const tab = this.getTab(input.tabId)
+    const origin = this.#frameOrigin(input.tabId)
+    const entries = (input.entries ?? []).filter(
+      (entry) => typeof entry?.path === 'string' && entry.path.length > 0,
+    )
+    if (!tab || !origin || entries.length === 0) return
+    const x = origin.left + Number(input.x ?? 0)
+    const y = origin.top + Number(input.y ?? 0)
+    this.#hitPending = null
+    this.#hoverTabId = null
+    this.store.setState({
+      drag: {
+        windowId: tab.groupId,
+        mode: 'entries',
+        handle: null,
+        tabId: tab.id,
+        sourceTabId: tab.id,
+        entries: entries.map((entry) => ({
+          path: entry.path,
+          name: entry.name || baseName(entry.path),
+          kind: entry.kind === 'dir' ? 'dir' : 'file',
+        })),
+        point: { x, y },
+        drop: null,
+      },
+      guides: [],
+    })
+    this.#scheduleHit(x, y)
+    this.#watchEntryPointer()
+  }
+
+  /**
+   * 在 shell 这一层盯住指针。
+   *
+   * 插件 iframe 里的指针捕获只在它自己的文档里有效：指针一移出 iframe（比如停在
+   * 另一组的正文上），move/up 就收不到了，拖影会僵住、松手也结束不了。所以开始
+   * 拖之后由 shell 接管 move/up，插件那边的 beginDrag 只负责交出载荷。
+   */
+  #watchEntryPointer(): void {
+    this.#unwatchEntryPointer()
+    const onMove = (event: PointerEvent): void => {
+      this.moveEntryDragTo(event.clientX, event.clientY)
+    }
+    const onUp = (event: PointerEvent): void => {
+      this.#unwatchEntryPointer()
+      void this.endEntryDragAt(event.clientX, event.clientY)
+    }
+    // pointercancel 不结束拖拽：指针跨出插件 iframe 时浏览器会收回它的捕获并
+    // 抛 pointercancel，可拖拽还在继续——松手在别处，up 会照常落到遮罩上。
+    // 真的不要这次拖拽就按 Esc。
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      this.#unwatchEntryPointer()
+      this.cancelEntryDrag()
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('keydown', onKeyDown)
+    this.#entryPointerCleanup = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }
+
+  #unwatchEntryPointer(): void {
+    this.#entryPointerCleanup?.()
+    this.#entryPointerCleanup = null
+  }
+
+  /** 外部拖入（Finder）：还没拿到路径，先接管指针，松手时再问系统要。 */
+  beginExternalDrag(): void {
+    if (this.#hasEntryDrag()) return
+    this.#setExternalArmed(true)
+    this.store.setState({
+      drag: {
+        windowId: '',
+        mode: 'entries',
+        handle: null,
+        external: true,
+        entries: [],
+        drop: null,
+      },
+      guides: [],
+    })
+    this.#bumpExternalTimer()
+  }
+
+  /** 接管 / 交还窗口上的原生 drop。 */
+  #setExternalArmed(armed: boolean): void {
+    try {
+      window.host.armExternalDrop(armed)
+    } catch {
+      // host 没这个能力时（老版本/测试替身）就当没有外部拖入。
+    }
+  }
+
+  /**
+   * 测试缝隙：模拟一次从 Finder 拖进来。
+   *
+   * 真实的外部拖入拿不到路径就没法走（`File.path` 在 Electron 33 已经没了），
+   * 所以 e2e 用这条直接喂路径，省掉操作系统的拖放。
+   */
+  async simulateExternalDrop(paths: string[], x: number, y: number, altKey = false): Promise<void> {
+    if (!this.store.getState().drag?.external) this.beginExternalDrag()
+    await this.#handleExternalDrop({ paths, x, y, altKey })
+  }
+
+  /** preload 在窗口上接住了一次外部 drop，路径已经拿到了。 */
+  async #handleExternalDrop(payload: {
+    paths?: string[]
+    x?: number
+    y?: number
+    altKey?: boolean
+  }): Promise<void> {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'entries' || !drag.external) return
+    const paths = Array.isArray(payload.paths) ? payload.paths.filter(Boolean) : []
+    const point = { x: Number(payload.x ?? 0), y: Number(payload.y ?? 0) }
+    if (paths.length === 0) {
+      this.cancelEntryDrag()
+      return
+    }
+    let entries: EntryRef[] = []
+    try {
+      const stats = await window.host.stat(paths)
+      entries = stats
+        .filter((stat) => stat.kind === 'file' || stat.kind === 'dir')
+        .map((stat) => ({
+          path: stat.path,
+          name: baseName(stat.path),
+          kind: stat.kind === 'dir' ? ('dir' as const) : ('file' as const),
+        }))
+    } catch {
+      entries = []
+    }
+    if (entries.length === 0) {
+      this.cancelEntryDrag()
+      return
+    }
+    let target: DropTarget | null = null
+    try {
+      target = await this.#resolveDropAt(point.x, point.y, entries)
+    } catch {
+      target = null
+    }
+    const seq = ++this.#dropSeq
+    this.cancelDrag()
+    if (seq !== this.#dropSeq) return
+    try {
+      await this.#performExternalDrop(target, entries, point)
+    } catch (error) {
+      this.toast('error', messageOf(error))
+    }
+  }
+
+  /**
+   * 外部拖入落定。
+   *
+   * 默认复制、按住 ⌥ 才移动；落在树里就搬文件，落在标题栏/桌面上就是打开
+   * （和内部拖拽同一套语义），落在 agent 上交给插件。
+   */
+  async #performExternalDrop(
+    target: DropTarget | null,
+    entries: EntryRef[],
+    point: { x: number; y: number },
+  ): Promise<void> {
+    if (!target) return
+    if (target.kind === 'reject') {
+      if (target.hint) this.toast('info', target.hint)
+      return
+    }
+    if (target.kind === 'agent-workspace' || target.kind === 'agent-conversation') {
+      await this.#delegateDrop(target, entries, { external: true })
+      return
+    }
+    if (target.kind === 'entries') {
+      if (!target.accept) {
+        if (target.hint) this.toast('info', target.hint)
+        return
+      }
+      if (moveIsNoop(entries, target.targetPath)) return
+      await this.#placeEntries(target, entries, { defaultAction: 'copy' })
+      return
+    }
+    const blocked = rejectOpen(entries)
+    if (blocked) {
+      this.toast('info', blocked)
+      return
+    }
+    if (entries.length === 0) return
+    await this.#openEntriesInShell(entries, {
+      groupId: target.kind === 'group' ? target.groupId : undefined,
+      geometry: target.kind === 'background' ? point : undefined,
+    })
+  }
+
+  /**
+   * 打开一个文件该用哪种窗口。
+   *
+   * 和 folder 插件打开文件时用的是同一套约定：Markdown 走 markdown 窗口，
+   * 其余走 editor；两边都得知道这条规则，因为窗口两边都能「打开」。
+   */
+  #windowTypeForPath(path: string): { typeId: string; dedupeKey: string } {
+    const markdown = path.toLowerCase().endsWith('.md')
+    return markdown
+      ? { typeId: 'markdown', dedupeKey: `md:${path}` }
+      : { typeId: 'editor', dedupeKey: `file:${path}` }
+  }
+
+  /**
+   * 在 shell 这边打开这批文件。
+   *
+   * 窗口外拖进来的文件没有来源窗口，只能由 shell 自己按约定打开；需要新建组时
+   * 新组的左上角落在松手处（同组内开的话位置由那个组说了算）。
+   */
+  async #openEntriesInShell(
+    entries: EntryRef[],
+    options: { groupId?: string; geometry?: { x: number; y: number } },
+  ): Promise<void> {
+    for (const entry of entries) {
+      if (entry.kind === 'dir') continue
+      const { typeId, dedupeKey } = this.#windowTypeForPath(entry.path)
+      await this.createWindow({
+        typeId,
+        params: { filePath: entry.path },
+        dedupeKey,
+        ...(options.groupId ? { groupId: options.groupId } : {}),
+        ...(options.geometry ? { near: options.geometry } : {}),
+      })
+    }
+  }
+
+  #bumpExternalTimer(): void {
+    if (this.#externalTimer) clearTimeout(this.#externalTimer)
+    this.#externalTimer = setTimeout(() => {
+      this.#externalTimer = null
+      if (this.#hasEntryDrag()) this.cancelDrag()
+    }, 3000)
+  }
+
+  moveEntryDrag(input: { tabId?: string; x?: number; y?: number }): void {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'entries' || drag.external) return
+    const origin = input.tabId ? this.#frameOrigin(input.tabId) : null
+    if (!origin) return
+    this.#bumpExternalTimer()
+    this.#pointAt(origin.left + Number(input.x ?? 0), origin.top + Number(input.y ?? 0))
+  }
+
+  /** 指针在桌面上动（外部拖入全程走这条路）。 */
+  moveEntryDragTo(x: number, y: number): void {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'entries') return
+    this.#bumpExternalTimer()
+    this.#pointAt(x, y)
+  }
+
+  /**
+   * 松手。
+   *
+   * 先把拖拽状态收掉再执行——执行里有确认框和异步请求，界面不该继续显示
+   * 「正在拖」。
+   */
+  async endEntryDrag(input: { tabId?: string; x?: number; y?: number } = {}): Promise<void> {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'entries') return
+    let point = drag.point
+    if (!drag.external && input.tabId) {
+      const origin = this.#frameOrigin(input.tabId)
+      if (origin) point = { x: origin.left + Number(input.x ?? 0), y: origin.top + Number(input.y ?? 0) }
+    }
+    await this.#finishEntryDrag(point)
+  }
+
+  /** 松手（桌面坐标版）：指针由 shell 自己盯着时走这条。 */
+  async endEntryDragAt(x: number, y: number): Promise<void> {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'entries') return
+    await this.#finishEntryDrag({ x, y })
+  }
+
+  async #finishEntryDrag(point: { x: number; y: number } | null | undefined): Promise<void> {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'entries') return
+    const entries = (drag.entries ?? []).map((entry) => ({ ...entry }))
+    const sourceTabId = drag.sourceTabId ?? null
+    const external = drag.external === true
+    this.#clearHitTimer()
+    const seq = ++this.#dropSeq
+    let target: DropTarget | null = null
+    if (point) {
+      try {
+        target = await this.#resolveDropAt(point.x, point.y, entries, sourceTabId ?? undefined)
+      } catch {
+        target = null
+      }
+    }
+    if (seq !== this.#dropSeq) return
+    this.cancelDrag()
+    try {
+      await this.#performDrop(target, entries, point ?? { x: 0, y: 0 }, {
+        sourceTabId,
+        external,
+      })
+    } catch (error) {
+      this.toast('error', messageOf(error))
+    }
+  }
+
+  /** 放弃这次文件拖拽（Esc、窗外松手、超时）。 */
+  cancelEntryDrag(): void {
+    this.#clearHitTimer()
+    this.#dropSeq += 1
+    this.cancelDrag()
+  }
+
+  #clearHitTimer(): void {
+    if (this.#hitTimer) clearTimeout(this.#hitTimer)
+    this.#hitTimer = null
+    this.#hitPending = null
+    if (this.#externalTimer) clearTimeout(this.#externalTimer)
+    this.#externalTimer = null
+  }
+
+  #pointAt(x: number, y: number): void {
+    const drag = this.store.getState().drag
+    if (!drag || drag.mode !== 'entries') return
+    if (drag.point && drag.point.x === x && drag.point.y === y) return
+    this.store.setState({ drag: { ...drag, point: { x, y } } })
+    this.#scheduleHit(x, y)
+  }
+
+  /** 命中请求节流：60ms 合并一次，指针越快越省。 */
+  #scheduleHit(x: number, y: number): void {
+    this.#hitPending = { x, y }
+    if (this.#hitTimer) return
+    this.#hitTimer = setTimeout(() => {
+      this.#hitTimer = null
+      const pending = this.#hitPending
+      this.#hitPending = null
+      if (pending) void this.#applyHit(pending.x, pending.y)
+    }, 60)
+  }
+
+  async #applyHit(x: number, y: number): Promise<void> {
+    if (this.#hitInFlight) {
+      this.#scheduleHit(x, y)
+      return
+    }
+    const drag = this.store.getState().drag
+    if (!drag || drag.external) return
+    const entries = this.#dropEntriesOf(drag)
+    if (!entries) return
+    this.#hitInFlight = true
+    const seq = ++this.#hitSeq
+    let target: DropTarget | null = null
+    try {
+      target =
+        drag.mode === 'move'
+          ? await this.#resolveWindowFileDropAt(x, y, entries, drag.windowId)
+          : await this.#resolveDropAt(x, y, entries, drag.sourceTabId)
+    } catch {
+      target = null
+    } finally {
+      this.#hitInFlight = false
+    }
+    if (seq !== this.#hitSeq) return
+    const current = this.store.getState().drag
+    if (!current || current.mode !== drag.mode) return
+    this.store.setState({ drag: { ...current, drop: target } })
+  }
+
+  /**
+   * 指针落在哪儿。
+   *
+   * 两层：窗口级（标题栏/标签条/桌面）由 shell 自己按几何算；落在窗口正文里
+   * 就交给那个窗口的插件回答——只有它知道指针下面是哪一行。
+   */
+  async #resolveDropAt(
+    x: number,
+    y: number,
+    entries: EntryRef[],
+    sourceTabId?: string,
+  ): Promise<DropTarget | null> {
+    const merge = this.mergeTargetAt(x, y, sourceTabId ?? '', { allowSource: true })
+    if (merge) return { kind: 'group', groupId: merge.groupId }
+    const group = this.groupAt(x, y)
+    if (!group) return { kind: 'background' }
+    const tab = this.activeTab(group)
+    if (!tab) return null
+    return this.#askDropHit(tab, x, y, entries)
+  }
+
+  /** 问插件：这个坐标下面是哪个投放区。插件答不上来时按死区处理。 */
+  async #askDropHit(
+    tab: TabView,
+    x: number,
+    y: number,
+    entries: EntryRef[],
+  ): Promise<DropTarget | null> {
+    if (this.#hoverTabId && this.#hoverTabId !== tab.id) {
+      const previous = this.#hoverTabId
+      this.hub.emit('main', `win:${previous}` as Address, 'window.drop.leave', {})
+      this.#hoverTabId = null
+    }
+    const origin = this.#frameOrigin(tab.id)
+    if (!origin) return null
+    this.#hoverTabId = tab.id
+    let reply: {
+      zone?: string
+      targetPath?: string
+      accept?: boolean
+      hint?: string
+    } | null = null
+    try {
+      reply = await this.hub.request(
+        'main',
+        `win:${tab.id}` as Address,
+        'window.drop.hit',
+        {
+          x: x - origin.left,
+          y: y - origin.top,
+          entries: entries.map((entry) => ({ ...entry })),
+        },
+        { timeoutMs: 400 },
+      )
+    } catch {
+      return null
+    }
+    if (!reply || typeof reply.zone !== 'string') return null
+    const accept = reply.accept !== false
+    const hint = typeof reply.hint === 'string' ? reply.hint : undefined
+    if (reply.zone === 'entries') {
+      if (typeof reply.targetPath !== 'string' || reply.targetPath.length === 0) return null
+      return {
+        kind: 'entries',
+        tabId: tab.id,
+        groupId: tab.groupId,
+        targetPath: reply.targetPath,
+        accept,
+        hint,
+      }
+    }
+    if (reply.zone === 'agent-workspace' || reply.zone === 'agent-conversation') {
+      return { kind: reply.zone, tabId: tab.id, groupId: tab.groupId, accept, hint }
+    }
+    return null
+  }
+
+  /** 松手之后：按落点决定移动、打开，还是交给别的插件。 */
+  async #performDrop(
+    target: DropTarget | null,
+    entries: EntryRef[],
+    point: { x: number; y: number },
+    origin: { sourceTabId: string | null; external: boolean },
+  ): Promise<void> {
+    if (!target) return
+    if (target.kind === 'reject') {
+      if (target.hint) this.toast('info', target.hint)
+      return
+    }
+    if (target.kind === 'entries') {
+      if (entries.length === 0) return
+      if (!target.accept) {
+        if (target.hint) this.toast('info', target.hint)
+        return
+      }
+      if (moveIsNoop(entries, target.targetPath)) return
+      await this.#placeEntries(target, entries, { defaultAction: 'move' })
+      return
+    }
+    if (target.kind === 'agent-workspace' || target.kind === 'agent-conversation') {
+      await this.#delegateDrop(target, entries, origin)
+      return
+    }
+    // 落在标题栏/标签条/桌面上：这里只做「打开」，不搬文件。
+    if (entries.length === 0) return
+    const blocked = rejectOpen(entries)
+    if (blocked) {
+      this.toast('info', blocked)
+      return
+    }
+    if (!origin.sourceTabId) return
+    const sourceTab = this.getTab(origin.sourceTabId)
+    if (!sourceTab) return
+    const options: { groupId?: string; geometry?: { x: number; y: number } } = {}
+    if (target.kind === 'group') options.groupId = target.groupId
+    else options.geometry = { x: point.x, y: point.y }
+    await this.hub.request(
+      'main',
+      `win:${sourceTab.id}` as Address,
+      'window.drop.open',
+      { entries: entries.map((entry) => ({ ...entry })), ...options },
+      { timeoutMs: 10_000 },
+    )
+  }
+
+  /** 交给 agent 这类插件自己收下（工作区收文件夹、对话收文件）。 */
+  async #delegateDrop(
+    target: Extract<DropTarget, { kind: 'agent-workspace' | 'agent-conversation' }>,
+    entries: EntryRef[],
+    origin: { external: boolean },
+  ): Promise<void> {
+    if (entries.length === 0) return
+    if (!target.accept) {
+      if (target.hint) this.toast('info', target.hint)
+      return
+    }
+    const tab = this.getTab(target.tabId)
+    if (!tab) return
+    let reply: { ok?: boolean; reason?: string } | null = null
+    try {
+      reply = await this.hub.request(
+        'main',
+        `win:${tab.id}` as Address,
+        'window.drop.accept',
+        { entries: entries.map((entry) => ({ ...entry })), external: origin.external },
+        { timeoutMs: USER_INTERACTION_TIMEOUT_MS },
+      )
+    } catch (error) {
+      this.toast('error', messageOf(error))
+      return
+    }
+    if (!reply || reply.ok === false) {
+      this.toast('info', reply?.reason ?? '这个窗口没有收下这些文件')
+    }
+  }
+
+  /**
+   * 落进文件夹树：先让插件算一遍（目标路径、会不会撞名），问过用户再动手。
+   *
+   * 一个框问一件事：移动还是复制。两种结果都会在磁盘上留下不一样的东西——
+   * 移动改路径，复制加条目——所以都要确认一次；撞名再问「取消 / 替换」。
+   */
+  async #placeEntries(
+    target: Extract<DropTarget, { kind: 'entries' }>,
+    entries: EntryRef[],
+    options: { defaultAction: 'move' | 'copy' },
+  ): Promise<void> {
+    const tab = this.getTab(target.tabId)
+    if (!tab) return
+    const plugin = `plugin:${tab.pluginId}` as Address
+    const plan = await this.hub.request<{
+      moves?: Array<{ from: string; to: string; name: string; conflict?: boolean }>
+      errors?: Array<{ path: string; message: string }>
+    }>(
+      'main',
+      plugin,
+      'folder.move.plan',
+      { paths: entries.map((entry) => entry.path), target: target.targetPath },
+      { timeoutMs: USER_INTERACTION_TIMEOUT_MS },
+    )
+    if (!plan) return
+    if (plan.errors && plan.errors.length > 0) {
+      this.toast('error', plan.errors[0]?.message ?? '无法移动')
+      return
+    }
+    const moves = (plan.moves ?? []).filter((move) => move && move.from && move.to)
+    if (moves.length === 0) return
+    const targetName = baseName(target.targetPath) || target.targetPath
+    const message =
+      moves.length === 1
+        ? `将「${moves[0]!.name}」放到「${targetName}」？`
+        : `将 ${moves.length} 项放到「${targetName}」？`
+    const action = await window.host.confirm({
+      title: '移动或复制？',
+      message,
+      buttons: ['取消', '复制', '移动'],
+      cancelId: 0,
+      // 内部拖拽默认移动（用户是奔着搬家去的），外部拖入默认复制（和以前一致）。
+      defaultId: options.defaultAction === 'copy' ? 1 : 2,
+    })
+    if (action !== 1 && action !== 2) return
+
+    const conflicts = moves.filter((move) => move.conflict === true)
+    let replace = false
+    if (conflicts.length > 0) {
+      const first = conflicts[0]!
+      const choice = await window.host.confirm({
+        title: '替换',
+        message: `「${targetName}」里已有「${first.name}」。`,
+        detail: '替换会把这个已存在的条目移到废纸篓，可以从废纸篓里找回。',
+        buttons: ['取消', '替换'],
+        cancelId: 0,
+        defaultId: 0,
+      })
+      if (choice !== 1) return
+      replace = true
+    }
+
+    if (action === 1) {
+      await this.#copyEntries(target, entries, replace)
+      return
+    }
+    const result = await this.hub.request<{
+      moved?: number
+      errors?: Array<{ path: string; message: string }>
+    }>(
+      'main',
+      plugin,
+      'folder.move',
+      { moves, replace },
+      { timeoutMs: 60_000 },
+    )
+    if (result?.errors && result.errors.length > 0) {
+      this.toast('error', result.errors[0]?.message ?? '移动失败')
+    }
+  }
+
+  /** 复制进某个文件夹（内部拖拽与 Finder 拖入共用）。撞名照现在的约定问过用户了。 */
+  async #copyEntries(
+    target: Extract<DropTarget, { kind: 'entries' }>,
+    entries: EntryRef[],
+    replace: boolean,
+  ): Promise<void> {
+    const tab = this.getTab(target.tabId)
+    if (!tab) return
+    const result = await this.hub.request<{
+      copied?: number
+      created?: Array<{ path: string; name: string }>
+      errors?: Array<{ path: string; message: string }>
+    }>(
+      'main',
+      `plugin:${tab.pluginId}` as Address,
+      'folder.copyIn',
+      { paths: entries.map((entry) => entry.path), target: target.targetPath, replace },
+      { timeoutMs: 60_000 },
+    )
+    if (result?.errors && result.errors.length > 0) {
+      this.toast('error', result.errors[0]?.message ?? '复制失败')
+      return
+    }
+    const copied = result?.copied ?? result?.created?.length ?? 0
+    if (copied > 0) this.toast('info', `已复制 ${copied} 项`)
+  }
+
+  /**
+   * 插件说「我引用的文件不见了」。
+   *
+   * 记在标签的 context 里：标题栏据此加中划线，但窗口本身不动——文件可能只是
+   * 被移走了，用户还可能从别处保存回来。
+   */
+  setTabMissing(tabId: string, missing: boolean): void {
+    const tab = this.getTab(tabId)
+    if (!tab) return
+    const current = tab.context['file.missing'] === true
+    if (current === missing) return
+    this.patchTab(tabId, { context: { ...tab.context, 'file.missing': missing } })
+    this.scheduleSave()
+  }
+
+  /** 另存为之后：标签改指新路径，去重键跟着换。 */
+  retargetTab(tabId: string, dedupeKey: string): void {
+    const tab = this.getTab(tabId)
+    if (!tab || tab.dedupeKey === dedupeKey) return
+    this.patchTab(tabId, { dedupeKey })
+    this.scheduleSave()
+  }
+
+  /** 落点提示文案：界面把它画在拖影下面。 */
+  entryDropHint(): string | null {
+    const drag = this.store.getState().drag
+    if (!drag || drag.external || !drag.drop) return null
+    const entries = this.#dropEntriesOf(drag)
+    if (!entries) return null
+    return dropHint(drag.drop, entries)
+  }
+
+  entryGhostLabel(): string {
+    const drag = this.store.getState().drag
+    if (!drag) return ''
+    if (drag.mode === 'entries' && drag.external) return '拖入文件'
+    const entries = this.#dropEntriesOf(drag)
+    if (!entries) return ''
+    return ghostLabel(entries)
+  }
+
+  /** 拖带文件的窗口时，拖影上方是不是已经换成了文件。 */
+  windowFilesArmed(): boolean {
+    const drag = this.store.getState().drag
+    return Boolean(drag && drag.mode === 'move' && drag.files && drag.files.length > 0)
   }
 
   desktop(): { width: number; height: number } {
@@ -2320,6 +3342,7 @@ export class ShellRuntime {
             pluginId: persistedTab.pluginId,
             title: persistedTab.title || type.title,
             dedupeKey: persistedTab.dedupeKey ?? undefined,
+            files: persistedTab.files,
             sessionState:
               reuse.byKey.get(`${persistedTab.typeId}\u0000${persistedTab.dedupeKey ?? ''}`) ??
               reuse.byType.get(persistedTab.typeId) ??
@@ -2479,6 +3502,7 @@ export class ShellRuntime {
             pluginId: tab.pluginId,
             title: tab.title,
             dedupeKey: tab.dedupeKey,
+            files: tab.files,
             minSize: tab.minSize,
             resizable: tab.resizable,
             sessionState: tab.sessionState,

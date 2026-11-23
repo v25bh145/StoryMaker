@@ -423,6 +423,43 @@ body {
   cursor: grabbing;
 }
 
+/* 拖动时跟着指针的那张小卡片：只描述「松手会发生什么」，不吃事件。 */
+.drag-ghost {
+  position: fixed;
+  z-index: 9600;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 260px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(20, 25, 36, 0.88);
+  color: #eef1f6;
+  font-size: 12px;
+  line-height: 16px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+  pointer-events: none;
+}
+
+.drag-ghost-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drag-ghost-hint {
+  color: #9ec1ff;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* 引用的文件已经不在原处：划掉，但窗口照旧开着。 */
+.window-title-missing,
+.window-tab-missing {
+  text-decoration: line-through;
+  opacity: 0.72;
+}
+
 /* ---------------------------------- 右键菜单 ------------------------------ */
 
 /* 菜单打开时的全屏遮罩：吃掉菜单外的第一次点击（包括落在插件 iframe 里的），

@@ -641,6 +641,43 @@ module.exports = {
 
     // ---- 对外 handler -----------------------------------------------------
 
+    /**
+     * 切到完全访问前问一句。
+     *
+     * 完全访问是进程级环境变量（DSH_PERMISSION_MODE），等于把整台机器交出去，
+     * 不该是一次下拉点击就完成的动作。「本次启动内默许」只记在这个模块里，
+     * 重启就没了，也不落盘。
+     */
+    let fullAccessPermitted = false
+    const ensureFullAccess = async (options = {}) => {
+      if (fullAccessPermitted) return true
+      const detail = typeof options.detail === 'string' ? options.detail : ''
+      let answer = 0
+      try {
+        answer = await ctx.bus.request(
+          'main',
+          'dialog.confirm',
+          {
+            title: '切换到完全访问？',
+            message: '这个 agent 将能读写这台机器上的任何文件。',
+            ...(detail ? { detail } : {}),
+            buttons: ['取消', '确认', '本次启动内默许'],
+            cancelId: 0,
+            defaultId: 0,
+          },
+          { timeoutMs: DIALOG_TIMEOUT_MS },
+        )
+      } catch {
+        return false
+      }
+      if (answer === 1) return true
+      if (answer === 2) {
+        fullAccessPermitted = true
+        return true
+      }
+      return false
+    }
+
     ctx.bus.onRequest('agent.state.get', async () => {
       await ready
       return snapshot()
@@ -700,6 +737,9 @@ module.exports = {
       if (payload.effort !== undefined) active.draft.effort = String(payload.effort)
       if (payload.permission !== undefined) {
         if (!PERMISSIONS.includes(payload.permission)) throw fail('E_INVALID', '权限值不合法')
+        if (payload.permission === 'danger-full-access' && active.draft.permission !== payload.permission) {
+          if (!(await ensureFullAccess())) throw fail('E_CANCELLED', '已取消切换到完全访问')
+        }
         active.draft.permission = payload.permission
       }
       broadcastActive()
@@ -854,6 +894,9 @@ module.exports = {
 
     ctx.bus.onRequest('agent.agents.create', async (payload = {}) => {
       await ready
+      if (payload && payload.permission === 'danger-full-access') {
+        if (!(await ensureFullAccess())) throw fail('E_CANCELLED', '已取消切换到完全访问')
+      }
       const agent = state.createAgent(payload)
       broadcast('agents', { agents: state.data.agents, selectedAgentId: state.data.selectedAgentId })
       return { agent, state: snapshot() }
@@ -861,6 +904,12 @@ module.exports = {
 
     ctx.bus.onRequest('agent.agents.update', async (payload = {}) => {
       await ready
+      if (payload && payload.permission === 'danger-full-access') {
+        const current = state.data.agents.find((item) => item.id === payload.id)
+        if (current?.permission !== 'danger-full-access') {
+          if (!(await ensureFullAccess())) throw fail('E_CANCELLED', '已取消切换到完全访问')
+        }
+      }
       const agent = state.updateAgent(payload.id, payload)
       if (!agent) throw fail('E_NOT_FOUND', '代理不存在')
       // 改配置后旧进程不能再用，重新连接时才会按新命令拉起。
@@ -896,10 +945,18 @@ module.exports = {
       return snapshot()
     })
 
-    ctx.bus.onRequest('agent.folders.add', async () => {
+    ctx.bus.onRequest('agent.folders.add', async (payload = {}) => {
       await ready
-      const selected = await ctx.bus.request('main', 'dialog.openFolder', {}, { timeoutMs: DIALOG_TIMEOUT_MS })
-      const paths = Array.isArray(selected) ? selected.filter((item) => typeof item === 'string') : []
+      // 拖进来的文件夹直接给路径；从「＋」进来的才弹选择器。
+      const provided = Array.isArray(payload.paths)
+        ? payload.paths.filter((item) => typeof item === 'string' && item)
+        : []
+      const selected =
+        provided.length > 0
+          ? provided
+          : await ctx.bus.request('main', 'dialog.openFolder', {}, { timeoutMs: DIALOG_TIMEOUT_MS })
+      const picks = Array.isArray(selected) ? selected.filter((item) => typeof item === 'string') : []
+      const paths = picks
       if (paths.length === 0) return { added: 0, paths: [], state: snapshot() }
       const folders = paths.map((item) => state.addFolder(item))
       broadcast('folders', { folders: state.data.folders, lastFolderPath: state.data.lastFolderPath })
@@ -1033,6 +1090,14 @@ module.exports = {
       if (!PERMISSIONS.includes(payload.permission)) throw fail('E_INVALID', '权限值不合法')
       const previous = conversation.permission
       if (previous === payload.permission) return conversation
+      if (payload.permission === 'danger-full-access') {
+        const hasMessages = Array.isArray(conversation.messages) && conversation.messages.length > 0
+        const allowed = await ensureFullAccess({
+          detail: hasMessages ? '该对话会换一个新会话。' : '',
+        })
+        // 取消就不动：UI 的下拉会 refresh 回原来的值，不用兜底改状态。
+        if (!allowed) return conversation
+      }
       if (running.has(conversation.id)) await cancelRun(conversation.id).catch(() => {})
       // 旧会话是按旧权限建的：resume 会沿用旧权限，所以换权限只能换一个新会话。
       if (conversation.sessionId) {

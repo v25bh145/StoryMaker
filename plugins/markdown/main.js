@@ -81,7 +81,9 @@ module.exports = {
       try {
         stat = await fsp.stat(target)
       } catch (error) {
-        throw fail('E_IO', `无法读取 ${path.basename(target)}：${error.message}`)
+        // 「文件已经不在了」和「读不了」要分开：前者可以另存为，后者只能报错。
+        const code = error && error.code === 'ENOENT' ? 'E_NOT_FOUND' : 'E_IO'
+        throw fail(code, `无法读取 ${path.basename(target)}：${error.message}`)
       }
       if (!stat.isFile()) throw fail('E_INVALID', `${target} 不是文件`)
       if (stat.size > MAX_FILE_BYTES) {

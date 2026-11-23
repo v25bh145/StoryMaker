@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
 import { bridge, USER_INTERACTION_TIMEOUT_MS } from '@storymaker/plugin-sdk'
+import { resolveTreeDropTarget } from '@storymaker/plugin-sdk'
+import type { DragEntry } from '@storymaker/plugin-sdk'
 
 const PAGE_SIZE = 500
 
@@ -70,8 +72,14 @@ export function App(): ReactElement {
   const [showHidden, setShowHidden] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  /** 指针当前压着的那个目标文件夹（只用于画高亮）。 */
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
 
   const stateRef = useRef({ roots, children, expanded, selected, showHidden })
+  /** 拖过一次的行，松手时的那次 click 不该再把文件打开一遍。 */
+  const suppressClickRef = useRef<string | null>(null)
+  /** 外部拖入每隔一小会儿才举一次手，dragover 会一直重复触发。 */
+  const externalAskedRef = useRef(0)
   stateRef.current = { roots, children, expanded, selected, showHidden }
 
   const showToast = useCallback((message: string) => {
@@ -104,7 +112,11 @@ export function App(): ReactElement {
 
   const reloadLoaded = useCallback(() => {
     const dirs = new Set<string>(Object.keys(stateRef.current.children))
-    for (const dir of dirs) void load(dir)
+    // 展开着但还没拉过子项的目录也要拉一次：文件可能是被拖进来的。
+    for (const [dir, open] of Object.entries(stateRef.current.expanded)) {
+      if (open) dirs.add(dir)
+    }
+    for (const dir of dirs) void load(dir, false, true)
   }, [load])
 
   const watchRoot = useCallback((root: string) => {
@@ -134,6 +146,29 @@ export function App(): ReactElement {
       })
     } catch (error) {
       showToast(`打开失败：${errorMessage(error)}`)
+    }
+  }, [showToast])
+
+  /** 把一批拖来的条目在这里打开：与双击打开走同一条路由（含去重键）。 */
+  const openDropEntries = useCallback(async (
+    entries: DragEntry[],
+    options: { groupId?: string; geometry?: { x: number; y: number } } = {},
+  ) => {
+    for (const entry of entries) {
+      if (entry.kind !== 'file') continue
+      try {
+        const real = await sdk.request<string>('plugin:folder', 'folder.realpath', { path: entry.path })
+        const markdown = isMarkdownFile(entry.path)
+        await sdk.request('main', 'window.create', {
+          typeId: markdown ? 'markdown' : 'editor',
+          params: { filePath: entry.path },
+          dedupeKey: markdown ? `md:${real}` : `file:${real}`,
+          ...(options.groupId ? { groupId: options.groupId } : {}),
+          ...(options.geometry ? { near: options.geometry } : {}),
+        })
+      } catch (error) {
+        showToast(`打开失败：${errorMessage(error)}`)
+      }
     }
   }, [showToast])
 
@@ -337,7 +372,17 @@ export function App(): ReactElement {
   useEffect(() => {
     if (!ready) return
     let timer: number | undefined
-    const off = sdk.onEvent('folder.changed', () => {
+    const off = sdk.onEvent('folder.changed', (payload) => {
+      // 文件被移/复制进某个文件夹时，把那个文件夹展开——不然用户看不到结果，
+      // 会以为拖拽把它弄丢了。
+      const change = payload as { event?: string; path?: string } | null
+      if ((change?.event === 'moved' || change?.event === 'copied') && typeof change.path === 'string') {
+        const parent = parentOf(change.path)
+        if (parent) {
+          if (!stateRef.current.expanded[parent]) setExpanded((current) => ({ ...current, [parent]: true }))
+          if (!stateRef.current.children[parent]) void load(parent, false, true)
+        }
+      }
       window.clearTimeout(timer)
       timer = window.setTimeout(() => reloadLoaded(), 180)
     })
@@ -374,6 +419,125 @@ export function App(): ReactElement {
     }, 200)
     return () => window.clearTimeout(timer)
   }, [ready, roots, expanded, selected, showHidden])
+
+  /** 把指针下的那一行换算成「松手会放进哪个目录」。 */
+  const dropTargetAt = useCallback((x: number, y: number): string | null => {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('.tree-row[data-path]')).map((row) => {
+      const rect = row.getBoundingClientRect()
+      return {
+        path: row.dataset.path ?? '',
+        kind: row.dataset.kind === 'dir' ? ('dir' as const) : ('file' as const),
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+      }
+    })
+    // 空树 / 指针在最上面一行之上：等于落在第一个位置上。
+    return resolveTreeDropTarget(rows, x, y, stateRef.current.roots[0] ?? null)
+  }, [])
+
+  const startRowDrag = (entry: Entry) => (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || renaming) return
+    const kind: DragEntry['kind'] | null =
+      entry.kind === 'directory' ? 'dir' : entry.kind === 'file' ? 'file' : null
+    if (!kind) return
+    const element = event.currentTarget
+    const startX = event.clientX
+    const startY = event.clientY
+    const payload: DragEntry = { path: entry.path, name: entry.name, kind }
+    let started = false
+    // 捕获指针：拖到别的窗口上时这里仍然收得到 move/up，拖影才跟得住。
+    try {
+      element.setPointerCapture(event.pointerId)
+    } catch {
+      // 拿不到捕获也能在本窗口里拖，只是出了窗口会断。
+    }
+    const stopListening = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('keydown', onKeyDown)
+      try {
+        element.releasePointerCapture(event.pointerId)
+      } catch {
+        // 已经释放了。
+      }
+    }
+    const onMove = (moveEvent: PointerEvent): void => {
+      if (!started) {
+        if (Math.abs(moveEvent.clientX - startX) < 4 && Math.abs(moveEvent.clientY - startY) < 4) return
+        started = true
+        suppressClickRef.current = entry.path
+        sdk.beginDrag([payload], { x: startX, y: startY })
+      }
+      sdk.moveDrag({ x: moveEvent.clientX, y: moveEvent.clientY })
+    }
+    const onUp = (upEvent: PointerEvent): void => {
+      stopListening()
+      if (!started) return
+      sdk.endDrag({ x: upEvent.clientX, y: upEvent.clientY })
+    }
+    // 指针出了 iframe 就会被浏览器收回捕获并抛 pointercancel——这不是取消，
+    // 而是 shell 那一层该接手了：它一直挂着自己的 move/up 监听。
+    const onCancel = (): void => {
+      stopListening()
+    }
+    const onKeyDown = (keyEvent: KeyboardEvent): void => {
+      if (keyEvent.key !== 'Escape') return
+      stopListening()
+      if (started) sdk.cancelDrag()
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    window.addEventListener('keydown', onKeyDown)
+  }
+
+  useEffect(() => {
+    if (!ready) return
+    const offHit = sdk.onDropHit((query) => {
+      const target = dropTargetAt(query.x, query.y)
+      if (!target) {
+        setDropTarget(null)
+        return null
+      }
+      const inside = query.entries.find(
+        (entry) => entry.kind === 'dir' && (target === entry.path || target.startsWith(`${entry.path}/`)),
+      )
+      if (inside) {
+        setDropTarget(null)
+        return { zone: 'entries', targetPath: target, accept: false, hint: '不能移动到它自己里面' }
+      }
+      setDropTarget(target)
+      return { zone: 'entries', targetPath: target, accept: true }
+    })
+    const offLeave = sdk.onDropLeave(() => setDropTarget(null))
+    const offOpen = sdk.onDropOpen((payload) => {
+      setDropTarget(null)
+      void openDropEntries(payload.entries, payload)
+    })
+    return () => {
+      offHit()
+      offLeave()
+      offOpen()
+    }
+  }, [dropTargetAt, openDropEntries, ready])
+
+  // Finder 里拖东西进来时 shell 收不到事件（指针在 iframe 上），所以这里先举手，
+  // 让 shell 盖一层遮罩把后面的拖动接过去。
+  useEffect(() => {
+    const onDragOver = (event: DragEvent): void => {
+      const types = event.dataTransfer?.types
+      if (!types || !Array.from(types).includes('Files')) return
+      const now = Date.now()
+      if (now - externalAskedRef.current < 400) return
+      externalAskedRef.current = now
+      sdk.beginExternalDrag()
+    }
+    window.addEventListener('dragover', onDragOver, true)
+    return () => window.removeEventListener('dragover', onDragOver, true)
+  }, [])
 
   const onTreeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (renaming) return
@@ -415,9 +579,17 @@ export function App(): ReactElement {
             'tree-row',
             selected === entry.path ? 'selected' : '',
             entry.kind === 'broken' ? 'broken' : '',
+            dropTarget !== null && dropTarget === entry.path ? 'drop-target' : '',
           ].filter(Boolean).join(' ')}
           style={{ paddingLeft: depth * 14 + 6 }}
+          data-path={entry.path}
+          data-kind={isDir ? 'dir' : 'file'}
+          onPointerDown={startRowDrag(entry)}
           onClick={() => {
+            if (suppressClickRef.current === entry.path) {
+              suppressClickRef.current = null
+              return
+            }
             setSelected(entry.path)
             if (isDir) toggleDir(entry)
             else void openFile(entry)
@@ -518,14 +690,19 @@ export function App(): ReactElement {
             return (
               <Fragment key={root}>
                 <div
-                  className={`tree-row root ${selected === root ? 'selected' : ''}`}
+                  className={`tree-row root ${selected === root ? 'selected' : ''} ${dropTarget === root ? 'drop-target' : ''}`}
                   style={{ paddingLeft: 6 }}
+                  data-path={root}
+                  data-kind="dir"
                   onClick={() => {
                     setSelected(root)
                     setExpanded((current) => ({ ...current, [root]: !isOpen }))
                     if (!children[root]) void load(root)
                   }}
                   onContextMenu={() => setSelected(root)}
+                  onPointerDown={(event) =>
+                    startRowDrag({ path: root, name: baseName(root), kind: 'directory' })(event)
+                  }
                   title={root}
                 >
                   <span className={`chevron ${isOpen ? 'open' : ''}`} aria-hidden="true" />
@@ -535,6 +712,7 @@ export function App(): ReactElement {
                     type="button"
                     className="row-close"
                     title="移除这个位置"
+                    onPointerDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       event.stopPropagation()
                       removeRoot(root)

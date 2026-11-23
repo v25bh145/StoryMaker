@@ -19,9 +19,11 @@ export const CHANNELS = {
   openFolder: 'host:dialog:open-folder',
   openImage: 'host:dialog:open-image',
   openFile: 'host:dialog:open-file',
+  saveFile: 'host:dialog:save-file',
   saveImage: 'host:fs:save-image',
   reveal: 'host:reveal',
   fsTrash: 'host:fs:trash',
+  stat: 'host:fs:stat',
   quit: 'host:quit',
   flush: 'host:flush',
   flushDone: 'host:flush:done',
@@ -46,6 +48,28 @@ export interface SavedImage {
   url: string
 }
 
+export interface SaveFileOptions {
+  title?: string
+  /** 推荐目录。 */
+  defaultPath?: string
+  /** 推荐文件名；和 defaultPath 拼成完整路径。 */
+  defaultName?: string
+}
+
+/** 一次外部拖入：松手时拿到的路径与松手位置（桌面坐标）。 */
+export interface ExternalDropPayload {
+  paths: string[]
+  x: number
+  y: number
+  /** 按住 ⌥ 拖进来：默认是复制，按住了就是移动。 */
+  altKey?: boolean
+}
+
+export interface StatResult {
+  path: string
+  kind: 'file' | 'dir' | 'missing'
+}
+
 export interface MessageOptions {
   type?: 'info' | 'error'
   title: string
@@ -68,9 +92,21 @@ export interface HostApi {
   openImage(options?: { defaultPath?: string }): Promise<string | null>
   /** 选文件（可多选），取消时返回空数组。 */
   openFile(options?: { defaultPath?: string; title?: string }): Promise<string[]>
+  /** 选一个「另存为」的目标路径，取消时返回 null。 */
+  saveFile(options?: SaveFileOptions): Promise<string | null>
   /** 把图片落到 `<userData>/resource/image/`，返回绝对路径与可渲染的 asset URL。 */
   saveImage(input: SaveImageInput): Promise<SavedImage | null>
   reveal(path: string): Promise<void>
+  /** 批量看这些路径现在是什么（跟着外部拖入用：拖进来的是文件还是文件夹）。 */
+  stat(paths: string[]): Promise<StatResult[]>
+  /**
+   * 接管窗口上的原生 drop。
+   *
+   * 只有浏览器已经决定把这次拖放交给 shell 时才武装——没武装就放着不管，
+   * 免得把落在 chrome 上的拖放吞掉。
+   */
+  armExternalDrop(armed: boolean): void
+  onExternalDrop(listener: (payload: ExternalDropPayload) => void): () => void
   trash(path: string): Promise<void>
   quit(): void
   onBeforeQuit(listener: () => void): () => void

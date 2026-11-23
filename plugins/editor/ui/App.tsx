@@ -95,6 +95,16 @@ const editorTheme = EditorView.theme({
   },
 })
 
+function errorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) return String((error as { code: unknown }).code)
+  return ''
+}
+
+function parentOf(target: string): string {
+  const index = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'))
+  return index > 0 ? target.slice(0, index) : ''
+}
+
 function errorMessage(error: unknown): string {
   if (error && typeof error === 'object' && 'message' in error) {
     return String((error as { message: unknown }).message)
@@ -116,6 +126,8 @@ export function App(): ReactElement {
   const mtimeRef = useRef<number | null>(null)
   const dirtyRef = useRef(false)
   const filePathRef = useRef('')
+  /** 引用的文件已经不在了：保存时问新位置，不往旧路径重建。 */
+  const missingRef = useRef(false)
   const savedStateTimer = useRef<number | undefined>(undefined)
   const noticeTimer = useRef<number | undefined>(undefined)
 
@@ -133,6 +145,12 @@ export function App(): ReactElement {
     sdk.setTitle(next ? `${name} •` : name)
   }, [])
 
+  const setMissingState = useCallback((next: boolean) => {
+    if (missingRef.current === next) return
+    missingRef.current = next
+    sdk.setMissing(next)
+  }, [])
+
   const saveStateSoon = useCallback(() => {
     window.clearTimeout(savedStateTimer.current)
     savedStateTimer.current = window.setTimeout(() => {
@@ -147,9 +165,46 @@ export function App(): ReactElement {
     }, SAVE_STATE_DEBOUNCE_MS)
   }, [])
 
+  /** 另存为：写到用户挑的新路径，然后把窗口改指过去。 */
+  const saveAs = useCallback(async (): Promise<boolean> => {
+    const view = viewRef.current
+    if (!view) return false
+    const current = filePathRef.current
+    const picked = await sdk.saveFile({
+      title: '另存为',
+      ...(parentOf(current) ? { defaultPath: parentOf(current) } : {}),
+      ...(baseName(current) ? { defaultName: baseName(current) } : {}),
+    })
+    if (!picked) return false
+    try {
+      const result = await sdk.request<{ mtimeMs: number; size: number }>(
+        'plugin:editor',
+        'editor.writeFile',
+        { path: picked, content: view.state.doc.toString(), expectedMtimeMs: null },
+      )
+      filePathRef.current = picked
+      setFilePath(picked)
+      mtimeRef.current = result.mtimeMs
+      setDirtyFlag(false)
+      setExternalChanged(false)
+      setMissingState(false)
+      setStats((currentStats) => ({ ...currentStats, bytes: result.size }))
+      sdk.retarget(`file:${picked}`)
+      sdk.setTitle(baseName(picked))
+      void sdk.request('plugin:editor', 'editor.watch', { path: picked }).catch(() => undefined)
+      flash('已另存')
+      saveStateSoon()
+      return true
+    } catch (error) {
+      flash(`另存失败：${errorMessage(error)}`)
+      return false
+    }
+  }, [flash, saveStateSoon, setDirtyFlag, setMissingState])
+
   const save = useCallback(async (): Promise<boolean> => {
     const view = viewRef.current
     if (!view) return false
+    if (missingRef.current) return saveAs()
     const content = view.state.doc.toString()
     try {
       const result = await sdk.request<{ mtimeMs: number; size: number }>(
@@ -170,11 +225,15 @@ export function App(): ReactElement {
       return true
     } catch (error) {
       const message = errorMessage(error)
+      if (errorCode(error) === 'E_NOT_FOUND') {
+        setMissingState(true)
+        return saveAs()
+      }
       if (message.includes('外部修改')) setExternalChanged(true)
       flash(`保存失败：${message}`)
       return false
     }
-  }, [flash, saveStateSoon, setDirtyFlag])
+  }, [flash, saveAs, saveStateSoon, setDirtyFlag, setMissingState])
 
   const reloadFromDisk = useCallback(async () => {
     const view = viewRef.current
@@ -193,12 +252,13 @@ export function App(): ReactElement {
       mtimeRef.current = file.mtimeMs
       setDirtyFlag(false)
       setExternalChanged(false)
+      setMissingState(false)
       setStats((current) => ({ ...current, bytes: file.size }))
       flash('已从磁盘重新加载')
     } catch (error) {
       flash(`重新加载失败：${errorMessage(error)}`)
     }
-  }, [flash, setDirtyFlag])
+  }, [flash, setDirtyFlag, setMissingState])
 
   const mountEditor = useCallback((content: string, cursor = 0, scroll = 0) => {
     const host = hostRef.current
@@ -277,10 +337,19 @@ export function App(): ReactElement {
         void sdk.request('plugin:editor', 'editor.watch', { path: state.filePath }).catch(() => undefined)
         setPhase('ready')
       } catch (error) {
-        if (!disposed) {
-          setError(errorMessage(error))
-          setPhase('error')
+        if (disposed) return
+        if (errorCode(error) === 'E_NOT_FOUND') {
+          // 窗口引用的文件被移走/删掉了：照样打开一个空白文档，标题划掉，
+          // 保存时让用户挑新位置。
+          sdk.setTitle(baseName(filePathRef.current))
+          setMissingState(true)
+          mountEditor('')
+          setPhase('ready')
+          flash('文件已不在原处；保存时会问存到哪儿')
+          return
         }
+        setError(errorMessage(error))
+        setPhase('error')
       }
     })()
     return () => {
@@ -327,8 +396,8 @@ export function App(): ReactElement {
       const event = payload as { path?: string; missing?: boolean } | null
       if (!event || event.path !== filePathRef.current) return
       if (event.missing) {
-        setExternalChanged(true)
-        flash('文件已被删除；保存会重新创建它')
+        setMissingState(true)
+        flash('文件已不在原处；保存时会问存到哪儿')
         return
       }
       if (!dirtyRef.current) {
@@ -338,7 +407,7 @@ export function App(): ReactElement {
       }
     })
     return off
-  }, [flash, phase, reloadFromDisk])
+  }, [flash, phase, reloadFromDisk, setMissingState])
 
   useEffect(() => {
     if (phase !== 'ready') return

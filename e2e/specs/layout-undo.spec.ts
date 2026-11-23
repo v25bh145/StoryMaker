@@ -40,7 +40,7 @@ test('撤销新建窗口把窗口收回去，重做能把同一个文件再打�
   await expect.poll(async () => (await sm.windows()).length).toBe(2)
   const restored = (await sm.windows({ typeId: 'editor' }))[0]!
   expect(restored.id).toBe(editor.id)
-  expect(restored.tabs[0]!.dedupeKey).toBe(`file:${file}`)
+  expect(restored.tabs[0]!.dedupeKey).toBe(`file:${fs.realpathSync(file)}`)
   await sm.waitForReady(restored.id)
   await expect(sm.frame(restored.id).locator('.cm-content')).toContainText('hello')
 })

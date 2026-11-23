@@ -69,6 +69,7 @@ export function toPersistedTab(tab: GroupRecord['tabs'][number]): PersistedTab {
     title: tab.title,
     dedupeKey: tab.dedupeKey ?? null,
     sessionState: tab.sessionState ?? null,
+    ...(tab.files && tab.files.length > 0 ? { files: tab.files } : {}),
   }
 }
 

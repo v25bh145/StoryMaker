@@ -34,6 +34,46 @@ export interface RequestOptions {
   timeoutMs?: number
 }
 
+/** 拖拽载荷里的一条：一个文件或一个文件夹。 */
+export interface DragEntry {
+  path: string
+  name: string
+  kind: 'file' | 'dir'
+}
+
+/** shell 问「这个坐标下面是你的哪个投放区」。 */
+export interface DropHitQuery {
+  /** 相对本窗口左上角的坐标。 */
+  x: number
+  y: number
+  /** 正在拖的东西；外部拖入（Finder）时为空，只知道类型未知。 */
+  entries: DragEntry[]
+}
+
+/**
+ * 插件对命中的回答。
+ *
+ * `zone` 是投放区的形状，不是具体动作：`entries` 表示「指针落在这棵树的某个
+ * 文件夹上」，`agent-*` 表示「整个窗口都收」。答不上来时返回 null，shell 会
+ * 把它当成死区。
+ */
+export interface DropHitReply {
+  zone: 'entries' | 'agent-workspace' | 'agent-conversation'
+  /** zone 为 entries 时必填：松手会把东西放进这个目录。 */
+  targetPath?: string
+  /** 这里收不收；false 时 shell 只显示 hint，不执行。 */
+  accept?: boolean
+  hint?: string
+}
+
+export interface SaveFileOptions {
+  title?: string
+  /** 推荐目录。 */
+  defaultPath?: string
+  /** 推荐文件名；和 defaultPath 拼成完整路径。 */
+  defaultName?: string
+}
+
 export interface PluginMainBus {
   request<T = unknown>(to: string, topic: string, payload?: unknown, options?: RequestOptions): Promise<T>
   emit(to: string, topic: string, payload?: unknown): void
@@ -399,6 +439,141 @@ export class WindowBridge {
     return this.request<number>('main', 'dialog.confirm', options)
   }
 
+  /* ------------------------------- 拖拽 ------------------------------- */
+
+  /**
+   * 开始拖这几个条目。
+   *
+   * 载荷交给 shell：它画拖影、算命中、弹确认框，插件只在松手时收指令。
+   * `point` 是本窗口里的坐标（通常是 pointerdown 的位置）。
+   */
+  beginDrag(entries: DragEntry[], point: { x: number; y: number }): void {
+    void this.request(
+      'main',
+      'drag.begin',
+      { tabId: this.windowId, entries, x: point.x, y: point.y },
+      { timeoutMs: 4000 },
+    ).catch(() => {})
+  }
+
+  /** 拖动中：指针还在本窗口里时用这个报位置。 */
+  moveDrag(point: { x: number; y: number }): void {
+    void this.request(
+      'main',
+      'drag.move',
+      { tabId: this.windowId, x: point.x, y: point.y },
+      { timeoutMs: 4000 },
+    ).catch(() => {})
+  }
+
+  /** 松手：告诉 shell 松在哪儿，接下来由它决定是移动还是打开。 */
+  endDrag(point: { x: number; y: number }): void {
+    void this.request(
+      'main',
+      'drag.end',
+      { tabId: this.windowId, x: point.x, y: point.y },
+      { timeoutMs: 4000 },
+    ).catch(() => {})
+  }
+
+  /** 放弃这次拖动（按了 Esc、指针出了窗口又回来等等）。 */
+  cancelDrag(): void {
+    void this.request('main', 'drag.cancel', { tabId: this.windowId }, { timeoutMs: 4000 }).catch(
+      () => {},
+    )
+  }
+
+  /**
+   * 接管「指针落在我身上」的问询。
+   *
+   * 回答见 DropHitReply；同一个窗口里只有最后一个注册的生效。
+   */
+  onDropHit(handler: (query: DropHitQuery) => DropHitReply | null): () => void {
+    return this.onRequest('window.drop.hit', (payload) => {
+      const query = (payload ?? {}) as DropHitQuery
+      return handler({
+        x: Number(query.x ?? 0),
+        y: Number(query.y ?? 0),
+        entries: Array.isArray(query.entries) ? query.entries : [],
+      })
+    })
+  }
+
+  /** 指针离开了：把高亮收回去。 */
+  onDropLeave(handler: () => void): () => void {
+    return this.onEvent('window.drop.leave', () => handler())
+  }
+
+  /**
+   * shell 要把这批文件放进来了。
+   *
+   * 只有 zone 是 agent-* 的窗口会收到它；树形窗口走的是 folder.move.plan。
+   */
+  onDropOpen(
+    handler: (payload: { entries: DragEntry[]; groupId?: string; geometry?: { x: number; y: number } }) => void,
+  ): () => void {
+    return this.onRequest('window.drop.open', (payload) => {
+      const input = (payload ?? {}) as {
+        entries?: DragEntry[]
+        groupId?: string
+        geometry?: { x: number; y: number }
+      }
+      handler({
+        entries: Array.isArray(input.entries) ? input.entries : [],
+        ...(typeof input.groupId === 'string' ? { groupId: input.groupId } : {}),
+        ...(input.geometry && typeof input.geometry.x === 'number'
+          ? { geometry: { x: input.geometry.x, y: input.geometry.y } }
+          : {}),
+      })
+      return { ok: true }
+    })
+  }
+
+  /**
+   * shell 要把这批文件交给本窗口（agent 的工作区/对话）。
+   *
+   * 返回 `{ok:false, reason}` 时 shell 会把它当成一次被拒绝的投放，给用户看
+   * reason。
+   */
+  onDropAccept(
+    handler: (payload: { entries: DragEntry[]; external: boolean }) => { ok: boolean; reason?: string },
+  ): () => void {
+    return this.onRequest('window.drop.accept', (payload) => {
+      const input = (payload ?? {}) as { entries?: DragEntry[]; external?: boolean }
+      return handler({
+        entries: Array.isArray(input.entries) ? input.entries : [],
+        external: input.external === true,
+      })
+    })
+  }
+
+  /**
+   * 窗口外有东西被拖进来了（Finder）。
+   *
+   * 插件窗口自己的 drop 事件 shell 收不到，所以由插件先举手：从这一刻起 shell
+   * 会把整屏盖起来接住后面的拖动。
+   */
+  beginExternalDrag(): void {
+    void this.request('main', 'window.drop.external-enter', {}, { timeoutMs: 4000 }).catch(() => {})
+  }
+
+  /** 告诉 shell 本窗口引用的文件还在不在（不在了标题会划掉）。 */
+  setMissing(missing: boolean): void {
+    void this.request('main', 'window.missing', { missing }, { timeoutMs: 4000 }).catch(() => {})
+  }
+
+  /** 另存为之后改指新路径：去重键跟着换，免得再开同一个文件时变成两个窗口。 */
+  retarget(dedupeKey: string): void {
+    void this.request('main', 'window.retarget', { dedupeKey }, { timeoutMs: 4000 }).catch(() => {})
+  }
+
+  /** 问用户「另存到哪儿」，取消时返回 null。 */
+  async saveFile(options: SaveFileOptions = {}): Promise<string | null> {
+    return this.request<string | null>('main', 'dialog.saveFile', options, {
+      timeoutMs: USER_INTERACTION_TIMEOUT_MS,
+    })
+  }
+
   async message(options: { type?: 'info' | 'error'; title: string; message: string }): Promise<void> {
     await this.request('main', 'dialog.message', options)
   }
@@ -419,3 +594,6 @@ export function createBridge(): WindowBridge {
 export function bridge(): WindowBridge {
   return createBridge()
 }
+
+export { parentDir, resolveTreeDropTarget } from './drop'
+export type { TreeRowRect } from './drop'

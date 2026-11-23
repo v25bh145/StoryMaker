@@ -3,27 +3,60 @@
   "name": "编辑器",
   "version": "1.0.0",
   "description": "多窗口文本编辑器，同一文件只开一个窗口。",
-  "engines": { "framework": "^0.1.0" },
+  "engines": {
+    "framework": "^0.1.0"
+  },
   "main": "main.js",
   "windowTypes": [
     {
       "id": "editor",
       "title": "编辑器",
+      "files": [
+        "filePath"
+      ],
       "entry": "dist/index.html",
-      "defaultSize": { "width": 780, "height": 580 },
-      "minSize": { "width": 360, "height": 240 }
+      "defaultSize": {
+        "width": 780,
+        "height": 580
+      },
+      "minSize": {
+        "width": 360,
+        "height": 240
+      }
     }
   ],
   "commands": [
-    { "id": "editor.save", "title": "保存", "target": "focused-ui", "when": "focus.type == 'editor'" }
+    {
+      "id": "editor.save",
+      "title": "保存",
+      "target": "focused-ui",
+      "when": "focus.type == 'editor'"
+    }
   ],
   "menus": {
-    "top": [{ "menu": "file", "command": "editor.save", "group": "save", "order": 10 }],
+    "top": [
+      {
+        "menu": "file",
+        "command": "editor.save",
+        "group": "save",
+        "order": 10
+      }
+    ],
     "context": [
-      { "scope": "editor", "command": "editor.save", "label": "保存", "group": "edit", "order": 10 }
+      {
+        "scope": "editor",
+        "command": "editor.save",
+        "label": "保存",
+        "group": "edit",
+        "order": 10
+      }
     ]
   },
   "keybindings": [
-    { "command": "editor.save", "accelerator": "CmdOrCtrl+S", "when": "focus.type == 'editor'" }
+    {
+      "command": "editor.save",
+      "accelerator": "CmdOrCtrl+S",
+      "when": "focus.type == 'editor'"
+    }
   ]
 }

@@ -38,7 +38,7 @@ test.describe('agent 插件', () => {
       env: {
         STORYMAKER_AGENT_DSH: `${process.execPath} ${fixture}`,
         STORYMAKER_TEST_FOLDERS: folder,
-        STORYMAKER_TEST_CONFIRM: '0',
+        STORYMAKER_TEST_CONFIRM: '1,0',
       },
     })
     const focusWindow = async (typeId: 'agent-workspace' | 'agent-conversation'): Promise<void> => {
@@ -140,7 +140,7 @@ test.describe('agent 插件', () => {
       const afterSwitch = await sm.request<Snapshot>('plugin:agent', 'agent.state.get')
       expect(afterSwitch.state.conversations[0]).toMatchObject({ permission: 'danger-full-access', sessionId: null })
 
-      // 右键文件夹删除：确认框由 STORYMAKER_TEST_CONFIRM=0 自动确认。
+      // 右键文件夹删除：确认框由 STORYMAKER_TEST_CONFIRM 的第二个值 0 自动确认。
       await focusWindow('agent-workspace')
       await ws.locator('.folder-row').click({ button: 'right' })
       await expect(sm.page.locator('.context-menu')).toBeVisible()
