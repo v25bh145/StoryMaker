@@ -25,12 +25,6 @@ describe('prepare-python 默认不联网', () => {
     expect(result.stdout).toContain('ffmpeg')
   })
 
-  test('--download 但 sha256 没固定、又没 --allow-unpinned 时立刻拒绝', () => {
-    const result = run('prepare-python.mjs', ['--download'])
-    expect(result.status).toBe(1)
-    expect(result.stderr + result.stdout).toMatch(/sha256/)
-  })
-
   test('不认识的参数直接报错，不静默忽略', () => {
     const result = run('prepare-python.mjs', ['--nope'])
     expect(result.status).toBe(1)

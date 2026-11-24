@@ -10,5 +10,7 @@ playwright-report/
 *.tmp
 
 .tools/
+.cache/
+resources/python/
 
 .scratch/

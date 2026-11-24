@@ -2,17 +2,16 @@
 /**
  * 准备随应用分发的 python 运行时。
  *
- * 默认**不联网**：只跑 dry-run 打印计划。真下载要显式给 `--download`，
- * 并带 `--allow-unpinned`（清单里的 sha256 还空着时）——这是为了让人先看清
- * 要拉什么、多大，而不是一敲命令就开始吞 300MB。
+ * 默认**不联网**：只跑 dry-run 打印计划。真下载要显式给 `--download`——
+ * 一次会拉 python 16MB + pip 依赖若干百 MB，先让人看清再动手。
  *
  * 用法：
  * ```
  * node scripts/prepare-python.mjs                       # dry-run：打印计划 + 检查现有产物
- * node scripts/prepare-python.mjs --download            # 真下载（sha256 已固定时）
- * node scripts/prepare-python.mjs --download --allow-unpinned
- * node scripts/prepare-python.mjs --from-cache .cache/python  # 用已下载的归档，不联网
- * node scripts/prepare-python.mjs --skip-ffmpeg         # 只用系统/自带的 ffmpeg
+ * node scripts/prepare-python.mjs --download            # 真下载并安装
+ * node scripts/prepare-python.mjs --from-cache .cache/python-runtime  # 用已下载的归档，不联网
+ * node scripts/prepare-python.mjs --skip-ffmpeg         # 不拷 imageio-ffmpeg 的二进制
+ * node scripts/prepare-python.mjs --ffprobe /opt/homebrew/bin/ffprobe  # 顺手拷一个 ffprobe
  * ```
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -23,10 +22,12 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import {
+  FFMPEG_SOURCE,
   PINNED,
   RUNTIME_LAYOUT,
   buildRelease,
   describePlan,
+  pinnedProblem,
   sha256,
   validateRelease,
 } from './lib/python-runtime.mjs'
@@ -41,6 +42,7 @@ function parseArgs(argv) {
     allowUnpinned: false,
     skipFfmpeg: false,
     fromCache: null,
+    ffprobePath: null,
     storydbPath: path.resolve(ROOT, '..', 'storyDB'),
   }
   for (let index = 0; index < argv.length; index += 1) {
@@ -49,6 +51,7 @@ function parseArgs(argv) {
     else if (arg === '--allow-unpinned') options.allowUnpinned = true
     else if (arg === '--skip-ffmpeg') options.skipFfmpeg = true
     else if (arg === '--from-cache') options.fromCache = path.resolve(argv[(index += 1)] ?? '')
+    else if (arg === '--ffprobe') options.ffprobePath = path.resolve(argv[(index += 1)] ?? '')
     else if (arg === '--storydb') options.storydbPath = path.resolve(argv[(index += 1)] ?? '')
     else if (arg === '--help' || arg === '-h') {
       console.log(describePlan().join('\n'))
@@ -88,14 +91,9 @@ async function download(url, target) {
 }
 
 function unpinCheck(pinned, label, options) {
-  if (pinned.sha256) return
-  if (!options.allowUnpinned) {
-    throw new Error(
-      `${label} 的 sha256 还没固定（scripts/lib/python-runtime.mjs 的 PINNED）。` +
-        '先跑一次 --allow-unpinned 算出哈希并填回去，或现在就显式带上 --allow-unpinned。',
-    )
-  }
-  log(`${label} 没有固定 sha256：本次会算出来写进 RELEASE.json，记得回填 PINNED。`)
+  const problem = pinnedProblem(pinned, label, options)
+  if (problem) throw new Error(problem)
+  if (!pinned.sha256) log(`${label} 没有固定 sha256：本次会算出来写进 RELEASE.json，记得回填 PINNED。`)
 }
 
 async function ensureArchive(pinned, label, options) {
@@ -122,12 +120,27 @@ function unpack(archive, destination) {
   execFileSync('tar', ['-xzf', archive, '-C', destination], { stdio: 'inherit' })
 }
 
-function pythonIn(root) {
-  const candidates = [
-    path.join(root, 'python', 'bin', 'python3'),
-    path.join(root, 'bin', 'python3'),
-  ]
-  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null
+/**
+ * 归档解包后，python 发行版可能就在 root 下，也可能在 root/python 下
+ * （python-build-standalone 的 install_only 自带一层 `python/`）。返回真正
+ * 含 `bin/python3` 的那一层——拷贝时要拷它的**内容**，否则会变成
+ * `resources/python/python/bin/python3`，和 RUNTIME_LAYOUT 对不上。
+ */
+function runtimeRoot(dir) {
+  const nested = path.join(dir, PINNED.python.archiveRoot)
+  return fs.existsSync(path.join(nested, 'bin', 'python3')) ? nested : dir
+}
+
+/** 刚拷完的二进制偶尔第一次 spawn 拿不到输出（会被系统短暂拦一下），重试一次。 */
+function versionOfWithRetry(command) {
+  const first = versionOf(command)
+  if (first) return first
+  const started = Date.now()
+  while (Date.now() - started < 1000) {
+    const retry = versionOf(command)
+    if (retry) return retry
+  }
+  return null
 }
 
 function versionOf(command, args = ['--version']) {
@@ -190,6 +203,7 @@ async function main() {
       log(`已有产物：${path.relative(ROOT, path.join(RUNTIME_DIR, RUNTIME_LAYOUT.manifest))}`)
     } else {
       log('还没有产物；上面是真跑时要做的五步。')
+      log('要真跑：node scripts/prepare-python.mjs --download   # 或 pnpm --silent run prepare:python -- --download')
     }
     return
   }
@@ -206,8 +220,9 @@ async function main() {
     if (actual !== PINNED.python.sha256) throw new Error(`python 归档 sha256 不匹配：${actual}`)
   }
   unpack(archive, staging)
-  const python = pythonIn(staging)
-  if (!python) throw new Error('解包后找不到 python/bin/python3')
+  const root = runtimeRoot(staging)
+  const python = path.join(root, 'bin', 'python3')
+  if (!fs.existsSync(python)) throw new Error('解包后找不到 bin/python3')
   log(`python：${versionOf(python)}`)
 
   // 依赖装进这个 python 自己：wheel 装，不用 -e（editable 指向本机路径，发出去就废了）。
@@ -219,28 +234,56 @@ async function main() {
 
   await fsp.rm(RUNTIME_DIR, { recursive: true, force: true })
   await fsp.mkdir(RUNTIME_DIR, { recursive: true })
-  await fsp.cp(staging, RUNTIME_DIR, { recursive: true })
+  // 拷内容而不是拷目录：见 runtimeRoot 的注释。
+  //
+  // dereference 是必须的：install_only 里的 `bin/python3` 等是指向解包目录的
+  // **绝对**符号链接，原样拷走就会在 staging 被删之后变成悬空链接（应用启动时
+  // 报 `E_STORY_PYTHON_NOT_FOUND`，而 prepare 自己还显示成功）。解引用后是实体文件。
+  await fsp.cp(root, RUNTIME_DIR, { recursive: true, dereference: true })
+  await fsp.rm(staging, { recursive: true, force: true })
 
-  // ffmpeg/ffprobe：把静态二进制放进 bin，和 python 一起发。
+  // ffmpeg：不再单独下载，直接用 [video] extra 里 imageio-ffmpeg 自带的二进制，
+  // 和 python 一起发。ffprobe 不在那个 wheel 里，只能由调用方用 --ffprobe 提供。
   await fsp.mkdir(path.join(RUNTIME_DIR, 'bin'), { recursive: true })
-  const components = { python: versionOf(path.join(RUNTIME_DIR, RUNTIME_LAYOUT.python)) ?? 'unknown', ffmpeg: '', ffprobe: '', storydb: '' }
+  const components = {
+    python: versionOf(path.join(RUNTIME_DIR, RUNTIME_LAYOUT.python)) ?? 'unknown',
+    ffmpeg: '',
+    ffprobe: '',
+    storydb: '',
+  }
   if (!options.skipFfmpeg) {
-    for (const pinned of [PINNED.ffmpeg, PINNED.ffprobe]) {
-      unpinCheck(pinned, pinned.name, options)
-      const zip = await ensureArchive(pinned, pinned.name, options)
-      if (!zip) continue
-      const target = path.join(RUNTIME_DIR, 'bin')
-      unpack(zip, target)
-      const binary = path.join(RUNTIME_DIR, 'bin', pinned.binary)
-      if (!(await exists(binary))) throw new Error(`解包后没有 ${pinned.binary}`)
-      await fsp.chmod(binary, 0o755)
-      components[pinned.name] = versionOf(binary) ?? 'unknown'
+    const bundled = spawnSync(
+      path.join(RUNTIME_DIR, RUNTIME_LAYOUT.python),
+      ['-c', `import ${FFMPEG_SOURCE.module} as m; print(m.get_ffmpeg_exe())`],
+      { encoding: 'utf8' },
+    )
+    const source = bundled.status === 0 ? bundled.stdout.trim() : ''
+    if (source && (await exists(source))) {
+      const target = path.join(RUNTIME_DIR, FFMPEG_SOURCE.target)
+      await fsp.copyFile(source, target)
+      await fsp.chmod(target, 0o755)
+      // 版本号只是记账用；拿不到就退回文件名里的 vX.Y（imageio 的命名带版本）。
+      const fromName = /-v(\d+(?:\.\d+)*)/.exec(path.basename(source))?.[1]
+      components.ffmpeg = versionOfWithRetry(target) ?? (fromName ? `ffmpeg ${fromName}` : 'unknown')
+      log(`${FFMPEG_SOURCE.label}：${source} → ${FFMPEG_SOURCE.target}`)
+    } else {
+      log('警告：{0} 里找不到 ffmpeg——bin/ffmpeg 缺失，视频作业会在 preflight 阶段被拒（E_FFMPEG_MISSING）。'.replace('{0}', FFMPEG_SOURCE.module))
     }
   }
-  if (!(await exists(path.join(RUNTIME_DIR, RUNTIME_LAYOUT.ffmpeg)))) {
-    log('警告：bin/ffmpeg 不存在——视频作业会在 preflight 阶段被拒（E_FFMPEG_MISSING）。')
+  if (options.ffprobePath) {
+    if (!(await exists(options.ffprobePath))) throw new Error(`--ffprobe 指向的文件不存在：${options.ffprobePath}`)
+    const target = path.join(RUNTIME_DIR, RUNTIME_LAYOUT.ffprobe)
+    await fsp.copyFile(options.ffprobePath, target)
+    await fsp.chmod(target, 0o755)
+    components.ffprobe = versionOf(target) ?? 'unknown'
+    log(`ffprobe：${options.ffprobePath} → ${RUNTIME_LAYOUT.ffprobe}`)
+  } else {
+    components.ffprobe = 'missing'
+    log('ffprobe 没提供（可用 --ffprobe 指定）：视频探测走 OpenCV 兜底。')
   }
+  if (!components.ffmpeg) components.ffmpeg = 'missing'
 
+  // 自检必须跑最终目录里的 python（staging 此刻已经删了）；否则悬空链接会蒙混过关。
   const storydbCheck = spawnSync(
     path.join(RUNTIME_DIR, RUNTIME_LAYOUT.python),
     ['-c', 'import storydb, mcp; print(storydb.__version__)'],
@@ -253,7 +296,6 @@ async function main() {
   log(`写出 ${path.relative(ROOT, path.join(RUNTIME_DIR, RUNTIME_LAYOUT.manifest))}（${release.files.length} 个文件记账）`)
   const size = await du(RUNTIME_DIR)
   log(`体积约 ${size}MB`)
-  await fsp.rm(staging, { recursive: true, force: true })
 }
 
 async function du(dir) {

@@ -29,7 +29,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 作业一律跑在**可杀的子进程**里：进度由服务层在 pass 边界经模块级 sink 发出去（不改九个公共函数的签名），取消是真 `SIGKILL`，库文件因为 storyDB 本身的原子落库（临时库 + 完整性检查 + `os.replace`）不会留半成品。
 
-运行时**随应用内置**（决策 2=C、3=B、6=A）：`resources/python/`（python-build-standalone + 预装依赖 + ffmpeg + ffprobe），开发态用 `STORYMAKER_STORY_PYTHON` 指回本机 venv。文本链路约 120MB，含视频约 500MB。
+运行时**随应用内置**（决策 2=C、3=B、6=A）：`resources/python/`（python-build-standalone + 预装依赖 + ffmpeg），开发态用 `STORYMAKER_STORY_PYTHON` 指回本机 venv。实测 **407MB**（python 3.13.3 + `[serve,video]` 依赖 + ffmpeg 9.0）；ffprobe 不在 imageio-ffmpeg 里，缺省时视频探测走 OpenCV。
 
 服务层放在 storyDB 仓的 `src/storydb/serve/`（决策 4=A），但这是一次**契约扩张**：`docs/11` 说库不做 CLI、不做 progress/cancel、长任务由上层处理超时；现在把"上层"做进了库里。所以 storyDB 仓要同步新增 ADR，并修订 `docs/11` 的模块树、`不做 CLI`、`progress/cancel 未决` 三处表述。
 
@@ -112,7 +112,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 - manifest：`id: "story"`；窗口类型 `story`（`1200×820`，min `900×560`，`singleton`，`launchable`）与 `story-settings`（`560×680`，min `480×520`，`singleton`，不 `launchable`）；命令 `story.open`（`⌘⇧S`）、`story.newProject`、`story.settings`；菜单挂「窗口 → 故事」。
 - 模块职责：
-  - `lib/python.js` 解析运行时：`STORYMAKER_STORY_PYTHON` → `resources/python/bin/python3` → 抛 `E_STORY_PYTHON_NOT_FOUND`（附"运行 pnpm run prepare:python"）。
+  - `lib/python.js` 解析运行时：`STORYMAKER_STORY_PYTHON` → 内置 `resources/python/bin/python3` → 抛 `E_STORY_PYTHON_NOT_FOUND`（附"运行 pnpm run prepare:python"）。内置根按序试 `STORYMAKER_STORY_RESOURCES`、`process.resourcesPath`（打包）、`<appPath>/resources`（开发态）——后者让 `pnpm start` 直接吃仓库里刚生成的运行时。
   - `lib/service.js` 负责 spawn/健康轮询/重启（最多 3 次，间隔 1s/3s/9s）/优雅退出；所有异步入口包 try/catch，**不允许未捕获 rejection**（插件主模块崩溃 = 应用崩溃，`plugins.ts:139-143`）；退出挂 `ctx.onDispose`（`plugins.ts:450-452`），预算 ~1.2s（宿主 dispose 返回即 `app.exit(0)`，窗口 flush 只给 1.5s：`index.ts:536-544,549-566`、`types.ts:9`）。
   - `lib/events.js` 用 `node:http` 读 SSE，**聚合成进度快照**后 `ctx.bus.emit`——不逐条转发：总线每目标就绪队列只有 1000、TTL 10s、不持久化（`types.ts:5-8`、`adr/0006:16`），一次 build 的 `call` 事件是四位数，窗口晚开几秒就丢且无重放。窗口就绪后主动拉一次全量快照。
   - `lib/api.js` 统一 `fetch`，带 token，超时分类（连不上 → `E_STORY_SERVE_DOWN`，5xx → 原样透出 `error.code`）；冷启动路径自带 `{timeoutMs: 15000}`（总线默认 5s，`types.ts:8`）。
@@ -146,9 +146,9 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 ### 运行时与打包
 
-- `resources/python/`：`bin/python3`、`lib/python3.12/site-packages/{storydb,jsonschema,mcp,starlette,uvicorn,…}`、`bin/ffmpeg`、`bin/ffprobe`、`RELEASE.json`。约 500MB（账见调研 §7.3）。
-- ffmpeg 与 ffprobe 的角色不同：`video/dialogue.py:20-23` 的 ffmpeg 是**必需**；`video/probe.py:13-16` 的 ffprobe 是**可选**、缺失时 OpenCV 兜底。仍按决策 6 一起装。
-- `scripts/prepare-python.mjs`：下载 python-build-standalone（sha256）→ 装依赖（storyDB 从本地 checkout/wheel，**不用 `-e`**；带 `[serve]` extra）→ 下载静态 ffmpeg/ffprobe → 自检（`import storydb, mcp`、`ffmpeg -version`、`ffprobe -version`、`python -m storydb.serve --selftest`）→ 写 `RELEASE.json`。任一步失败即构建失败。
+- `resources/python/`：`bin/python3`、`lib/python3.13/site-packages/{storydb,jsonschema,mcp,starlette,uvicorn,opencv,…}`、`bin/ffmpeg`、`RELEASE.json`。实测 407MB（python 65 + 依赖 ~290 + ffmpeg 52，账见调研 §7.3）。
+- ffmpeg 与 ffprobe 的角色不同：`video/dialogue.py:20-23` 的 ffmpeg 是**必需**；`video/probe.py:13-16` 的 ffprobe 是**可选**、缺失时 OpenCV 兜底。ffmpeg 直接从 `[video]` extra 的 imageio-ffmpeg wheel 里拷（`bin/ffmpeg`，9.0 / 52MB），不再单独下载；ffprobe 用 `--ffprobe <path>` 才拷，否则 `RELEASE.json` 里记 `missing`。
+- `scripts/prepare-python.mjs`：下载 python-build-standalone（`PINNED.python.sha256` 取自官方 `.sha256` sidecar）→ 解包（install_only 的 `python/` 一层会被摊平；拷贝时 **dereference**，否则 `bin/python3` 是悬空绝对链接）→ 装依赖（storyDB 从本地 checkout 构建 wheel，**不用 `-e`**；带 `[serve,video]` extra）→ 从 imageio-ffmpeg 拷 ffmpeg → 自检（`import storydb, mcp`、`ffmpeg -version`、`python -m storydb.serve --selftest`，**在 staging 删除之后跑**，否则悬空链接也能通过）→ 写 `RELEASE.json`。默认 dry-run，`--download` 才动手。
 - `scripts/verify-python.mjs`：只读校验 `RELEASE.json` 与自检；`pnpm run verify` 带上它。
 - 打包本体（electron-builder）现在**不存在**，`SPEC.md:763` 只把它排进 M6。本 spec 把它拉进 M6 并作为交付物。
 - 签名（决策 8=B）：`resources/python/bin/python3`、`bin/ffmpeg`、`bin/ffprobe`、`site-packages` 里的 dylib 逐个 `codesign`（`--deep` 不可靠），包整体 notarize。这与 `SPEC.md:26`、`README.md:87`、`adr/0005:23` 的「v1 不签名」冲突，三处要一起改，并在 ADR-0016 记录这次范围变更。证书与 notarytool 凭据是否具备仍待确认（§Further Notes）。
@@ -216,4 +216,4 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 - **与 ADR-0005 的关系**：插件仍然"安装即信任"，但它监管一个外部进程，崩溃隔离由进程边界提供——比纯 JS 插件多一层，写进 ADR-0016。
 - **与 ADR-0009 的关系**：`story` 会是第 5 个内置插件、带 500MB 运行时与三栏 UI，明显超出"只做两个、周末规模"的表述；ADR-0016 要明写这条范围变更。
 - **仍待拍的三个未知**：storyDB 的定版方式（当前 `18686bd` + 未提交改动，`RELEASE.json` 不可复现）；Apple 证书与 notarytool 凭据（没有会直接卡住 M6）；agent 会话 `cwd` 与项目目录的边界（`main.js:443` 的 `cwd` 是对话选的工作区文件夹，故事项目是否必须在其中）。
-- **体积**：文本约 120MB、含视频约 500MB（`.venv` 实测 403MB，打包去掉 imageio-ffmpeg 后约 380MB，加 python 65MB 与 ffmpeg/ffprobe 60MB）。决策 3 选了全内置，这是直接代价。
+- **体积**：实测 407MB（python 65 + 依赖约 290 + ffmpeg 52；`resources/python` 里 imageio-ffmpeg 自带的那份 ffmpeg 与 `bin/ffmpeg` 是两份，省 52MB 可改成硬链接）。决策 3 选了全内置，这是直接代价。

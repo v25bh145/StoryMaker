@@ -18,22 +18,25 @@ export const PINNED = {
   python: {
     version: '3.13.3',
     url: 'https://github.com/astral-sh/python-build-standalone/releases/download/20250409/cpython-3.13.3%2B20250409-aarch64-apple-darwin-install_only.tar.gz',
-    sha256: '',
+    // 官方 `.sha256` sidecar 的值；sidecar 挂在同一个 URL 后面。
+    sha256: '6d8409990e03e11432c957207195f7185da84622889bd3a0fac6f1e4944c1b7a',
     archiveRoot: 'python',
     home: 'python',
   },
-  ffmpeg: {
-    name: 'ffmpeg',
-    url: 'https://evermeet.cx/ffmpeg/getrelease/zip',
-    sha256: '',
-    binary: 'ffmpeg',
-  },
-  ffprobe: {
-    name: 'ffprobe',
-    url: 'https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip',
-    sha256: '',
-    binary: 'ffprobe',
-  },
+}
+
+/**
+ * ffmpeg 不再单独下载：`[video]` extra 里的 imageio-ffmpeg 自带一个静态
+ * ffmpeg（macOS arm64 上 49MB），装完直接拷进 `bin/`。这样只有一条下载链路，
+ * 也保证「能 reimport imageio-ffmpeg 就一定拿得到 ffmpeg」。
+ *
+ * evermeet.cx 的下载地址已经 410/403，不再作为来源；ffprobe 从来不在
+ * imageio-ffmpeg 里，所以它保持可选（缺省时视频探测走 OpenCV）。
+ */
+export const FFMPEG_SOURCE = {
+  module: 'imageio_ffmpeg',
+  label: 'imageio-ffmpeg 自带',
+  target: 'bin/ffmpeg',
 }
 
 const MACHO_MAGIC = new Set([
@@ -49,6 +52,16 @@ const MACHO_MAGIC = new Set([
 export function isMachO(header) {
   if (!header || header.length < 4) return false
   return MACHO_MAGIC.has(header.readUInt32BE(0)) || MACHO_MAGIC.has(header.readUInt32LE(0))
+}
+
+/**
+ * 「清单里还没固定 sha256」的处置：默认拒绝，只有显式 `--allow-unpinned` 才继续。
+ * 抽成纯函数是为了让这条规矩可被单测钉住，不必真去下载。
+ */
+export function pinnedProblem(pinned, label, { allowUnpinned = false } = {}) {
+  if (pinned.sha256) return null
+  if (allowUnpinned) return null
+  return `${label} 的 sha256 还没固定（scripts/lib/python-runtime.mjs 的 PINNED）。先跑一次 --allow-unpinned 算出哈希并填回去，或现在就显式带上 --allow-unpinned。`
 }
 
 export function sha256(buffer) {
@@ -121,10 +134,12 @@ export function validateRelease(release) {
   if (!release.python || typeof release.python.version !== 'string' || !release.python.version) {
     errors.push('缺少 python.version')
   }
-  for (const name of ['ffmpeg', 'ffprobe']) {
-    if (typeof release.components?.[name] !== 'string' || !release.components[name]) {
-      errors.push(`缺少 components.${name}`)
-    }
+  if (typeof release.components?.ffmpeg !== 'string' || !release.components.ffmpeg) {
+    errors.push('缺少 components.ffmpeg')
+  }
+  // ffprobe 允许缺（OpenCV 兜底），只要求「如果给了就得是字符串」。
+  if (release.components?.ffprobe !== undefined && typeof release.components.ffprobe !== 'string') {
+    errors.push('components.ffprobe 必须是字符串')
   }
   if (!Array.isArray(release.files) || release.files.length === 0) {
     errors.push('files 为空')
@@ -166,7 +181,7 @@ export function selfChecks(pythonPath) {
   return [
     { name: 'import storydb, mcp', command: pythonPath, args: ['-c', 'import storydb, mcp; print(storydb.__version__)'] },
     { name: 'ffmpeg -version', command: 'ffmpeg', args: ['-version'] },
-    { name: 'ffprobe -version', command: 'ffprobe', args: ['-version'] },
+    { name: 'ffprobe -version', command: 'ffprobe', args: ['-version'], optional: true },
     { name: 'python -m storydb.serve --selftest', command: pythonPath, args: ['-m', 'storydb.serve', '--selftest'] },
   ]
 }
@@ -176,8 +191,8 @@ export function describePlan({ pinned = PINNED, layout = RUNTIME_LAYOUT } = {}) 
   return [
     `1. 下载 python ${pinned.python.version}（${pinned.python.url}）并校验 sha256`,
     `2. 解包到 ${layout.dir}，把依赖装进它的 site-packages：storydb[serve,video]`,
-    `3. 下载 ${pinned.ffmpeg.name}/${pinned.ffprobe.name} 静态二进制 → ${layout.dir}/bin`,
-    `4. 自检：import storydb, mcp / ffmpeg -version / ffprobe -version / storydb.serve --selftest`,
+    `3. 从 imageio-ffmpeg 拷 ffmpeg 静态二进制 → ${layout.dir}/bin（ffprobe 可选，缺省走 OpenCV 兜底）`,
+    `4. 自检：import storydb, mcp / ffmpeg -version / storydb.serve --selftest`,
     `5. 写 ${layout.dir}/${layout.manifest}（每个文件的 sha256 + 组件版本）`,
   ]
 }

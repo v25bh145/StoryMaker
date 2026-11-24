@@ -44,11 +44,26 @@ function userDataDir(ctx) {
   }
 }
 
-function appResourcesPath() {
-  if (process.env.STORYMAKER_STORY_RESOURCES) return process.env.STORYMAKER_STORY_RESOURCES
-  // 打包后是 <app>/Contents/Resources；开发态指向 electron 自己的 resources，里面没有 python。
-  const resources = process.resourcesPath
-  return typeof resources === 'string' && resources ? resources : null
+/**
+ * 内置 python 运行时可能的根目录，按优先级排。
+ *
+ * - 显式覆盖：`STORYMAKER_STORY_RESOURCES`
+ * - 打包后：`process.resourcesPath`（extraResources 的 `python` 落在它下面）
+ * - 开发态：`<appPath>/resources`——`pnpm start` 时 resourcesPath 指向 Electron
+ *   自己的 Resources 目录，那里面没有 python，必须补上仓库这一份，否则刚跑完
+ *   `prepare:python` 还要手动设环境变量才能用上。
+ */
+function appResourceRoots() {
+  const roots = []
+  if (process.env.STORYMAKER_STORY_RESOURCES) roots.push(process.env.STORYMAKER_STORY_RESOURCES)
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) roots.push(process.resourcesPath)
+  try {
+    const { app } = require('electron')
+    if (app && typeof app.getAppPath === 'function') roots.push(path.join(app.getAppPath(), 'resources'))
+  } catch {
+    roots.push(path.join(process.cwd(), 'resources'))
+  }
+  return [...new Set(roots)]
 }
 
 module.exports = {
@@ -229,7 +244,7 @@ module.exports = {
       try {
         pythonInfo = resolvePython({
           env,
-          resourcesPath: appResourcesPath(),
+          resourcesPaths: appResourceRoots(),
           checkStorydb: process.env.STORYMAKER_STORY_SKIP_IMPORT !== '1',
         })
         log(`Python：${pythonInfo.version}（${pythonInfo.source}）`)

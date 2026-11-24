@@ -97,7 +97,12 @@ function resolvePython(options = {}) {
   const probeVersion = options.probeVersion ?? defaultProbe
   const checkStorydb = options.checkStorydb ?? false
   const verifyStorydb = options.verifyStorydb ?? defaultCheckStorydb
-  const resourcesPath = options.resourcesPath ?? null
+  // 打包后运行时在 <app>/Contents/Resources/python；开发态在仓库的 resources/python。
+  // 两个根都可能，按顺序试。
+  const roots = [
+    ...(Array.isArray(options.resourcesPaths) ? options.resourcesPaths : []),
+    ...(options.resourcesPath ? [options.resourcesPath] : []),
+  ].filter((root) => typeof root === 'string' && root)
 
   const tried = []
   const candidates = []
@@ -111,10 +116,10 @@ function resolvePython(options = {}) {
   }
 
   const exe = platform === 'win32' ? 'python.exe' : 'python3'
-  if (resourcesPath) {
+  for (const root of new Set(roots)) {
     candidates.push({
       source: 'bundled',
-      command: path.join(resourcesPath, 'python', 'bin', exe),
+      command: path.join(root, 'python', 'bin', exe),
       args: [],
     })
   }

@@ -73,6 +73,23 @@ describe('resolvePython', () => {
     expect(result.tried).toEqual(['/nope/python', BUNDLED])
   })
 
+  it('多个资源根按顺序试：打包目录没有就退到开发态的 resources', () => {
+    const devResources = '/Users/me/storyMaker/resources'
+    const devBundled = `${devResources}/python/bin/python3`
+    const files = new Set<string>([devBundled])
+    const result = resolvePython({
+      env: {},
+      platform: 'darwin',
+      existsSync: (target: string) => files.has(target),
+      accessSync: () => undefined,
+      probeVersion: () => '3.13.3',
+      resourcesPaths: [RESOURCES, devResources],
+    })
+    expect(result.source).toBe('bundled')
+    expect(result.command).toBe(devBundled)
+    expect(result.tried).toEqual([BUNDLED, devBundled])
+  })
+
   it('两处都没有 → E_STORY_PYTHON_NOT_FOUND，并带上提示与尝试过的路径', () => {
     const { files, options } = world()
     files.clear()
