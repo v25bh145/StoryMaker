@@ -112,7 +112,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 - manifest：`id: "story"`；窗口类型 `story`（`1200×820`，min `900×560`，`singleton`，`launchable`）与 `story-settings`（`560×680`，min `480×520`，`singleton`，不 `launchable`）；命令 `story.open`（`⌘⇧S`）、`story.newProject`、`story.settings`；菜单挂「窗口 → 故事」。
 - 模块职责：
-  - `lib/python.js` 解析运行时：`STORYMAKER_STORY_PYTHON` → 内置 `resources/python/bin/python3` → 抛 `E_STORY_PYTHON_NOT_FOUND`（附"运行 pnpm run prepare:python"）。内置根按序试 `STORYMAKER_STORY_RESOURCES`、`process.resourcesPath`（打包）、`<appPath>/resources`（开发态）——后者让 `pnpm start` 直接吃仓库里刚生成的运行时。
+  - `lib/python.js` 解析运行时：`STORYMAKER_STORY_PYTHON` → 内置 `resources/python/bin/python3` → 抛 `E_STORY_PYTHON_NOT_FOUND`（附"运行 pnpm run prepare:python"）。内置根按序试 `STORYMAKER_STORY_RESOURCES`、`process.resourcesPath`（打包）、`<plugins/story>/../../resources`（开发态仓库根）——后者让 `pnpm start` 直接吃仓库里刚生成的运行时（注意不能用 `app.getAppPath()`：`electron apps/shell` 的 appPath 是 `apps/shell`）。`STORYMAKER_STORY_NO_BUNDLED=1` 可显式拒绝内置运行时（排查与测试用）。
   - `lib/service.js` 负责 spawn/健康轮询/重启（最多 3 次，间隔 1s/3s/9s）/优雅退出；所有异步入口包 try/catch，**不允许未捕获 rejection**（插件主模块崩溃 = 应用崩溃，`plugins.ts:139-143`）；退出挂 `ctx.onDispose`（`plugins.ts:450-452`），预算 ~1.2s（宿主 dispose 返回即 `app.exit(0)`，窗口 flush 只给 1.5s：`index.ts:536-544,549-566`、`types.ts:9`）。
   - `lib/events.js` 用 `node:http` 读 SSE，**聚合成进度快照**后 `ctx.bus.emit`——不逐条转发：总线每目标就绪队列只有 1000、TTL 10s、不持久化（`types.ts:5-8`、`adr/0006:16`），一次 build 的 `call` 事件是四位数，窗口晚开几秒就丢且无重放。窗口就绪后主动拉一次全量快照。
   - `lib/api.js` 统一 `fetch`，带 token，超时分类（连不上 → `E_STORY_SERVE_DOWN`，5xx → 原样透出 `error.code`）；冷启动路径自带 `{timeoutMs: 15000}`（总线默认 5s，`types.ts:8`）。

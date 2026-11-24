@@ -5,14 +5,19 @@ import { expect, test, StoryMakerApp } from '../support/fixtures'
 
 const PYTHON = process.env.STORYMAKER_TEST_STORY_PYTHON ?? '/Users/v25bh145/Documents/storyDB/.venv/bin/python'
 const hasPython = fs.existsSync(PYTHON)
+const BUNDLED = path.resolve('resources/python/bin/python3')
+const hasBundled = fs.existsSync(BUNDLED)
 
 test.describe('story 插件', () => {
   test('没有 Python 时窗口给出可恢复的错误卡', async () => {
+    // 仓库里跑过 prepare:python 之后，环境变量指错会退到内置运行时（这是对的）；
+    // 用 NO_BUNDLED 关掉内置那份，才能测「一个都没有」的错误卡。
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-e2e-'))
     const sm = await StoryMakerApp.launch({
       userDataDir,
       env: {
         STORYMAKER_STORY_PYTHON: '/definitely/not/here/python',
+        STORYMAKER_STORY_NO_BUNDLED: '1',
         STORYMAKER_STORY_SKIP_IMPORT: '1',
       },
     })
@@ -72,6 +77,29 @@ test.describe('story 插件', () => {
       }
       expect(alive).toBe(false)
       expect(fs.existsSync(stateFile)).toBe(false)
+    } finally {
+      await sm.dispose()
+    }
+  })
+
+  test('不设环境变量时用仓库里的内置运行时', async () => {
+    test.skip(!hasBundled, `没有内置运行时：先跑 node scripts/prepare-python.mjs --download`)
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-e2e-'))
+    // 显式清空覆盖变量：开发者的 shell 里可能还留着它。
+    const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: '' } })
+    try {
+      await sm.command('story.open')
+      const group = (await sm.windows({ typeId: 'story' }))[0]
+      const frame = sm.frame(group.id)
+      await expect(frame.locator('.ready')).toContainText('已就绪', { timeout: 60_000 })
+
+      const status = (await sm.request('plugin:story', 'story.service.status')) as {
+        python: { source?: string; command?: string }
+        status: { state: string }
+      }
+      expect(status.python.source).toBe('bundled')
+      expect(status.python.command).toBe(BUNDLED)
+      expect(status.status.state).toBe('running')
     } finally {
       await sm.dispose()
     }

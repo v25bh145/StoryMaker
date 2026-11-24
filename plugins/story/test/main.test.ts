@@ -76,6 +76,7 @@ let world: ReturnType<typeof makeCtx>
 
 beforeEach(() => {
   process.env.STORYMAKER_STORY_PYTHON = '/definitely/not/here/python'
+  process.env.STORYMAKER_STORY_NO_BUNDLED = '1'
   delete process.env.STORYMAKER_STORY_RESOURCES
   world = makeCtx()
   plugin.activate(world.ctx)
@@ -86,6 +87,20 @@ afterEach(() => {
     if (!(key in saved)) delete process.env[key]
   }
   Object.assign(process.env, saved)
+})
+
+// 仓库里跑过 prepare:python 之后，内置运行时会兜住「环境变量指错」这种情况。
+// 制造「一个都没有」要显式关掉它。
+describe('内置运行时', () => {
+  it('STORYMAKER_STORY_NO_BUNDLED=1 时忽略内置运行时', async () => {
+    delete process.env.STORYMAKER_STORY_PYTHON
+    process.env.STORYMAKER_STORY_NO_BUNDLED = '1'
+    const payload = (await world.call('story.service.status')) as {
+      python: { ok: boolean | null; error?: { code: string } }
+    }
+    expect(payload.python.ok).toBe(false)
+    expect(payload.python.error?.code).toBe('E_STORY_PYTHON_NOT_FOUND')
+  })
 })
 
 describe('story 插件主模块', () => {

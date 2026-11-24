@@ -49,20 +49,17 @@ function userDataDir(ctx) {
  *
  * - 显式覆盖：`STORYMAKER_STORY_RESOURCES`
  * - 打包后：`process.resourcesPath`（extraResources 的 `python` 落在它下面）
- * - 开发态：`<appPath>/resources`——`pnpm start` 时 resourcesPath 指向 Electron
- *   自己的 Resources 目录，那里面没有 python，必须补上仓库这一份，否则刚跑完
- *   `prepare:python` 还要手动设环境变量才能用上。
+ * - 开发态：仓库根的 `resources`——本文件在 `plugins/story/`，上溯两级就是仓库根。
+ *   不能用 `app.getAppPath()`：`pnpm start` 跑的是 `electron apps/shell`，appPath
+ *   是 `apps/shell`，`<appPath>/resources` 指向不存在的目录。
  */
 function appResourceRoots() {
   const roots = []
   if (process.env.STORYMAKER_STORY_RESOURCES) roots.push(process.env.STORYMAKER_STORY_RESOURCES)
+  // 排查用：显式拒绝内置运行时，只认上面那个覆盖路径（测试也靠它制造「一个都没有」）。
+  if (process.env.STORYMAKER_STORY_NO_BUNDLED === '1') return [...new Set(roots)]
   if (typeof process.resourcesPath === 'string' && process.resourcesPath) roots.push(process.resourcesPath)
-  try {
-    const { app } = require('electron')
-    if (app && typeof app.getAppPath === 'function') roots.push(path.join(app.getAppPath(), 'resources'))
-  } catch {
-    roots.push(path.join(process.cwd(), 'resources'))
-  }
+  roots.push(path.resolve(__dirname, '..', '..', 'resources'))
   return [...new Set(roots)]
 }
 
