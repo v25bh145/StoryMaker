@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { detectDsh, splitCommandLine } = require('../lib/dsh.js') as {
+const { detectDsh, splitCommandLine, looksLikeDsh, injectionCapability } = require('../lib/dsh.js') as {
   detectDsh: (options?: Record<string, unknown>) => {
     ok: boolean
     source?: string
@@ -10,8 +10,11 @@ const { detectDsh, splitCommandLine } = require('../lib/dsh.js') as {
     args?: string[]
     env?: Record<string, string>
     tried?: string[]
+    capabilities?: Record<string, boolean>
   }
   splitCommandLine: (input: string) => string[]
+  looksLikeDsh: (command: string, args?: string[]) => boolean
+  injectionCapability: (command: string, args?: string[]) => Record<string, boolean>
 }
 
 const baseDeps = {
@@ -95,5 +98,47 @@ describe('detectDsh', () => {
     expect(result.ok).toBe(false)
     expect(result.tried).toContain('PATH 上的 dsh')
     expect(result.tried).toContain('/Applications/DeepSeek Harness.app 内置运行时')
+  })
+})
+
+describe('MCP 注入能力位', () => {
+  it('认出 dsh（命令本身或参数里的 bin.js）', () => {
+    expect(looksLikeDsh('/usr/local/bin/dsh', [])).toBe(true)
+    expect(looksLikeDsh('/usr/local/bin/dsh.js', [])).toBe(true)
+    expect(
+      looksLikeDsh('/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness', [
+        '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js',
+        '--profile',
+        'acp',
+      ]),
+    ).toBe(true)
+    expect(looksLikeDsh('/usr/local/bin/claude', ['--acp'])).toBe(false)
+  })
+
+  it('探测结果里带能力位：dsh 为真、别的 CLI 为假', () => {
+    const found = detectDsh({
+      ...baseDeps,
+      env: { STORYMAKER_AGENT_DSH: '/opt/dsh --profile acp' },
+    })
+    expect(found.ok).toBe(true)
+    expect(found.capabilities?.externalMcpInjection).toBe(true)
+
+    const custom = detectDsh({ ...baseDeps, env: {}, configured: '/opt/claude --acp' })
+    expect(custom.ok).toBe(true)
+    expect(custom.capabilities?.externalMcpInjection).toBe(false)
+  })
+
+  it('STORYMAKER_AGENT_MCP 可强制开关', () => {
+    expect(injectionCapability('/opt/anything', [])).toEqual({ externalMcpInjection: false })
+    const previous = process.env.STORYMAKER_AGENT_MCP
+    try {
+      process.env.STORYMAKER_AGENT_MCP = '1'
+      expect(injectionCapability('/opt/anything', [])).toEqual({ externalMcpInjection: true })
+      process.env.STORYMAKER_AGENT_MCP = '0'
+      expect(injectionCapability('/opt/dsh', [])).toEqual({ externalMcpInjection: false })
+    } finally {
+      if (previous === undefined) delete process.env.STORYMAKER_AGENT_MCP
+      else process.env.STORYMAKER_AGENT_MCP = previous
+    }
   })
 })

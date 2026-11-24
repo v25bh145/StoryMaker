@@ -1,0 +1,51 @@
+{
+  "id": "story",
+  "name": "故事",
+  "version": "0.1.0",
+  "description": "把 storyDB 接进 StoryMaker：浏览故事库、发起构建/编排/渲染、审阅队列，并让对话里的 agent 通过 MCP 调同一套服务。",
+  "engines": { "framework": "^0.1.0" },
+  "main": "main.js",
+  "windowTypes": [
+    {
+      "id": "story",
+      "title": "故事",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "launchable": true,
+      "defaultSize": { "width": 1200, "height": 820 },
+      "minSize": { "width": 900, "height": 560 }
+    },
+    {
+      "id": "story-settings",
+      "title": "故事设置",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "launchable": false,
+      "defaultSize": { "width": 560, "height": 680 },
+      "minSize": { "width": 480, "height": 520 }
+    }
+  ],
+  "commands": [
+    { "id": "story.open", "title": "打开故事", "target": "plugin" },
+    { "id": "story.newProject", "title": "新建故事库…", "target": "plugin" },
+    { "id": "story.settings", "title": "故事设置…", "target": "plugin" },
+    { "id": "story.refresh", "title": "刷新", "target": "focused-ui", "when": "focus.type == 'story'" }
+  ],
+  "menus": {
+    "top": [
+      { "menu": "window", "command": "story.open", "group": "story", "order": 20 },
+      { "menu": "file", "command": "story.newProject", "group": "new", "order": 40 },
+      { "menu": "app", "command": "story.settings", "group": "settings", "order": 60 }
+    ],
+    "context": [
+      {
+        "scope": "story",
+        "command": "story.refresh",
+        "label": "刷新",
+        "group": "reload",
+        "order": 10
+      }
+    ]
+  },
+  "keybindings": [{ "command": "story.open", "accelerator": "CmdOrCtrl+Shift+S" }]
+}

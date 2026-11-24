@@ -12,6 +12,27 @@ const os = require('node:os')
 const path = require('node:path')
 
 const APP_NAME = 'DeepSeek Harness.app'
+
+/**
+ * 这个 CLI 认不认 `session/new` 的 `mcpServers`（ADR-0014 的能力位）。
+ *
+ * dsh 的 ACP profile 认；配置里写成别的 CLI 时不敢替它做主——猜错会让 `session/new`
+ * 直接失败（dsh 那边是 `failOnStartupError: true`，一个坏的 server 能把整个会话带塌）。
+ * 测试或明确知道支持时可以设 `STORYMAKER_AGENT_MCP=1` 强制打开。
+ */
+function looksLikeDsh(command, args = []) {
+  const text = String(command ?? '')
+  if (/(^|[\\/])dsh(\.js)?$/i.test(text)) return true
+  if (/(^|[\\/])dsh$/.test(text)) return true
+  return args.some((arg) => /@deepseek-ai\/dsh|(^|[\\/])dsh(\.js)?$/i.test(String(arg)))
+}
+
+function injectionCapability(command, args) {
+  const forced = String(process.env.STORYMAKER_AGENT_MCP ?? '').trim()
+  if (forced === '1' || forced === 'true') return { externalMcpInjection: true }
+  if (forced === '0' || forced === 'false') return { externalMcpInjection: false }
+  return { externalMcpInjection: looksLikeDsh(command, args) }
+}
 const BUNDLED_DSH = 'dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
 
 /** 支持双引号、单引号与反斜杠转义；不做变量展开。 */
@@ -121,6 +142,7 @@ function detectDsh(options = {}) {
         command: parts[0],
         args: [...parts.slice(1), '--profile', 'acp'],
         env: {},
+        capabilities: injectionCapability(parts[0], [...parts.slice(1), '--profile', 'acp']),
         detail: `STORYMAKER_AGENT_DSH=${override}`,
       }
     }
@@ -135,6 +157,7 @@ function detectDsh(options = {}) {
         command: parts[0],
         args: [...parts.slice(1), '--profile', 'acp'],
         env: {},
+        capabilities: injectionCapability(parts[0], [...parts.slice(1), '--profile', 'acp']),
         detail: `代理配置: ${options.configured}`,
       }
     }
@@ -149,6 +172,7 @@ function detectDsh(options = {}) {
       command: onPath,
       args: ['--profile', 'acp'],
       env: {},
+      capabilities: injectionCapability(onPath, ['--profile', 'acp']),
       detail: onPath,
     }
   }
@@ -163,6 +187,7 @@ function detectDsh(options = {}) {
         command: bundle.binary,
         args: [bundle.asar, '--profile', 'acp'],
         env: { ELECTRON_RUN_AS_NODE: '1' },
+        capabilities: injectionCapability(bundle.binary, [bundle.asar, '--profile', 'acp']),
         detail: `${bundle.app}（内置运行时）`,
       }
     }
@@ -176,4 +201,4 @@ function detectDsh(options = {}) {
   }
 }
 
-module.exports = { detectDsh, splitCommandLine }
+module.exports = { detectDsh, splitCommandLine, looksLikeDsh, injectionCapability }

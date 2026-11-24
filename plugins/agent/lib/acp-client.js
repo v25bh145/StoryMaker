@@ -31,6 +31,8 @@ class AcpClient extends EventEmitter {
     this.cwd = options.cwd
     this.log = options.log ?? (() => {})
     this.clientInfo = options.clientInfo ?? { name: 'storymaker-agent', version: '1.0.0' }
+    // 这个 CLI 认哪些扩展位（ADR-0014 的能力位）。缺省全关：猜错会让 session/new 直接失败。
+    this.capabilities = { externalMcpInjection: false, ...(options.capabilities ?? {}) }
 
     this.child = null
     this.nextId = 1
@@ -44,6 +46,11 @@ class AcpClient extends EventEmitter {
 
   get alive() {
     return Boolean(this.child && !this.closed)
+  }
+
+  /** 能力位查询，供会话语义决定拼不拼某个字段。 */
+  supports(name) {
+    return Boolean(this.capabilities && this.capabilities[name])
   }
 
   /** 拉起进程并完成 initialize。 */

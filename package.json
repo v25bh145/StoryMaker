@@ -10,11 +10,14 @@
     "build:main": "node scripts/build-main.mjs",
     "build:renderer": "vite build --config apps/shell/vite.config.ts",
     "build:plugins": "node scripts/build-plugins.mjs",
+    "prepare:python": "node scripts/prepare-python.mjs",
+    "verify:python": "node scripts/verify-python.mjs",
+    "dist": "node scripts/dist.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
-    "verify": "pnpm run typecheck && pnpm test && pnpm run build && pnpm run test:e2e"
+    "verify": "pnpm run typecheck && pnpm test && pnpm run verify:python && pnpm run build && pnpm run test:e2e"
   },
   "dependencies": {
     "@codemirror/commands": "^6.7.1",

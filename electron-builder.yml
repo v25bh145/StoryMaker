@@ -1,0 +1,62 @@
+# electron-builder 配置：把 python 运行时塞进 resources，签名与公证走 afterSign。
+#
+# 打包前先跑 `pnpm run prepare:python`（真下载要加 --download）。
+# electron-builder 不在 devDependencies 里——它的安装与签名证书由发布环境提供，
+# `pnpm run dist` 会先检查再提示，免得本地开发被 300MB 的依赖拖住。
+appId: dev.storymaker.app
+productName: StoryMaker
+copyright: Copyright © 2026 StoryMaker
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - apps/shell/**/*
+  - packages/**/dist/**/*
+  - packages/**/package.json
+  - plugins/**/dist/**/*
+  - plugins/**/manifest.json
+  - plugins/**/package.json
+  - package.json
+
+extraResources:
+  # 相对 app 资源目录（macOS 上是 Contents/Resources）落成 python/。
+  - from: resources/python
+    to: python
+    filter:
+      - '**/*'
+
+asar: true
+asarUnpack:
+  # 插件主模块要 require 到真实文件；python 运行时更不能进 asar。
+  - plugins/*/main.js
+  - plugins/*/lib/**
+
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  identity: null # 由 CSC_IDENTITY 决定；为空时签成 ad-hoc，只够本机跑
+  # afterSign 只拿到 app 路径与产物目录；签名逻辑在脚本里，便于单独复跑。
+  afterSign: scripts/sign-macos.mjs
+
+dmg:
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+
+npmRebuild: false

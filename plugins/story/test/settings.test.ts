@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+const settings = require('../lib/settings.js') as {
+  normalizeSettings: (raw?: unknown) => Record<string, unknown>
+  mergeSettings: (current: unknown, patch: unknown) => Record<string, unknown>
+  buildEnv: (value: unknown, base?: Record<string, string>) => Record<string, string>
+  describe: (value: unknown) => Record<string, string>
+  publicView: (value: unknown) => Record<string, unknown>
+  redact: (text: string, value: unknown) => string
+}
+
+const DEEPSEEK = 'sk-deepseek-1234567890'
+const GLM = 'glm-secret-abcdef'
+
+describe('normalizeSettings', () => {
+  it('裁剪空白并在类型不对时回落到默认值', () => {
+    expect(
+      settings.normalizeSettings({ deepseekKey: '  x  ', port: 70000, maxWorkers: 99 }),
+    ).toEqual({ deepseekKey: 'x', glmKey: '', pythonPath: '', port: 0, maxWorkers: 2 })
+    expect(settings.normalizeSettings(null)).toEqual({
+      deepseekKey: '',
+      glmKey: '',
+      pythonPath: '',
+      port: 0,
+      maxWorkers: 2,
+    })
+  })
+
+  it('merge 时空串表示清掉，不传的字段保持原值', () => {
+    const base = settings.normalizeSettings({ deepseekKey: DEEPSEEK, glmKey: GLM, maxWorkers: 3 })
+    const merged = settings.mergeSettings(base, { glmKey: '', maxWorkers: 4 })
+    expect(merged.deepseekKey).toBe(DEEPSEEK)
+    expect(merged.glmKey).toBe('')
+    expect(merged.maxWorkers).toBe(4)
+  })
+})
+
+describe('密钥卫生', () => {
+  it('buildEnv 只在有值时注入，并带上并发上限', () => {
+    const env = settings.buildEnv({ deepseekKey: DEEPSEEK, maxWorkers: 3 }, { PATH: '/bin' })
+    expect(env.DEEPSEEK_API_KEY).toBe(DEEPSEEK)
+    expect(env).not.toHaveProperty('GLM_API_KEY')
+    expect(env.STORYDB_MAX_WORKERS).toBe('3')
+    expect(env.PATH).toBe('/bin')
+
+    const cleared = settings.buildEnv({}, { DEEPSEEK_API_KEY: 'old', PATH: '/bin' })
+    expect(cleared).not.toHaveProperty('DEEPSEEK_API_KEY')
+  })
+
+  it('describe 只给「已配置/未配置」，publicView 只给布尔', () => {
+    const value = { deepseekKey: DEEPSEEK, glmKey: GLM }
+    const text = settings.describe(value)
+    expect(text.deepseek).toBe('已配置')
+    expect(JSON.stringify(text)).not.toContain(DEEPSEEK)
+    const view = settings.publicView(value)
+    expect(view.hasDeepseekKey).toBe(true)
+    expect(JSON.stringify(view)).not.toContain(DEEPSEEK)
+    expect(JSON.stringify(view)).not.toContain(GLM)
+  })
+
+  it('redact 抹掉已知密钥，短串不动', () => {
+    expect(settings.redact(`key=${DEEPSEEK}`, { deepseekKey: DEEPSEEK })).toBe('key=***')
+    expect(settings.redact('abc', { deepseekKey: 'ab' })).toBe('abc')
+  })
+})

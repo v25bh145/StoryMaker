@@ -11,6 +11,17 @@ const readline = require('node:readline')
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 
+/** 让 e2e 能断言「会话是怎么被建起来的」：设了 FAKE_ACP_LOG 就把 params 追加成 jsonl。 */
+const callLog = process.env.FAKE_ACP_LOG
+const record = (method, params) => {
+  if (!callLog) return
+  try {
+    require('node:fs').appendFileSync(callLog, `${JSON.stringify({ method, params })}\n`)
+  } catch {
+    // 记录失败不影响协议。
+  }
+}
+
 const MODELS = [
   { value: '["deepseek-official","deepseek-v4-flash"]', name: 'deepseek-v4-flash', description: '' },
   { value: '["deepseek-official","deepseek-v4-pro"]', name: 'deepseek-v4-pro', description: '' },
@@ -81,6 +92,7 @@ rl.on('line', (line) => {
   }
 
   if (message.method === 'initialize') {
+    record('initialize', message.params)
     send({
       jsonrpc: '2.0',
       id: message.id,
@@ -94,6 +106,7 @@ rl.on('line', (line) => {
   }
 
   if (message.method === 'session/new') {
+    record('session/new', message.params)
     const session = newSession()
     send({
       jsonrpc: '2.0',
@@ -107,6 +120,7 @@ rl.on('line', (line) => {
   }
 
   if (message.method === 'session/resume') {
+    record('session/resume', message.params)
     const session = sessions.get(message.params?.sessionId)
     if (!session) {
       send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'unknown session' } })

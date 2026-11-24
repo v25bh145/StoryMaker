@@ -12,6 +12,7 @@ const path = require('node:path')
 const { AcpClient } = require('./lib/acp-client')
 const { AgentState, newId, PERMISSIONS } = require('./lib/agent-state')
 const { detectDsh } = require('./lib/dsh')
+const { resolveStoryMcpServers } = require('./lib/story-mcp')
 
 const DIALOG_TIMEOUT_MS = 5 * 60_000
 const APPROVAL_TIMEOUT_MS = 120_000
@@ -336,9 +337,11 @@ module.exports = {
       if (!detected.ok) {
         throw fail('E_NO_DSH', detected.error)
       }
+      const capabilities = detected.capabilities ?? { externalMcpInjection: false }
       const client = new AcpClient({
         command: detected.command,
         args: detected.args,
+        capabilities,
         env: {
           ...process.env,
           ...detected.env,
@@ -352,6 +355,7 @@ module.exports = {
         key,
         agentId: agent.id,
         permission,
+        capabilities,
         client,
         sessions: new Set(),
         configs: new Map(),
@@ -412,6 +416,42 @@ module.exports = {
       }
     }
 
+    /** 给对话插一条可见的系统提示；同文重复时不刷屏。 */
+    const appendNotice = (conversation, text) => {
+      const last = conversation.messages[conversation.messages.length - 1]
+      if (last && last.role === 'system' && last.text === text) return
+      const notice = {
+        id: newId('m'),
+        role: 'system',
+        text,
+        thoughts: [],
+        tools: [],
+        usageAtEnd: null,
+        status: 'done',
+        createdAt: Date.now(),
+      }
+      state.appendMessage(conversation.id, notice)
+      broadcast('message', { conversationId: conversation.id, message: notice })
+      emitConversation(conversation)
+    }
+
+    /**
+     * 这次 `session/new` 带不带故事服务的 MCP。
+     *
+     * 两个门都得过：CLI 声明支持 `mcpServers`（能力位），且故事服务此刻健康。
+     * 探测失败**绝不抛**——dsh 那边 `failOnStartupError: true`，一个起不来的 server
+     * 会让整个会话建不出来，用户连「普通对话」都用不了。
+     */
+    const storyInjection = async (pool) => {
+      if (!pool.capabilities?.externalMcpInjection) return { servers: [] }
+      const resolved = await resolveStoryMcpServers({ bus: ctx.bus, log })
+      if (resolved.servers.length > 0) return { servers: resolved.servers }
+      return {
+        servers: [],
+        notice: `故事服务未就绪（${resolved.reason}），这轮没有 storyDB 工具。打开故事窗口、等服务起来后，下一条消息会带上。`,
+      }
+    }
+
     const ensureSession = async (pool, agent, conversation) => {
       if (conversation.sessionId && pool.sessions.has(conversation.sessionId)) return conversation.sessionId
       const cwd = conversation.folderPath
@@ -440,7 +480,9 @@ module.exports = {
           conversation.sessionId = null
         }
       }
-      const created = await pool.client.request('session/new', { cwd, mcpServers: [] })
+      const injection = await storyInjection(pool)
+      if (injection.notice) appendNotice(conversation, injection.notice)
+      const created = await pool.client.request('session/new', { cwd, mcpServers: injection.servers })
       if (!created?.sessionId) throw fail('E_ACP', 'dsh 没有返回 sessionId')
       state.setSessionId(conversation.id, created.sessionId)
       conversation.sessionId = created.sessionId
