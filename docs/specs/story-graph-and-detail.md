@@ -1,6 +1,6 @@
 # 故事图谱与故事详情
 
-> 状态：待实现 · 2026-11-25
+> 历史设计稿 · 2026-11-25。当前故事窗口以 [发布说明](story-graph-and-detail-release.md) 中的全图、节点列表与详情关联图为准。
 > 取代：`docs/specs/storydb-integration.md` 中旧「故事窗口」的浏览与发起部分（服务层、agent 注入、打包仍沿用）
 > 关联：ADR-0016（storyDB 服务与双入口）、`docs/CONTEXT.md`（窗口/标签/组/dedupeKey）、storyDB schema v24
 > 跨仓：`../storyDB` 新增 serve API v2；本仓新增 core `tasks` 插件、`story-graph` / `story-detail` 窗口

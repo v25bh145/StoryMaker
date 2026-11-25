@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
 import { nodeLabel } from '../copy'
+import { GraphApp } from '../graph/App'
+import type { GraphPayload } from '../graph/model'
 import './detail.css'
 
 interface DetailState {
@@ -18,7 +20,7 @@ interface Column {
   default?: unknown
   primaryKey?: boolean
   readonly?: boolean
-  enum?: string[]
+  enum?: Array<string | number>
   foreignKey?: { table: string; column: string; onDelete?: string }
 }
 
@@ -31,6 +33,7 @@ interface TableMeta {
 
 interface SchemaPayload {
   schemaVersion?: number
+  currentSchemaVersion?: number
   tables: TableMeta[]
   nodeTypes: Record<string, { table: string; labelField?: string }>
 }
@@ -79,6 +82,7 @@ function initialValue(column: Column): unknown {
 
 export function DetailApp(): React.ReactElement {
   const [state, setState] = useState<DetailState>({})
+  const [tab, setTab] = useState<'fields' | 'graph'>('fields')
   const [record, setRecord] = useState<RecordPayload | null>(null)
   const [schema, setSchema] = useState<SchemaPayload | null>(null)
   const [values, setValues] = useState<Record<string, unknown>>({})
@@ -102,7 +106,7 @@ export function DetailApp(): React.ReactElement {
     return schema.tables.find((item) => item.name === name) ?? null
   }, [schema, state.type])
 
-  const oldSchema = Number(schema?.schemaVersion ?? 24) < 24
+  const oldSchema = (schema?.schemaVersion ?? 24) < (schema?.currentSchemaVersion ?? 24)
 
   const editableColumns = useMemo(
     () => (table?.columns ?? []).filter((column) => !column.primaryKey && !column.readonly && !['created_at', 'updated_at'].includes(column.name)),
@@ -146,7 +150,6 @@ export function DetailApp(): React.ReactElement {
         const blank = Object.fromEntries((meta?.columns ?? []).filter((column) => !column.primaryKey && !column.readonly && !['created_at', 'updated_at'].includes(column.name)).map((column) => [column.name, initialValue(column)]))
         setValues({ ...blank, ...(next.initial ?? {}) })
         setOriginal({})
-        document.title = `新建${nodeLabel(next.type)}`
         return
       }
       if (next.id == null) return
@@ -157,7 +160,6 @@ export function DetailApp(): React.ReactElement {
       setRelated(JSON.parse(JSON.stringify(payload.related || {})))
       setRelatedOriginal(JSON.parse(JSON.stringify(payload.related || {})))
       setRelatedDeleted(new Set())
-      document.title = `${nodeLabel(next.type)} · ${payload.meta?.label || payload.fields.name || payload.fields.title || next.id}`
     } catch (cause) {
       setError(`${codeOf(cause)}：${messageOf(cause)}`)
     } finally {
@@ -320,6 +322,13 @@ export function DetailApp(): React.ReactElement {
     setRelatedDeleted((previous) => new Set(previous).add(key))
   }
 
+  const filename = state.dbPath?.split(/[\\/]/).pop() || '故事详情'
+  useEffect(() => {
+    document.title = filename
+    sdk.setTitle(dirty ? `${filename} •` : filename)
+  }, [filename, dirty])
+  const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null
+
   const relatedEntries = Object.entries(related)
   const status = saving ? '保存中…' : dirty ? '未保存' : savedAt ? `已保存 ${savedAt}` : '已保存'
 
@@ -327,22 +336,26 @@ export function DetailApp(): React.ReactElement {
     <div className="detail-app">
       <header className="detail-top">
         <div>
-          <p className="eyebrow">{nodeLabel(state.type)} · 故事详情</p>
+          <p className="detail-file" title={state.dbPath}>{filename}</p>
           <h1>{dirty && <span className="dirty-dot" title="未保存" />}{state.draft ? `新建${nodeLabel(state.type)}` : label || '读取中…'}</h1>
-          <p className="detail-path">{state.dbPath || '没有指定故事库'}{state.id != null ? ` · #${state.id}` : ''}</p>
+          <p className="detail-path">{center ? nodeLabel(state.type) : state.dbPath}</p>
         </div>
         <div className="detail-actions">
-          <button onClick={() => void call('story.openGraph', { path: state.dbPath, focus: state.id != null ? { type: state.type, id: state.id } : null }).catch(() => undefined)}>在图谱中查看</button>
+          <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>在全图中查看</button>
           <button className="primary" onClick={() => void save()} disabled={saving || oldSchema || jobBusy || (!dirty && !state.draft)}>保存</button>
         </div>
       </header>
 
       {error && <div className="banner error">{error}{conflict && <><button onClick={() => { setConflict(false); void load(state) }}>重新加载</button><button onClick={() => void overwrite()}>覆盖我的修改</button></>}</div>}
-      {schema?.schemaVersion != null && <div className="detail-subbar">schema v{schema.schemaVersion} · {table?.name} · 手动保存 Ctrl/Cmd+S</div>}
       {jobBusy && <div className="banner warn">这个库上有后台作业正在写入，保存已暂时禁用；作业结束后刷新即可。</div>}
-      {oldSchema && <div className="banner warn">这个库的 schema 低于 24，请先在故事设置里迁移；当前只能查看。</div>}
+      {oldSchema && <div className="banner warn">请在故事设置中升级此数据库后编辑。</div>}
 
-      <main className="detail-body">
+      {center && <nav className="detail-tabs" aria-label="节点详情">
+        <button aria-current={tab === 'fields' ? 'page' : undefined} onClick={() => setTab('fields')}>记录</button>
+        <button aria-current={tab === 'graph' ? 'page' : undefined} onClick={() => setTab('graph')}>关联图谱</button>
+      </nav>}
+      {tab === 'graph' && center && state.dbPath && <DetailGraph dbPath={state.dbPath} center={center} />}
+      <main className="detail-body" hidden={tab !== 'fields'}>
         {loading ? <p className="muted">正在读取…</p> : (
           <>
             <section className="detail-card">
@@ -378,7 +391,7 @@ export function DetailApp(): React.ReactElement {
                                 <label key={column.name} title={column.name}>
                                   <span>{FIELD_LABELS[column.name] || column.name}</span>
                                   {column.enum ? (
-                                    <select value={String(row[column.name] ?? '')} onChange={(event) => updateRelated(name, index, column.name, event.target.value || null)}>
+                                    <select value={String(row[column.name] ?? '')} onChange={(event) => updateRelated(name, index, column.name, column.enum?.find((option) => String(option) === event.target.value) ?? null)}>
                                       <option value="">—</option>
                                       {column.enum.map((option) => <option key={option} value={option}>{option}</option>)}
                                     </select>
@@ -403,16 +416,41 @@ export function DetailApp(): React.ReactElement {
 
       <footer className="detail-foot">
         <span className={dirty ? 'dirty' : ''}>{status}</span>
-        <span>Ctrl/Cmd+S 保存 · 关闭前确认</span>
+
       </footer>
     </div>
   )
 }
 
+function DetailGraph({ dbPath, center }: { dbPath: string; center: string }) {
+  const [data, setData] = useState<GraphPayload | null>(null)
+  const [error, setError] = useState('')
+  const request = useRef(0)
+  const load = useCallback(() => {
+    const sequence = ++request.current
+    setError('')
+    void call<GraphPayload>('story.graph', { path: dbPath }, 60_000)
+      .then((payload) => { if (sequence === request.current) setData(payload) })
+      .catch((cause) => { if (sequence === request.current) setError(messageOf(cause)) })
+  }, [dbPath])
+  useEffect(() => {
+    load()
+    const off = sdk.onEvent('story.dbChanged', (payload) => {
+      if ((payload as { dbPath?: string })?.dbPath === dbPath) load()
+    })
+    return () => { request.current += 1; off() }
+  }, [dbPath, load])
+  return <section className="detail-graph">
+    {error && <div className="banner error">{error}<button onClick={load}>重试</button></div>}
+    {!error && !data && <p className="page-loading">正在读取关联图谱…</p>}
+    {data && <GraphApp dbPath={dbPath} data={data} center={center} onChange={load} />}
+  </section>
+}
+
 const NODE_BY_TABLE: Record<string, string> = {
   T1_2_entity: 'entity', T1_7_relation: 'relation', T1_3_alias: 'alias', T1_1_timeline: 'timeline',
   T1_8_world_rule: 'world_rule', T1_9_plotline: 'plotline', T1_10_theme: 'theme', T2_1_beat: 'beat',
-  T2_4_foreshadow: 'foreshadow', T2_5_fact: 'fact', T2_6_knowledge: 'knowledge', T3_5_draft: 'draft',
+  T2_4_foreshadow: 'foreshadow', T2_7_state_change: 'state_change', T2_5_fact: 'fact', T2_6_knowledge: 'knowledge', T3_5_draft: 'draft',
   T3_1_episode: 'episode', T3_2_scene: 'scene', T3_4_shot: 'shot',
 }
 
@@ -462,7 +500,7 @@ function Field({
     return (
       <label className="field" data-field={column.name}>
         <span>{label}{column.notNull && <b>*</b>}</span>
-        <select {...common} onChange={(event) => onChange(event.target.value)}>
+        <select {...common} onChange={(event) => onChange(column.enum?.find((option) => String(option) === event.target.value) ?? null)}>
           {!column.notNull && <option value="">（空）</option>}
           {column.enum.map((option) => <option key={option} value={option}>{option}</option>)}
         </select>

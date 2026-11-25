@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hitTestEdgeAt, visibleGraph, type GraphPayload } from '../ui/graph/model'
+import { hitTestEdgeAt, neighborhood, type GraphPayload } from '../ui/graph/model'
 
 const payload: GraphPayload = {
   nodes: [
@@ -18,40 +18,15 @@ const payload: GraphPayload = {
   counts: { byType: {}, byEdgeType: {}, totalNodes: 5, totalEdges: 4 },
 }
 
-describe('visibleGraph', () => {
-  it('hides shots by default and drops edges touching them', () => {
-    const visible = visibleGraph(payload, new Set(), false)
-    expect(visible.nodes.map((node) => node.id)).not.toContain('shot:1')
-    expect(visible.edges.map((edge) => edge.id)).not.toContain('e3')
-    expect(visible.badges.get('scene:1')).toBe(1)
+describe('neighborhood', () => {
+  it('includes both incoming and outgoing neighbors within the selected depth', () => {
+    expect(neighborhood('scene:1', 1, payload.edges)).toEqual(new Set(['scene:1', 'episode:1', 'shot:1', 'beat:1']))
+    expect(neighborhood('scene:1', 2, payload.edges)).toEqual(new Set(payload.nodes.map((node) => node.id)))
   })
 
-  it('folds episode scenes and their shots', () => {
-    const visible = visibleGraph(payload, new Set(['episode:1']), true)
-    expect(visible.nodes.map((node) => node.id)).toEqual(['draft:1', 'episode:1', 'beat:1'])
-    expect(visible.badges.get('episode:1')).toBe(1)
-    expect(visible.edges.map((edge) => edge.id)).toEqual(['e1'])
+  it('preserves an isolated center', () => {
+    expect(neighborhood('theme:1', 2, payload.edges)).toEqual(new Set(['theme:1']))
   })
-
-  it('folds scene shots only', () => {
-    const visible = visibleGraph(payload, new Set(['scene:1']), true)
-    expect(visible.nodes.map((node) => node.id)).toEqual(['draft:1', 'episode:1', 'scene:1', 'beat:1'])
-    expect(visible.badges.get('scene:1')).toBe(1)
-  })
-})
-
-it('keeps all 10k nodes without sampling', () => {
-  const nodes = Array.from({ length: 10_000 }, (_, index) => ({
-    id: `entity:${index}`,
-    type: 'entity',
-    label: `实体 ${index}`,
-    attrs: { id: index },
-  }))
-  const graph = { nodes, edges: [] }
-  const started = Date.now()
-  const visible = visibleGraph(graph as never, new Set(), true)
-  expect(visible.nodes).toHaveLength(10_000)
-  expect(Date.now() - started).toBeLessThan(500)
 })
 
 describe('hitTestEdgeAt', () => {

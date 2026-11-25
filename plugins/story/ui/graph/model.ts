@@ -22,79 +22,6 @@ export interface GraphPayload {
   counts: { byType: Record<string, number>; byEdgeType: Record<string, number>; totalNodes: number; totalEdges: number }
 }
 
-export interface VisibleGraph {
-  nodes: GraphNode[]
-  edges: GraphEdge[]
-  badges: Map<string, number>
-}
-
-const ORCH_TYPES = new Set(['draft', 'episode', 'scene', 'shot'])
-
-export function isOrchestration(type: string): boolean {
-  return ORCH_TYPES.has(type)
-}
-
-/**
- * 折叠规则（与 spec §4.3 一致）：
- * - shot 默认隐藏；`showShots` 打开后可见。
- * - episode 折叠 → 隐藏它的 scene（以及 scene 下的 shot）。
- * - scene 折叠 → 隐藏它的 shot。
- * 边两端任一不可见就不画。
- */
-export function visibleGraph(payload: GraphPayload | null, folded: Set<string>, showShots: boolean): VisibleGraph {
-  if (!payload) return { nodes: [], edges: [], badges: new Map() }
-  const byId = new Map(payload.nodes.map((node) => [node.id, node]))
-  const hidden = new Set<string>()
-  const scenesByEpisode = new Map<string, string[]>()
-  const shotsByScene = new Map<string, string[]>()
-
-  for (const edge of payload.edges) {
-    if (edge.type === 'scene_episode') {
-      const list = scenesByEpisode.get(edge.target) ?? []
-      list.push(edge.source)
-      scenesByEpisode.set(edge.target, list)
-    } else if (edge.type === 'shot_scene') {
-      const list = shotsByScene.get(edge.target) ?? []
-      list.push(edge.source)
-      shotsByScene.set(edge.target, list)
-    }
-  }
-
-  for (const node of payload.nodes) {
-    if (node.type === 'shot' && !showShots) hidden.add(node.id)
-  }
-  for (const node of payload.nodes) {
-    if (node.type !== 'episode' || !folded.has(node.id)) continue
-    for (const sceneId of scenesByEpisode.get(node.id) ?? []) {
-      hidden.add(sceneId)
-      for (const shotId of shotsByScene.get(sceneId) ?? []) hidden.add(shotId)
-    }
-  }
-  for (const node of payload.nodes) {
-    if (node.type !== 'scene' || !folded.has(node.id)) continue
-    for (const shotId of shotsByScene.get(node.id) ?? []) hidden.add(shotId)
-  }
-
-  const nodes = payload.nodes.filter((node) => !hidden.has(node.id))
-  const visible = new Set(nodes.map((node) => node.id))
-  const edges = payload.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target))
-
-  const badges = new Map<string, number>()
-  for (const node of nodes) {
-    if (node.type === 'episode') {
-      const scenes = scenesByEpisode.get(node.id) ?? []
-      const count = scenes.filter((id) => hidden.has(id)).length
-      if (count > 0) badges.set(node.id, count)
-    } else if (node.type === 'scene') {
-      const shots = shotsByScene.get(node.id) ?? []
-      const count = shots.filter((id) => hidden.has(id)).length
-      if (count > 0) badges.set(node.id, count)
-    }
-  }
-
-  return { nodes, edges, badges }
-}
-
 export function nodeRadius(node: GraphNode): number {
   const importance = Number(node.attrs?.importance)
   if (Number.isFinite(importance)) return 7 + Math.max(0, Math.min(5, importance)) * 1.6
@@ -113,6 +40,7 @@ export const NODE_COLORS: Record<string, string> = {
   alias: '#5b8fb9',
   fact: '#b08b2e',
   knowledge: '#6f8f4e',
+  state_change: '#a8894a',
   timeline: '#7a7f8c',
   plotline: '#b45d7a',
   theme: '#9c6b3f',
@@ -179,4 +107,29 @@ export function hitTestEdgeAt(
     if (distance <= threshold && (!best || distance < best.distance)) best = { edge, distance }
   }
   return best?.edge ?? null
+}
+
+/** Walk the graph in both directions, even for directed relationships. */
+export function neighborhood(center: string, hops: number, edges: GraphEdge[]): Set<string> {
+  const neighbors = new Map<string, string[]>()
+  for (const { source, target } of edges) {
+    if (!neighbors.has(source)) neighbors.set(source, [])
+    if (!neighbors.has(target)) neighbors.set(target, [])
+    neighbors.get(source)!.push(target)
+    neighbors.get(target)!.push(source)
+  }
+  const seen = new Set([center])
+  let frontier = [center]
+  for (let step = 0; step < hops && frontier.length; step += 1) {
+    const next: string[] = []
+    for (const id of frontier) {
+      for (const neighbor of neighbors.get(id) ?? []) {
+        if (seen.has(neighbor)) continue
+        seen.add(neighbor)
+        next.push(neighbor)
+      }
+    }
+    frontier = next
+  }
+  return seen
 }

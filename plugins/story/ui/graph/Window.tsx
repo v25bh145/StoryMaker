@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
-import { GraphApp } from './App'
+import { GraphApp, type GraphLocation, type RawMatch } from './App'
+import { type GraphPayload } from './model'
+import { RecordMenu, RecordsPage, menuAt, type ListMenu, type NodeTarget } from './Records'
+import { nodeLabel, NODE_TYPES } from '../copy'
 import { Review } from '../panels'
 import { RawData } from './RawData'
 import './window.css'
 
-type Page = 'overview' | 'graph' | 'beats' | 'arrange' | 'world' | 'review' | 'tasks' | 'raw'
+type Page = 'overview' | 'graph' | 'beat' | 'arrange' | 'world_rule' | 'review' | 'tasks' | 'raw' | `records:${string}`
 
 interface Stats {
-  meta: { title?: string; kind?: string; language?: string; targetForm?: string | null; schemaVersion?: number }
+  meta: { title?: string }
   times: { recordCreated?: string; recordUpdated?: string; fileMtime?: string }
   counts: Record<string, number>
   review: { total?: number; bySeverity?: Record<string, number>; byIssue?: Record<string, number> }
@@ -26,85 +29,144 @@ const COUNT_LABELS: Array<[string, string]> = [
   ['drafts', '草稿'], ['episodes', '章节'], ['scenes', '场'], ['shots', '镜头'],
 ]
 
-const NAV: Array<{ id: Page; label: string; section?: string }> = [
-  { id: 'overview', label: '概览' },
-  { id: 'graph', label: '图谱' },
-  { id: 'beats', label: '拍', section: '列表' },
-  { id: 'arrange', label: '编排' },
-  { id: 'world', label: '世界观' },
-  { id: 'review', label: '审阅' },
-  { id: 'tasks', label: '任务' },
-  { id: 'raw', label: '原始数据', section: '数据' },
+const SECTIONS = [
+  { label: '', items: [['graph', '全图'], ['overview', '概览']] },
+  { label: '内容', items: [['beat', '拍'], ['arrange', '编排'], ['world_rule', '世界观']] },
+  { label: '工作流', items: [['review', '审阅'], ['tasks', '任务'], ['raw', '原始数据']] },
+] as const
+const RECORD_SECTIONS = [
+  ['entity', 'relation', 'alias', 'timeline', 'plotline', 'theme'],
+  ['fact', 'knowledge', 'state_change', 'foreshadow'],
+  ['draft', 'episode', 'scene', 'shot'],
 ]
+const ROW_SOURCE = [
+  ['draft', 'T3_5_draft', 'id'], ['episode', 'T3_1_episode', 'no'], ['scene', 'T3_2_scene', 'ordinal'],
+  ['beat', 'T2_1_beat', 'ordinal'], ['timeline', 'T1_1_timeline', 'id'], ['plotline', 'T1_9_plotline', 'id'],
+  ['beatPlotline', 'T2_11_beat_plotline', 'beat_id'], ['beatEntity', 'T2_2_beat_entity', 'beat_id'],
+  ['world', 'T1_8_world_rule', 'id'], ['shot', 'T3_4_shot', 'ordinal'],
+] as const
+
+const PAGE_ROWS: Partial<Record<Page, readonly string[]>> = {
+  beat: ['beat', 'timeline', 'plotline', 'beatPlotline', 'beatEntity'],
+  arrange: ['draft', 'episode', 'scene', 'shot'],
+  world_rule: ['world'],
+  tasks: ['draft'],
+}
+
+async function allRows(dbPath: string, table: string, order: string) {
+  const rows: Row[] = []
+  const limit = 500
+  for (let offset = 0; ; offset += limit) {
+    const batch = await call<{ rows: Row[]; total: number }>('story.rows', { path: dbPath, table, order, limit, offset }, 30_000)
+    rows.push(...batch.rows)
+    if (offset + batch.rows.length >= batch.total || batch.rows.length === 0) return rows
+  }
+}
+
+function targetLocation(target?: NodeTarget | null): GraphLocation | null {
+  return target?.type && target.id != null ? { id: `${target.type}:${target.id}` } : null
+}
 
 function text(value: unknown): string {
   if (value === null || value === undefined || value === '') return ''
   return String(value)
 }
 
-export function GraphWindow({ dbPath, initialTitle }: { dbPath: string; initialTitle?: string }): React.ReactElement {
+export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTarget }) {
   const [page, setPage] = useState<Page>('graph')
-  const [title, setTitle] = useState(initialTitle || '')
+  const [location, setLocation] = useState<GraphLocation | null>(() => targetLocation(focus))
   const [stats, setStats] = useState<Stats | null>(null)
+  const [data, setData] = useState<GraphPayload | null>(null)
   const [rows, setRows] = useState<Record<string, Row[]>>({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  const [focusedIds, setFocusedIds] = useState<Set<string>>(() => new Set())
+  const [pageLoading, setPageLoading] = useState(false)
+  const [pageError, setPageError] = useState('')
   const [rawDirty, setRawDirty] = useState(false)
+  const dirtyRef = useRef(false)
+  const requestRef = useRef(0)
+  const [rawMatch, setRawMatch] = useState<RawMatch>()
+  const filename = dbPath.split(/[\\/]/).pop() || dbPath
 
   const load = useCallback(async () => {
+    const request = ++requestRef.current
     setLoading(true)
     setError('')
     try {
-      await call('story.service.ensure', {}, 20_000)
-      const [statsPayload, draft, episode, scene, beat, timeline, plotline, beatPlotline, beatEntity, world] = await Promise.all([
-        call<Stats>('story.stats', { path: dbPath }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T3_5_draft', limit: 200, order: 'id', dir: 'asc' }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T3_1_episode', limit: 500, order: 'no', dir: 'asc' }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T3_2_scene', limit: 500, order: 'ordinal', dir: 'asc' }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T2_1_beat', limit: 500, order: 'ordinal', dir: 'asc' }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T1_1_timeline', limit: 200, order: 'id', dir: 'asc' }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T1_9_plotline', limit: 200, order: 'id', dir: 'asc' }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T2_11_beat_plotline', limit: 500, order: 'beat_id', dir: 'asc' }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T2_2_beat_entity', limit: 500, order: 'beat_id', dir: 'asc' }, 30_000),
-        call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T1_8_world_rule', limit: 500, order: 'id', dir: 'asc' }, 30_000),
-      ])
-      setStats(statsPayload)
-      setTitle((previous) => statsPayload.meta?.title || previous)
-      setRows({ draft: draft.rows, episode: episode.rows, scene: scene.rows, beat: beat.rows, timeline: timeline.rows, plotline: plotline.rows, beatPlotline: beatPlotline.rows, beatEntity: beatEntity.rows, world: world.rows })
+      const graph = await call<GraphPayload>('story.graph', { path: dbPath }, 60_000)
+      if (request === requestRef.current) setData(graph)
     } catch (cause) {
-      setError(`${codeOf(cause)}：${messageOf(cause)}`)
+      if (request === requestRef.current) setError(`${codeOf(cause)}：${messageOf(cause)}`)
     } finally {
-      setLoading(false)
+      if (request === requestRef.current) setLoading(false)
     }
   }, [dbPath])
 
+  useEffect(() => {
+    const keys = PAGE_ROWS[page]
+    setPageError('')
+    setPageLoading(Boolean(data && (keys || page === 'overview')))
+    if (!data || (!keys && page !== 'overview')) return
+
+    let cancelled = false
+    const loadPage = async () => {
+      try {
+        if (page === 'overview') {
+          const summary = await call<Stats>('story.stats', { path: dbPath }, 30_000)
+          if (!cancelled) setStats(summary)
+          return
+        }
+        const entries = await Promise.all(ROW_SOURCE.filter(([key]) => keys?.includes(key)).map(async ([key, table, order]) => {
+          if (key === 'shot' && !data.counts.byType.shot) return [key, []] as const
+          return [key, await allRows(dbPath, table, order)] as const
+        }))
+        if (!cancelled) setRows((previous) => ({ ...previous, ...Object.fromEntries(entries) }))
+      } catch (cause) {
+        if (!cancelled) setPageError(messageOf(cause))
+      } finally {
+        if (!cancelled) setPageLoading(false)
+      }
+    }
+    void loadPage()
+    return () => { cancelled = true }
+  }, [data, dbPath, page])
+
+  const canLeaveRaw = () => !dirtyRef.current || window.confirm('原始数据有未保存修改，切换会丢弃。继续？')
+  const navigate = (next: Page) => {
+    if (next !== 'raw' && !canLeaveRaw()) return
+    if (next === 'raw') setRawMatch(undefined)
+    setPage(next)
+  }
+  const locate = (target: NodeTarget) => {
+    if (!canLeaveRaw()) return
+    setPage('graph')
+    setLocation(targetLocation(target))
+  }
+
   useEffect(() => { void load() }, [load])
   useEffect(() => {
-    const onFocus = (event: Event) => setFocusedIds(new Set((event as CustomEvent<string[]>).detail ?? []))
-    window.addEventListener('story:graph-focus', onFocus)
-    return () => window.removeEventListener('story:graph-focus', onFocus)
-  }, [])
-  useEffect(() => {
-    const off = sdk.onEvent('story.dbChanged', (payload) => {
-      const changed = payload as { dbPath?: string } | null
-      if (changed?.dbPath === dbPath) void load()
+    document.title = filename
+    const offChanged = sdk.onEvent('story.dbChanged', (payload) => {
+      if ((payload as { dbPath?: string })?.dbPath === dbPath) void load()
     })
-    return off
-  }, [dbPath, load])
+    const offFocus = sdk.onEvent('story.focus', (payload) => { if (payload) locate(payload as NodeTarget) })
+    const offRefresh = sdk.onEvent('story.refresh', () => { void load() })
+    return () => { offChanged(); offFocus(); offRefresh() }
+  }, [dbPath, filename, load])
 
-  useEffect(() => {
-    const onDirty = (event: Event) => setRawDirty(Boolean((event as CustomEvent).detail))
-    window.addEventListener('story-raw-dirty', onDirty)
-    return () => window.removeEventListener('story-raw-dirty', onDirty)
+  const onDirty = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty
+    setRawDirty(dirty)
   }, [])
+  useEffect(() => {
+    sdk.setTitle(rawDirty ? `${filename} •` : filename)
+  }, [filename, rawDirty])
 
-  useEffect(() => { document.title = title ? `${title} · 故事图谱` : '故事图谱' }, [title])
-
-  const navigate = (next: Page) => {
-    if (page === 'raw' && rawDirty && next !== 'raw' && !window.confirm('原始数据有未保存修改，切换会丢弃。继续？')) return
-    setPage(next)
-    if (next === 'raw') setError('')
+  const open = (target: NodeTarget) => {
+    void call('story.openDetail', { path: dbPath, ...target }).catch((cause) => setError(messageOf(cause)))
+  }
+  const create = (type: string, initial?: Row) => {
+    void call('story.openDetail', { path: dbPath, type, draft: true, initial }).catch((cause) => setError(messageOf(cause)))
   }
 
   const rebuildFromSource = async () => {
@@ -121,38 +183,38 @@ export function GraphWindow({ dbPath, initialTitle }: { dbPath: string; initialT
     }
   }
 
+  const navButton = (id: Page, label: string) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>
+  const listType = page.startsWith('records:') ? page.slice('records:'.length) : null
   return (
     <div className="story-window">
-      <aside className="story-sidebar">
-        <header>
-          <p className="eyebrow">故事图谱</p>
-          <h1>{title || '未命名故事'}</h1>
-          <p className="story-path" title={dbPath}>{dbPath.split('/').pop()}</p>
-          {stats?.meta?.schemaVersion != null && <p className="story-schema">schema v{stats.meta.schemaVersion}{stats.meta.kind ? ` · ${stats.meta.kind}` : ''}</p>}
-        </header>
-        <nav>
-          {NAV.map((item) => (
-            <div key={item.id}>
-              {item.section && <p className="nav-section">{item.section}</p>}
-              <button className={page === item.id ? 'active' : ''} onClick={() => navigate(item.id)}>{item.label}</button>
-            </div>
-          ))}
-        </nav>
-        <footer><button onClick={() => void load()} disabled={loading}>{loading ? '刷新中…' : '刷新数据'}</button></footer>
-      </aside>
-
-      <main className="story-main">
-        {error && <div className="banner error">{error}</div>}
-        {page !== 'graph' && page !== 'raw' && loading && <p className="page-loading">正在读取…</p>}
-        {page === 'overview' && <Overview stats={stats} onJump={(target) => navigate(target)} />}
-        <div className="graph-host" hidden={page !== 'graph'}><GraphApp /></div>
-        {page === 'beats' && <BeatsPage rows={rows} dbPath={dbPath} focused={focusedIds} />}
-        {page === 'arrange' && <ArrangePage dbPath={dbPath} rows={rows} focused={focusedIds} />}
-        {page === 'world' && <WorldPage rows={rows} dbPath={dbPath} focused={focusedIds} />}
-        {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => void call('story.openDetail', { path: dbPath, type: row.source === 'entity' ? 'entity' : row.source === 'beat' ? 'beat' : 'foreshadow', id: row.target_id }).catch(() => undefined)} onRebuild={() => void rebuildFromSource()} />}
-        {page === 'tasks' && <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} />}
-        {page === 'raw' && <RawData dbPath={dbPath} />}
-      </main>
+      <header className="story-file"><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? '正在读取…' : '刷新'}</button></header>
+      <div className="story-workspace">
+        <aside className="story-sidebar">
+          <nav aria-label="故事页面">
+            {SECTIONS.slice(0, 2).map((section) => <div key={section.label}>{section.label && <p className="nav-section">{section.label}</p>}{section.items.map(([id, label]) => navButton(id, label))}</div>)}
+            <details open>
+              <summary>节点列表</summary>
+              {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => navButton(`records:${type}`, nodeLabel(type)))}</div>)}
+            </details>
+            {SECTIONS.slice(2).map((section) => <div key={section.label}><p className="nav-section">{section.label}</p>{section.items.map(([id, label]) => navButton(id, label))}</div>)}
+          </nav>
+        </aside>
+        <main className="story-main">
+          {(error || pageError) && <div className="banner error">{error || pageError}</div>}
+          {pageLoading && page !== 'overview' && <p className="page-loading" role="status">正在读取记录…</p>}
+          {page === 'overview' && !pageError && <Overview stats={stats} onJump={navigate} />}
+          <div className="graph-host" hidden={page !== 'graph'}>
+            <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => { setRawMatch(match); setPage('raw') }} />
+          </div>
+          {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} />}
+          {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} />}
+          {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} />}
+          {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} />}
+          {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => open({ type: row.source === 'entity' ? 'entity' : row.source === 'beat' ? 'beat' : 'foreshadow', id: row.target_id })} onRebuild={() => void rebuildFromSource()} />}
+          {page === 'tasks' && <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} />}
+          {page === 'raw' && <RawData dbPath={dbPath} initialMatch={rawMatch} onDirty={onDirty} />}
+        </main>
+      </div>
     </div>
   )
 }
@@ -162,20 +224,15 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
   return (
     <div className="overview">
       <header className="page-head">
-        <div><p className="eyebrow">概览</p><h2>{stats.meta.title || '未命名故事'}</h2></div>
-        <div className="meta-pills">
-          <span>{stats.meta.kind || 'kind 未知'}</span><span>{stats.meta.language || '语言未知'}</span>
-          <span>schema v{stats.meta.schemaVersion}</span>
-        </div>
+        <h2>{stats.meta.title || '概览'}</h2>
       </header>
       <section className="stat-grid">
         {COUNT_LABELS.map(([key, label]) => (
           <button key={key} onClick={() => {
-            if (key === 'beats') return onJump('beats')
-            if (key === 'worldRules') return onJump('world')
+            if (key === 'beats') return onJump('beat')
+            if (key === 'worldRules') return onJump('world_rule')
             const type = { entities: 'entity', relations: 'relation', aliases: 'alias', facts: 'fact', knowledge: 'knowledge', stateChanges: 'state_change', foreshadows: 'foreshadow', openForeshadows: 'foreshadow', timelines: 'timeline', plotlines: 'plotline', themes: 'theme', drafts: 'draft', episodes: 'episode', scenes: 'scene', shots: 'shot' }[key]
-            onJump('graph')
-            if (type) window.dispatchEvent(new CustomEvent('story-graph-type', { detail: type }))
+            if (type) onJump(`records:${type}`)
           }} className="stat">
             <b>{stats.counts[key] ?? 0}</b><span>{label}</span>
           </button>
@@ -205,10 +262,10 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
   )
 }
 
-function BeatsPage({ rows, dbPath, focused }: { rows: Record<string, Row[]>; dbPath: string; focused: Set<string> }) {
+function BeatsPage({ rows, onOpen, onLocate }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
-  const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null)
+  const [menu, setMenu] = useState<ListMenu | null>(null)
   const timeline = new Map((rows.timeline ?? []).map((row) => [row.id, text(row.name)]))
   const plotline = new Map((rows.plotline ?? []).map((row) => [row.id, text(row.name)]))
   const plots = useMemo(() => {
@@ -231,9 +288,9 @@ function BeatsPage({ rows, dbPath, focused }: { rows: Record<string, Row[]>; dbP
   const tensions = beats.map((row) => Number(row.tension) || 0)
 
   return (
-    <div className="list-page">
+    <div className="list-page" onClick={() => { if (menu) setMenu(null) }} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
       <header className="page-head">
-        <div><p className="eyebrow">列表</p><h2>拍 <small>{beats.length}</small></h2></div>
+        <div><h2>拍 <small>{beats.length}</small></h2></div>
         <div className="list-tools">
           <input placeholder="搜索标题" value={query} onChange={(event) => setQuery(event.target.value)} />
           <select value={filter} onChange={(event) => setFilter(event.target.value)}>
@@ -247,7 +304,7 @@ function BeatsPage({ rows, dbPath, focused }: { rows: Record<string, Row[]>; dbP
           <thead><tr><th>#</th><th>标题</th><th>时间线</th><th>情节线</th><th>情绪</th><th>张力</th><th>出场</th><th>功能</th><th>价值</th></tr></thead>
           <tbody>
             {beats.map((row, index) => (
-              <tr key={String(row.id)} className={focused.has(`beat:${row.id}`) ? 'focused' : ''} onContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, row }) }} onDoubleClick={() => void call('story.openDetail', { path: dbPath, type: 'beat', id: row.id }).catch(() => undefined)}>
+              <tr key={String(row.id)} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'beat', id: Number(row.id) })) }} onDoubleClick={() => onOpen({ type: 'beat', id: Number(row.id) })}>
                 <td className="num">{text(row.ordinal)}</td>
                 <td><b>{text(row.title)}</b><small>{text(row.story_time_text)}</small></td>
                 <td>{timeline.get(row.timeline_id) ?? '—'}</td>
@@ -262,14 +319,7 @@ function BeatsPage({ rows, dbPath, focused }: { rows: Record<string, Row[]>; dbP
           </tbody>
         </table>
       </div>
-      {menu && (
-        <div className="list-menu" style={{ left: menu.x, top: menu.y }} onClick={() => setMenu(null)}>
-          <button onClick={() => void call('story.openDetail', { path: dbPath, type: 'beat', id: menu.row.id }).catch(() => undefined)}>打开详情</button>
-          <button onClick={() => void call('story.openGraph', { path: dbPath, focus: { type: 'beat', id: menu.row.id } }).catch(() => undefined)}>在图谱中查看</button>
-          <button onClick={() => window.dispatchEvent(new CustomEvent('story:list-focus', { detail: `beat:${menu.row.id}` }))}>设为聚焦</button>
-          <button onClick={() => void navigator.clipboard.writeText(String(menu.row.id)).catch(() => undefined)}>复制 ID</button>
-        </div>
-      )}
+      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} />}
     </div>
   )
 }
@@ -284,103 +334,85 @@ function Spark({ value, max, kind }: { value: number; max: number; kind: 'emotio
   return <svg className="spark" width={width} height={height}><line x1={zero} y1={2} x2={zero} y2={height - 2} stroke="#d8dde8" /><line x1={x} y1={center - 5} x2={x} y2={center + 5} stroke={color} strokeWidth={2} /></svg>
 }
 
-function ArrangePage({ dbPath, rows, focused }: { dbPath: string; rows: Record<string, Row[]>; focused: Set<string> }) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
-  const [menu, setMenu] = useState<{ x: number; y: number; type: string; initial: Record<string, unknown>; id?: number } | null>(null)
-  const [expandedShots, setExpandedShots] = useState<Set<string>>(() => new Set())
-  const [shotRows, setShotRows] = useState<Row[]>([])
-  const loadedScenes = useRef<Set<string>>(new Set())
-  const loadShots = useCallback(async (sceneKey: string) => {
-    if (loadedScenes.current.has(sceneKey)) return
-    loadedScenes.current.add(sceneKey)
-    const sceneId = sceneKey.replace(/^s/, '')
-    try {
-      const result = await call<{ rows: Row[] }>('story.rows', { path: dbPath, table: 'T3_4_shot', limit: 500, order: 'ordinal', dir: 'asc', filters: [{ column: 'scene_id', op: 'eq', value: Number(sceneId) }] }, 20_000)
-      setShotRows((previous) => [...previous.filter((row) => String(row.scene_id) !== sceneId), ...result.rows])
-    } catch (cause) {
-      setMenu(null)
-      console.warn('load shots failed', cause)
+const ARRANGE_TYPES = ['draft', 'episode', 'scene', 'shot']
+const PARENT_FIELDS = ['draft_id', 'episode_id', 'scene_id']
+const DEFAULT_COLLAPSED = new Set(['scene'])
+
+function ArrangePage({ rows, onOpen, onLocate, onCreate }: {
+  rows: Record<string, Row[]>
+  onOpen: (target: NodeTarget) => void
+  onLocate: (target: NodeTarget) => void
+  onCreate: (type: string, initial?: Row) => void
+}) {
+  const [collapsed, setCollapsed] = useState(() => new Set(DEFAULT_COLLAPSED))
+  const [menu, setMenu] = useState<ListMenu | null>(null)
+  const children = useMemo(() => PARENT_FIELDS.map((field, index) => {
+    const groups = new Map<unknown, Row[]>()
+    for (const row of rows[ARRANGE_TYPES[index + 1]!] ?? []) {
+      const parent = row[field]
+      if (!groups.has(parent)) groups.set(parent, [])
+      groups.get(parent)!.push(row)
     }
-  }, [dbPath])
-  const scenes = new Map((rows.scene ?? []).map((row) => [String(row.id), row]))
-  const shots = new Map<string, Row[]>()
-  for (const shot of [...(rows.shot ?? []), ...shotRows]) {
-    const key = String(shot.scene_id)
-    shots.set(key, [...(shots.get(key) ?? []), shot])
-  }
-  const episodeRows = new Map((rows.episode ?? []).map((row) => [String(row.id), row]))
-  const episodes = new Map<string, Row[]>()
-  for (const scene of rows.scene ?? []) {
-    const key = String(scene.episode_id)
-    episodes.set(key, [...(episodes.get(key) ?? []), scene])
-  }
-  const drafts = new Map<string, Row[]>()
-  for (const episode of rows.episode ?? []) {
-    const key = String(episode.draft_id)
-    drafts.set(key, [...(drafts.get(key) ?? []), episode])
-  }
-  const toggle = (key: string, target: 'scene' | 'shots') => {
-    if (target === 'shots') {
-      setExpandedShots((previous) => {
-        const next = new Set(previous)
-        if (next.has(key)) next.delete(key)
-        else { next.add(key); void loadShots(key) }
-        return next
-      })
-    } else {
-      setCollapsed((previous) => { const next = new Set(previous); if (next.has(key)) next.delete(key); else next.add(key); return next })
-    }
-  }
-  return (
-    <div className="list-page">
-      <header className="page-head"><div><p className="eyebrow">列表</p><h2>编排</h2></div><div className="list-tools"><button onClick={() => { setCollapsed(new Set()); setExpandedShots(new Set()) }}>展开全部</button><button onClick={() => { setCollapsed(new Set([...(rows.draft ?? []).map((d) => `d${d.id}`), ...(rows.episode ?? []).map((e) => `e${e.id}`)])); setExpandedShots(new Set()) }}>折叠全部</button></div></header>
-      <div className="tree" onClick={() => setMenu(null)}>
-        {(rows.draft ?? []).map((draft) => (
-          <div key={String(draft.id)} className="tree-draft">
-            <button className={`tree-row draft${focused.has(`draft:${draft.id}`) ? ' focused' : ''}`} onClick={() => toggle(`d${draft.id}`, 'scene')} onContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, type: 'draft', id: Number(draft.id), initial: {} }) }}><span>{collapsed.has(`d${draft.id}`) ? '▸' : '▾'}</span><b>{text(draft.title)}</b><small>{drafts.get(String(draft.id))?.length ?? 0} 章 · {text(draft.word_count)} 字</small></button>
-            {!collapsed.has(`d${draft.id}`) && (drafts.get(String(draft.id)) ?? []).map((episode) => (
-              <div key={String(episode.id)} className="tree-episode">
-                <button className={`tree-row episode${focused.has(`episode:${episode.id}`) ? ' focused' : ''}`} onClick={() => toggle(`e${episode.id}`, 'scene')} onContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, type: 'episode', id: Number(episode.id), initial: { episode_id: Number(episode.id) } }) }}><span>{collapsed.has(`e${episode.id}`) ? '▸' : '▾'}</span>第 {text(episode.no)} 章 {text(episode.title)}<small>{episodes.get(String(episode.id))?.length ?? 0} 场</small></button>
-                {!collapsed.has(`e${episode.id}`) && (episodes.get(String(episode.id)) ?? []).map((scene) => (
-                  <div key={String(scene.id)} className="tree-scene">
-                    <button className={`tree-row scene${focused.has(`scene:${scene.id}`) ? ' focused' : ''}`} onClick={() => toggle(`s${scene.id}`, 'shots')} onContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, type: 'scene', id: Number(scene.id), initial: { episode_id: Number(scene.episode_id) } }) }}><span>{expandedShots.has(`s${scene.id}`) ? '▾' : '▸'}</span>{text(scene.slugline) || `第 ${text(scene.ordinal)} 场`}<small>{(shots.get(String(scene.id)) ?? []).length} 镜 · {text(scene.duration_sec)}s</small></button>
-                    {expandedShots.has(`s${scene.id}`) && (shots.get(String(scene.id)) ?? []).map((shot) => (
-                      <div key={String(shot.id)} className={`tree-row shot${focused.has(`shot:${shot.id}`) ? ' focused' : ''}`}>{text(shot.ordinal)} · {text(shot.shot_size)} · {text(shot.start_ms)}–{text(shot.end_ms)}ms · {text(shot.time_ms)}ms · {text(shot.camera_mov)}/{text(shot.camera_angle)}</div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        ))}
+    return groups
+  }), [rows])
+
+  const drawRows = (list: Row[], depth: number) => list.map((row) => {
+    const type = ARRANGE_TYPES[depth]!
+    const id = Number(row.id)
+    const key = `${type}:${id}`
+    const nested = children[depth]?.get(row.id) ?? []
+    const folded = collapsed.has(key) !== collapsed.has(type)
+    const target = { type, id }
+    const label = type === 'draft' ? text(row.title) : type === 'episode' ? `第 ${text(row.no)} 章 ${text(row.title)}`
+      : type === 'scene' ? text(row.slugline) || `第 ${text(row.ordinal)} 场` : `镜头 ${text(row.ordinal)}`
+    const summary = type === 'shot'
+      ? [row.shot_size, row.camera_mov, row.camera_angle, `${text(row.time_ms)} ms`].filter(Boolean).join(' · ')
+      : `${nested.length} ${['章', '场', '镜'][depth]}`
+    return <div key={key}>
+      <div className={`tree-row ${type}`} style={{ paddingLeft: 8 + depth * 18 }}
+        onDoubleClick={() => onOpen(target)} onContextMenu={(event) => setMenu(menuAt(event, target))}>
+        {nested.length > 0 ? <button className={`chevron${folded ? '' : ' open'}`} aria-label={folded ? `展开 ${label}` : `折叠 ${label}`} aria-expanded={!folded}
+          onDoubleClick={(event) => event.stopPropagation()} onClick={() => setCollapsed((previous) => {
+            const next = new Set(previous)
+            if (next.has(key)) next.delete(key)
+            else next.add(key)
+            return next
+          })} /> : <span className="chevron leaf" aria-hidden="true" />}
+        <button className="tree-title" onClick={(event) => { if (event.detail === 0) onOpen(target) }}>{label}</button>
+        <small>{summary}</small>
       </div>
-      {menu && <div className="list-menu" style={{ left: menu.x, top: menu.y }}><button onClick={() => { const target = menu; setMenu(null); void call('story.openDetail', { path: dbPath, type: target.type, id: target.id }).catch(() => undefined) }}>打开详情</button>
-        <button onClick={() => { const target = menu; setMenu(null); window.dispatchEvent(new CustomEvent('story:list-focus', { detail: `${target.type}:${target.id}` })) }}>设为聚焦</button>{(menu.type === 'draft' || menu.type === 'episode' || menu.type === 'scene') && <button onClick={() => { const target = menu; setMenu(null); const child = target.type === 'draft' ? 'episode' : target.type === 'episode' ? 'scene' : 'shot'; const initial = target.type === 'draft' ? { draft_id: target.id } : target.type === 'episode' ? { episode_id: target.id } : { scene_id: target.id }; void call('story.openDetail', { path: dbPath, type: child, draft: true, initial }).catch(() => undefined) }}>新增{menu.type === 'draft' ? '章节' : menu.type === 'episode' ? '场' : '镜头'}</button>}</div>}
-      <p className="muted">右键草稿/章节/场可打开详情或新增下级。</p>
-      <span className="hidden-count">{episodeRows.size}</span>
+      {!folded && nested.length > 0 && drawRows(nested, depth + 1)}
+    </div>
+  })
+
+  const childIndex = menu ? ARRANGE_TYPES.indexOf(menu.type) : -1
+  const parentField = PARENT_FIELDS[childIndex]
+  return (
+    <div className="list-page" onClick={() => { if (menu) setMenu(null) }} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
+      <header className="page-head"><h2>编排</h2><div className="list-tools">
+        <button onClick={() => setCollapsed(new Set())}>展开全部</button>
+        <button onClick={() => setCollapsed(new Set(ARRANGE_TYPES))}>折叠全部</button>
+      </div></header>
+      <div className="tree">{drawRows(rows.draft ?? [], 0)}{!rows.draft?.length && <p className="muted">暂无草稿</p>}</div>
+      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate}
+        onCreate={parentField ? () => onCreate(ARRANGE_TYPES[childIndex + 1]!, { [parentField]: menu.id }) : undefined} />}
     </div>
   )
 }
 
-function WorldPage({ rows, dbPath, focused }: { rows: Record<string, Row[]>; dbPath: string; focused: Set<string> }) {
+function WorldPage({ rows, onOpen, onLocate }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
-  const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null)
+  const [menu, setMenu] = useState<ListMenu | null>(null)
   const list = (rows.world ?? []).filter((row) => (!kind || row.kind === kind) && (!query || text(row.name).includes(query)))
   const kinds = [...new Set((rows.world ?? []).map((row) => text(row.kind)).filter(Boolean))]
   return (
-    <div className="list-page">
-      <header className="page-head"><div><p className="eyebrow">列表</p><h2>世界观 <small>{list.length}</small></h2></div><div className="list-tools"><input placeholder="搜索名称" value={query} onChange={(event) => setQuery(event.target.value)} /><select value={kind} onChange={(event) => setKind(event.target.value)}><option value="">全部类型</option>{kinds.map((item) => <option key={item} value={item}>{item}</option>)}</select></div></header>
+    <div className="list-page" onClick={() => { if (menu) setMenu(null) }} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
+      <header className="page-head"><div><h2>世界观 <small>{list.length}</small></h2></div><div className="list-tools"><input placeholder="搜索名称" value={query} onChange={(event) => setQuery(event.target.value)} /><select value={kind} onChange={(event) => setKind(event.target.value)}><option value="">全部类型</option>{kinds.map((item) => <option key={item} value={item}>{item}</option>)}</select></div></header>
       <div className="table-wrap"><table className="story-table"><thead><tr><th>类型</th><th>名称</th><th>陈述</th><th>代价</th><th>限制</th></tr></thead><tbody>
-        {list.map((row) => <tr key={String(row.id)} className={focused.has(`world_rule:${row.id}`) ? 'focused' : ''} onDoubleClick={() => void call('story.openDetail', { path: dbPath, type: 'world_rule', id: row.id }).catch(() => undefined)} onContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, row }) }}><td>{text(row.kind)}</td><td><b>{text(row.name)}</b></td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
+        {list.map((row) => <tr key={String(row.id)} onDoubleClick={() => onOpen({ type: 'world_rule', id: Number(row.id) })} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'world_rule', id: Number(row.id) })) }}><td>{text(row.kind)}</td><td><b>{text(row.name)}</b></td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
       </tbody></table></div>
-      {menu && <div className="list-menu" style={{ left: menu.x, top: menu.y }} onClick={() => setMenu(null)}>
-        <button onClick={() => void call('story.openDetail', { path: dbPath, type: 'world_rule', id: menu.row.id }).catch(() => undefined)}>打开详情</button>
-        <button onClick={() => void call('story.openGraph', { path: dbPath, focus: { type: 'world_rule', id: menu.row.id } }).catch(() => undefined)}>在图谱中查看</button>
-        <button onClick={() => window.dispatchEvent(new CustomEvent('story:list-focus', { detail: `world_rule:${menu.row.id}` }))}>设为聚焦</button>
-        <button onClick={() => void navigator.clipboard?.writeText(String(menu.row.name ?? ''))}>复制名称</button>
-        <button onClick={() => void navigator.clipboard?.writeText(String(menu.row.id ?? ''))}>复制 ID</button>
-      </div>}
+      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} />}
     </div>
   )
 }
@@ -421,7 +453,7 @@ function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
   }
   return (
     <div className="tasks-page">
-      <header className="page-head"><div><p className="eyebrow">列表</p><h2>任务</h2></div><p className="muted">这里只发起任务；任务列表在任务管理窗口。</p></header>
+      <header className="page-head"><div><h2>任务</h2></div><p className="muted">这里只发起任务；任务列表在任务管理窗口。</p></header>
       <div className="task-form">
         <div className="segmented">{(['arrange', 'render', 'video_add_episode', 'template'] as const).map((item) => <button key={item} className={kind === item ? 'active' : ''} onClick={() => setKind(item)}>{item === 'arrange' ? '编排' : item === 'render' ? '渲染' : item === 'video_add_episode' ? '追加一集' : '抽模板'}</button>)}</div>
         {(kind === 'render' || kind === 'video_add_episode') && <label className="field"><span>草稿</span><select value={draftId} onChange={(event) => setDraftId(event.target.value)}><option value="">选择草稿</option>{drafts.map((draft) => <option key={String(draft.id)} value={String(draft.id)}>{text(draft.title)}</option>)}</select></label>}

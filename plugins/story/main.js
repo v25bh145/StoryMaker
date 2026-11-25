@@ -36,7 +36,7 @@ const FLUSH_MS = 150
 const SSE_RECONNECT_MS = 1_000
 const DETAIL_TYPES = new Set([
   'entity', 'beat', 'relation', 'alias', 'fact', 'knowledge', 'timeline',
-  'plotline', 'theme', 'world_rule', 'foreshadow', 'shot', 'scene', 'episode', 'draft',
+  'plotline', 'theme', 'world_rule', 'state_change', 'foreshadow', 'shot', 'scene', 'episode', 'draft',
 ])
 
 function userDataDir(ctx) {
@@ -488,6 +488,7 @@ module.exports = {
       const focus = payload.focus && typeof payload.focus === 'object' ? payload.focus : null
       const result = await ctx.bus.request('main', 'window.create', {
         typeId: 'story-graph',
+        title: path.basename(dbPath),
         params: { dbPath, focus },
         dedupeKey: `story-graph:${dbPath}`,
       })
@@ -517,9 +518,12 @@ module.exports = {
       const id = payload.id == null ? null : Number(payload.id)
       const draft = payload.draft === true
       if (!draft && (!Number.isInteger(id) || id < 0)) throw storyError('E_INVALID', '缺少节点 id')
-      const key = draft ? 'draft' : String(id)
+      const parentFields = { episode: 'draft_id', scene: 'episode_id', shot: 'scene_id' }
+      const parentId = payload.initial?.[parentFields[type]]
+      const key = draft ? (Number.isInteger(parentId) ? `draft:${parentId}` : 'draft') : String(id)
       const result = await ctx.bus.request('main', 'window.create', {
         typeId: 'story-detail',
+        title: path.basename(dbPath),
         params: { dbPath, type, id: draft ? null : id, draft, ...(payload.initial && typeof payload.initial === 'object' ? { initial: payload.initial } : {}) },
         dedupeKey: `story-detail:${dbPath}:${type}:${key}`,
       })
@@ -576,21 +580,21 @@ module.exports = {
         },
       }),
     )
-    v2('story.mutateRows', async (api, id, payload) => {
+    v2('story.mutateRows', async (api, id, payload, target) => {
       if (!payload.table) throw storyError('E_INVALID', '缺少 table')
       const result = await api.post(
         `/api/projects/${id}/tables/${encodeURIComponent(String(payload.table))}/mutate`,
         payload.body ?? payload,
       )
-      broadcastDbChanged(payload.path, [payload.table])
+      broadcastDbChanged(target, [payload.table])
       return result
     })
     v2('story.tableDeletePlan', (api, id, payload) =>
       api.get(`/api/projects/${id}/tables/${encodeURIComponent(String(payload.table || ''))}/${encodeURIComponent(String(payload.pk || ''))}/delete-plan`),
     )
-    v2('story.deleteTableRow', async (api, id, payload) => {
+    v2('story.deleteTableRow', async (api, id, payload, target) => {
       const result = await api.del(`/api/projects/${id}/tables/${encodeURIComponent(String(payload.table || ''))}/${encodeURIComponent(String(payload.pk || ''))}`, payload.body ?? { actions: [] })
-      broadcastDbChanged(payload.path, [payload.table])
+      broadcastDbChanged(target, [payload.table])
       return result
     })
     v2('story.graph', (api, id, payload) =>
@@ -608,6 +612,7 @@ module.exports = {
           scope: payload.scope,
           types: Array.isArray(payload.types) ? payload.types.join(',') : payload.types,
           limit: payload.limit,
+          all: payload.all ? 1 : undefined,
         },
       }),
     )

@@ -9,27 +9,12 @@ export interface Viewport {
 export interface RenderHighlights {
   selected?: Set<string>
   focus?: Set<string>
-  search?: Set<string>
 }
 
 export interface RendererData {
   nodes: GraphNode[]
   edges: GraphEdge[]
   positions: Record<string, { x: number; y: number }>
-  badges: Map<string, number>
-}
-
-export interface GraphRenderer {
-  init(canvas: HTMLCanvasElement): void
-  setData(data: RendererData): void
-  setViewport(viewport: Viewport): void
-  getViewport(): Viewport
-  render(highlights?: RenderHighlights): void
-  hitTest(screenX: number, screenY: number): GraphNode | null
-  hitTestEdge(screenX: number, screenY: number): GraphEdge | null
-  fit(bounds?: { minX: number; minY: number; maxX: number; maxY: number }): void
-  resize(): void
-  destroy(): void
 }
 
 const EDGE_STYLE: Record<string, { width: number; dash: number[] }> = {
@@ -42,12 +27,13 @@ const EDGE_STYLE: Record<string, { width: number; dash: number[] }> = {
   scene_episode: { width: 1.5, dash: [] },
 }
 
-export class CanvasGraphRenderer implements GraphRenderer {
+export class CanvasGraphRenderer {
   private canvas: HTMLCanvasElement | null = null
   private ctx: CanvasRenderingContext2D | null = null
-  private data: RendererData = { nodes: [], edges: [], positions: {}, badges: new Map() }
+  private data: RendererData = { nodes: [], edges: [], positions: {} }
   private viewport: Viewport = { x: 0, y: 0, k: 1 }
   private highlights: RenderHighlights = {}
+  private hovered: string | null = null
   private width = 0
   private height = 0
   private dpr = 1
@@ -78,7 +64,7 @@ export class CanvasGraphRenderer implements GraphRenderer {
     this.viewport = {
       x: Number.isFinite(viewport.x) ? viewport.x : 0,
       y: Number.isFinite(viewport.y) ? viewport.y : 0,
-      k: Math.min(3.5, Math.max(0.08, Number.isFinite(viewport.k) ? viewport.k : 1)),
+      k: Math.min(3.5, Math.max(0.02, Number.isFinite(viewport.k) ? viewport.k : 1)),
     }
   }
 
@@ -95,7 +81,9 @@ export class CanvasGraphRenderer implements GraphRenderer {
 
   hitTest(screenX: number, screenY: number): GraphNode | null {
     const point = this.toWorld(screenX, screenY)
-    const pad = 8 / this.viewport.k
+    const pad = 5 / this.viewport.k
+    let closest: GraphNode | null = null
+    let distance = Number.POSITIVE_INFINITY
     for (let index = this.data.nodes.length - 1; index >= 0; index -= 1) {
       const node = this.data.nodes[index]!
       const position = this.data.positions[node.id]
@@ -103,9 +91,13 @@ export class CanvasGraphRenderer implements GraphRenderer {
       const radius = nodeRadius(node) + pad
       const dx = point.x - position.x
       const dy = point.y - position.y
-      if (dx * dx + dy * dy <= radius * radius) return node
+      const squared = dx * dx + dy * dy
+      if (squared <= radius * radius && squared < distance) {
+        closest = node
+        distance = squared
+      }
     }
-    return null
+    return closest
   }
 
   hitTestEdge(screenX: number, screenY: number): GraphEdge | null {
@@ -113,40 +105,47 @@ export class CanvasGraphRenderer implements GraphRenderer {
     return hitTestEdgeAt(this.data.edges, this.data.positions, point.x, point.y, 7 / this.viewport.k)
   }
 
-  fit(bounds?: { minX: number; minY: number; maxX: number; maxY: number }): void {
-    const nodes = this.data.nodes
+  fit(center?: string): void {
     let minX = Number.POSITIVE_INFINITY
     let minY = Number.POSITIVE_INFINITY
     let maxX = Number.NEGATIVE_INFINITY
     let maxY = Number.NEGATIVE_INFINITY
-    if (bounds) {
-      minX = bounds.minX
-      minY = bounds.minY
-      maxX = bounds.maxX
-      maxY = bounds.maxY
-    } else {
-      for (const node of nodes) {
-        const position = this.data.positions[node.id]
-        if (!position) continue
-        const radius = nodeRadius(node) + 28
-        minX = Math.min(minX, position.x - radius)
-        minY = Math.min(minY, position.y - radius)
-        maxX = Math.max(maxX, position.x + radius)
-        maxY = Math.max(maxY, position.y + radius)
-      }
+    for (const node of this.data.nodes) {
+      const position = this.data.positions[node.id]
+      if (!position) continue
+      const radius = nodeRadius(node) + 28
+      minX = Math.min(minX, position.x - radius)
+      minY = Math.min(minY, position.y - radius)
+      maxX = Math.max(maxX, position.x + radius)
+      maxY = Math.max(maxY, position.y + radius)
     }
-    if (!Number.isFinite(minX) || !Number.isFinite(minY) || maxX <= minX || maxY <= minY) {
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
       this.viewport = { x: this.width / 2, y: this.height / 2, k: 1 }
       return
     }
-    const padding = 52
+    const anchor = center ? this.data.positions[center] : undefined
+    if (anchor) {
+      const horizontal = Math.max(anchor.x - minX, maxX - anchor.x)
+      const vertical = Math.max(anchor.y - minY, maxY - anchor.y)
+      minX = anchor.x - horizontal
+      maxX = anchor.x + horizontal
+      minY = anchor.y - vertical
+      maxY = anchor.y + vertical
+    }
+    const padding = Math.min(48, this.width * 0.12, this.height * 0.12)
     const k = Math.min((this.width - padding * 2) / (maxX - minX), (this.height - padding * 2) / (maxY - minY), 1.6)
-    const scale = Math.max(0.08, k)
+    const scale = Math.max(0.02, k)
     this.viewport = {
       x: this.width / 2 - ((minX + maxX) / 2) * scale,
       y: this.height / 2 - ((minY + maxY) / 2) * scale,
       k: scale,
     }
+  }
+
+  setHovered(id: string | null): boolean {
+    if (id === this.hovered) return false
+    this.hovered = id
+    return true
   }
 
   render(highlights: RenderHighlights = this.highlights): void {
@@ -155,23 +154,21 @@ export class CanvasGraphRenderer implements GraphRenderer {
     if (!ctx || !this.canvas) return
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     ctx.clearRect(0, 0, this.width, this.height)
-    const dark = false
-    ctx.fillStyle = '#f6f7fa'
+    ctx.fillStyle = '#f3f6f7'
     ctx.fillRect(0, 0, this.width, this.height)
-    this.drawGrid(ctx, dark)
+    this.drawGrid(ctx)
 
     const { x, y, k } = this.viewport
     ctx.save()
     ctx.translate(x, y)
     ctx.scale(k, k)
-    this.drawOrchestrationGroups(ctx, dark)
-    this.drawEdges(ctx, dark)
-    this.drawNodes(ctx, dark)
+    this.drawEdges(ctx)
+    this.drawNodes(ctx)
     ctx.restore()
-    this.drawLegend(ctx, dark)
+    this.drawLabels(ctx)
   }
 
-  private drawGrid(ctx: CanvasRenderingContext2D, dark: boolean): void {
+  private drawGrid(ctx: CanvasRenderingContext2D): void {
     const step = 48 * this.viewport.k
     if (step < 14) return
     ctx.fillStyle = 'rgba(28,35,51,.08)'
@@ -184,49 +181,17 @@ export class CanvasGraphRenderer implements GraphRenderer {
     }
   }
 
-  private drawOrchestrationGroups(ctx: CanvasRenderingContext2D, dark: boolean): void {
-    const ids = new Set(this.data.nodes.filter((node) => node.type === 'draft' || node.type === 'episode' || node.type === 'scene').map((node) => node.id))
-    if (ids.size === 0) return
-    let minX = Number.POSITIVE_INFINITY
-    let minY = Number.POSITIVE_INFINITY
-    let maxX = Number.NEGATIVE_INFINITY
-    let maxY = Number.NEGATIVE_INFINITY
-    for (const id of ids) {
-      const position = this.data.positions[id]
-      if (!position) continue
-      minX = Math.min(minX, position.x)
-      minY = Math.min(minY, position.y)
-      maxX = Math.max(maxX, position.x)
-      maxY = Math.max(maxY, position.y)
-    }
-    if (!Number.isFinite(minX)) return
-    const pad = 58
-    ctx.fillStyle = dark ? 'rgba(106,127,168,.08)' : 'rgba(106,127,168,.07)'
-    ctx.strokeStyle = dark ? 'rgba(140,160,200,.18)' : 'rgba(106,127,168,.18)'
-    ctx.lineWidth = 1
-    const radius = 18
-    const x = minX - pad
-    const y = minY - pad
-    const w = maxX - minX + pad * 2
-    const h = maxY - minY + pad * 2
-    ctx.beginPath()
-    ctx.roundRect(x, y, w, h, radius)
-    ctx.fill()
-    ctx.stroke()
-  }
-
-  private drawEdges(ctx: CanvasRenderingContext2D, dark: boolean): void {
+  private drawEdges(ctx: CanvasRenderingContext2D): void {
     const selected = this.highlights.selected ?? new Set()
     const focus = this.highlights.focus ?? new Set()
-    const search = this.highlights.search ?? new Set()
     for (const edge of this.data.edges) {
       const from = this.data.positions[edge.source]
       const to = this.data.positions[edge.target]
       if (!from || !to) continue
-      const active = selected.has(edge.source) || selected.has(edge.target) || focus.has(edge.source) || focus.has(edge.target) || search.has(edge.source) || search.has(edge.target)
+      const active = selected.has(edge.source) || selected.has(edge.target) || focus.has(edge.source) || focus.has(edge.target)
       const style = EDGE_STYLE[edge.type] ?? { width: 1.1, dash: [] }
-      ctx.strokeStyle = edge.flags?.missing ? (dark ? '#c96b63' : '#b44b43') : EDGE_COLORS[edge.type] ?? '#c2c9d6'
-      ctx.globalAlpha = active ? 0.95 : dark ? 0.48 : 0.55
+      ctx.strokeStyle = edge.flags?.missing ? '#b44b43' : EDGE_COLORS[edge.type] ?? '#c2c9d6'
+      ctx.globalAlpha = active ? 0.95 : 0.55
       ctx.lineWidth = (style.width + (active ? 0.5 : 0)) / Math.max(0.55, this.viewport.k)
       ctx.setLineDash(edge.flags?.missing ? [6, 5] : style.dash)
       ctx.beginPath()
@@ -250,23 +215,14 @@ export class CanvasGraphRenderer implements GraphRenderer {
         ctx.fill()
       }
 
-      if (edge.label && this.viewport.k > 0.82 && active) {
-        const mx = (from.x + to.x) / 2
-        const my = (from.y + to.y) / 2
-        ctx.font = `${10 / this.viewport.k}px -apple-system, "PingFang SC", sans-serif`
-        ctx.fillStyle = '#6b7488'
-        ctx.textAlign = 'center'
-        ctx.fillText(edge.label, mx, my - 3 / this.viewport.k)
-      }
+
     }
     ctx.globalAlpha = 1
   }
 
-  private drawNodes(ctx: CanvasRenderingContext2D, dark: boolean): void {
+  private drawNodes(ctx: CanvasRenderingContext2D): void {
     const selected = this.highlights.selected ?? new Set()
     const focus = this.highlights.focus ?? new Set()
-    const search = this.highlights.search ?? new Set()
-    const showLabels = this.viewport.k >= 0.55
     for (const node of this.data.nodes) {
       const position = this.data.positions[node.id]
       if (!position) continue
@@ -274,11 +230,10 @@ export class CanvasGraphRenderer implements GraphRenderer {
       const color = NODE_COLORS[node.type] ?? '#8b877d'
       const isSelected = selected.has(node.id)
       const isFocus = focus.has(node.id)
-      const isSearch = search.has(node.id)
-      if (isSearch || isFocus || isSelected) {
+      if (isFocus || isSelected || this.hovered === node.id) {
         ctx.beginPath()
         ctx.arc(position.x, position.y, radius + (isSelected ? 6 : 4), 0, Math.PI * 2)
-        ctx.fillStyle = isSearch ? 'rgba(63,155,111,.2)' : isFocus ? 'rgba(196,150,45,.2)' : 'rgba(49,93,158,.2)'
+        ctx.fillStyle = isFocus ? 'rgba(196,150,45,.2)' : 'rgba(49,93,158,.2)'
         ctx.fill()
       }
       ctx.beginPath()
@@ -291,52 +246,56 @@ export class CanvasGraphRenderer implements GraphRenderer {
       }
       ctx.fillStyle = color
       ctx.fill()
-      ctx.lineWidth = (isSelected ? 2.4 : isFocus ? 2 : isSearch ? 1.8 : 1) / Math.max(0.7, this.viewport.k)
-      ctx.strokeStyle = isSelected ? '#1c2333' : isFocus ? '#d2a33e' : isSearch ? '#3f9b6f' : 'rgba(28,35,51,.3)'
+      ctx.lineWidth = (isSelected ? 2.4 : isFocus ? 2 : 1) / Math.max(0.7, this.viewport.k)
+      ctx.strokeStyle = isSelected ? '#1c2333' : isFocus ? '#d2a33e' : 'rgba(28,35,51,.3)'
       ctx.stroke()
 
-      if (showLabels || isSelected || isFocus || isSearch) {
-        const label = node.label.length > 18 ? `${node.label.slice(0, 17)}…` : node.label
-        ctx.font = `${isSelected ? 600 : 500} ${10.5 / Math.max(0.75, this.viewport.k)}px -apple-system, "PingFang SC", sans-serif`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'top'
-        ctx.fillStyle = '#1c2333'
-        ctx.fillText(label, position.x, position.y + radius + 4 / this.viewport.k)
-      }
-
-      const badge = this.data.badges.get(node.id)
-      if (badge) {
-        const bx = position.x + radius * 0.82
-        const by = position.y - radius * 0.82
-        ctx.beginPath()
-        ctx.arc(bx, by, 6.4, 0, Math.PI * 2)
-        ctx.fillStyle = '#ffffff'
-        ctx.fill()
-        ctx.strokeStyle = color
-        ctx.lineWidth = 1
-        ctx.stroke()
-        ctx.fillStyle = '#1c2333'
-        ctx.font = '600 8px -apple-system, sans-serif'
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(String(badge), bx, by + 0.5)
-      }
     }
   }
 
-  private drawLegend(ctx: CanvasRenderingContext2D, dark: boolean): void {
-    ctx.save()
-    ctx.font = '10px -apple-system, "PingFang SC", sans-serif'
-    ctx.fillStyle = '#6b7488'
-    ctx.textAlign = 'right'
-    ctx.textBaseline = 'bottom'
-    ctx.fillText(`缩放 ${Math.round(this.viewport.k * 100)}% · 滚轮缩放 / 拖拽平移 / 双击编排节点折叠`, this.width - 16, this.height - 12)
-    ctx.restore()
+  private drawLabels(ctx: CanvasRenderingContext2D): void {
+    const { x, y, k } = this.viewport
+    const selected = this.highlights.selected
+    const focus = this.highlights.focus
+    const important: GraphNode[] = []
+    const regular: GraphNode[] = []
+    for (const node of this.data.nodes) {
+      if (node.id === this.hovered) important.unshift(node)
+      else if (selected?.has(node.id) || focus?.has(node.id)) important.push(node)
+      else if (k >= 0.55) regular.push(node)
+    }
+
+    const occupied = new Set<string>()
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'top'
+    ctx.lineWidth = 3
+    ctx.strokeStyle = '#f3f6f7'
+    ctx.fillStyle = '#192c32'
+    for (const node of [...important, ...regular]) {
+      const point = this.data.positions[node.id]
+      if (!point) continue
+      const px = x + point.x * k
+      const py = y + (point.y + nodeRadius(node)) * k + 4
+      if (px < 0 || px > this.width || py < 0 || py > this.height) continue
+      const emphasized = node.id === this.hovered || selected?.has(node.id) || focus?.has(node.id)
+      const maxLength = emphasized ? 26 : 14
+      const label = node.label.length > maxLength ? `${node.label.slice(0, maxLength - 1)}…` : node.label
+      ctx.font = `${emphasized ? 650 : 500} 11px -apple-system, "PingFang SC", sans-serif`
+      const half = ctx.measureText(label).width / 2 + 3
+      const cells: string[] = []
+      for (let col = Math.floor((px - half) / 14); col <= Math.floor((px + half) / 14); col += 1) {
+        for (let row = Math.floor(py / 14); row <= Math.floor((py + 13) / 14); row += 1) cells.push(`${col}:${row}`)
+      }
+      if (!emphasized && cells.some((cell) => occupied.has(cell))) continue
+      for (const cell of cells) occupied.add(cell)
+      ctx.strokeText(label, px, py)
+      ctx.fillText(label, px, py)
+    }
   }
 
   destroy(): void {
     this.canvas = null
     this.ctx = null
-    this.data = { nodes: [], edges: [], positions: {}, badges: new Map() }
+    this.data = { nodes: [], edges: [], positions: {} }
   }
 }

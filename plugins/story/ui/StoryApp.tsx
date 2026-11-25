@@ -272,7 +272,7 @@ export function StoryApp() {
     try {
       await call('story.migrate', { path: current.path, projectId: current.projectId }, 90_000)
       setConfirmMigrate(false)
-      setProjectStates((states) => ({ ...states, [current.path]: { schema: 23, needsMigration: false } }))
+      setProjectStates((states) => ({ ...states, [current.path]: { schema: 24, needsMigration: false } }))
       const payload = await call<Record<string, unknown>>('story.overview', { path: current.path, projectId: current.projectId }, 15_000)
       setOverview(payload as Record<string, number | string>)
       setNotice('已升级到 schema v24。')
@@ -368,7 +368,7 @@ export function StoryApp() {
             这本库是 v{schema}，低于当前 schema v24：拍/场/草稿详情等面板可能读不出来。
           </span>
           <button type="button" onClick={() => setConfirmMigrate(true)}>
-            升级到 v23…
+            升级到 v24…
           </button>
         </div>
       ) : null}

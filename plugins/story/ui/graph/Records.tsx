@@ -1,0 +1,70 @@
+import { useMemo, useState, type MouseEvent } from 'react'
+import { GRAPH_FIELDS, nodeLabel } from '../copy'
+import type { GraphNode } from './model'
+
+export interface NodeTarget { type: string; id: number }
+export interface ListMenu extends NodeTarget { x: number; y: number }
+
+export function menuAt(event: MouseEvent, target: NodeTarget): ListMenu {
+  event.preventDefault()
+  return { ...target, x: Math.min(event.clientX, window.innerWidth - 170), y: Math.min(event.clientY, window.innerHeight - 126) }
+}
+
+export function RecordMenu({ menu, onClose, onOpen, onLocate, onCreate }: {
+  menu: ListMenu
+  onClose: () => void
+  onOpen: (target: NodeTarget) => void
+  onLocate: (target: NodeTarget) => void
+  onCreate?: () => void
+}) {
+  return <div className="list-menu" style={{ left: menu.x, top: menu.y }} onClick={onClose}>
+    <button onClick={() => onOpen(menu)}>打开详情</button>
+    <button onClick={() => onLocate(menu)}>在全图中查看</button>
+    {onCreate && <button onClick={onCreate}>新增下级</button>}
+    <button onClick={() => void navigator.clipboard.writeText(String(menu.id)).catch(() => undefined)}>复制 ID</button>
+  </div>
+}
+
+export function RecordsPage({ type, nodes, onOpen, onLocate, onCreate }: {
+  type: string
+  nodes: GraphNode[]
+  onOpen: (target: NodeTarget) => void
+  onLocate: (target: NodeTarget) => void
+  onCreate: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const [menu, setMenu] = useState<ListMenu | null>(null)
+  const [page, setPage] = useState(0)
+  const all = useMemo(() => nodes.filter((node) => node.type === type), [nodes, type])
+  const rows = all.filter((node) => node.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const columns = [...new Set(all.flatMap((node) => Object.keys(node.attrs ?? {})))].filter((key) => key in GRAPH_FIELDS)
+  const size = 100
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(rows.length / size) - 1))
+  return <div className="list-page" onClick={() => { if (menu) setMenu(null) }} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
+    <header className="page-head">
+      <h2>{nodeLabel(type)} <small>{rows.length}</small></h2>
+      <div className="list-tools">
+        <input aria-label="搜索标题" placeholder="搜索标题" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0) }} />
+        <button onClick={onCreate}>新增{nodeLabel(type)}</button>
+      </div>
+    </header>
+    <div className="table-wrap"><table className="story-table">
+      <thead><tr><th>标题</th><th>ID</th>{columns.map((key) => <th key={key}>{GRAPH_FIELDS[key]}</th>)}</tr></thead>
+      <tbody>{rows.slice(currentPage * size, (currentPage + 1) * size).map((node) => {
+        const target = { type, id: Number(node.id.split(':')[1]) }
+        return <tr key={node.id} onContextMenu={(event) => setMenu(menuAt(event, target))} onDoubleClick={() => onOpen(target)}>
+          <td><button className="record-title" onClick={() => onOpen(target)}>{node.label}</button></td>
+          <td className="num">{target.id}</td>
+          {columns.map((key) => <td key={key}>{String(node.attrs?.[key] ?? '—')}</td>)}
+        </tr>
+      })}</tbody>
+    </table></div>
+    {!rows.length && <p className="page-loading">{all.length ? '没有匹配的记录' : '暂无记录'}</p>}
+    {rows.length > size && <div className="list-tools record-pagination">
+      <button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button>
+      <span>{currentPage + 1} / {Math.ceil(rows.length / size)}</span>
+      <button disabled={(currentPage + 1) * size >= rows.length} onClick={() => setPage(currentPage + 1)}>下一页</button>
+    </div>}
+    {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} />}
+  </div>
+}

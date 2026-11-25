@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { sdk } from './api'
 import { SettingsApp } from './SettingsApp'
+import type { NodeTarget } from './graph/Records'
 import { GraphWindow } from './graph/Window'
 import { DetailApp } from './detail/App'
 
@@ -12,11 +13,11 @@ export function App() {
 }
 
 function GraphWindowHost() {
-  const [state, setState] = useState<{ dbPath?: string; title?: string } | null>(null)
+  const [state, setState] = useState<{ dbPath?: string; focus?: NodeTarget } | null>(null)
   useEffect(() => {
-    void sdk.whenReady.then((init) => setState((init.state ?? {}) as { dbPath?: string; title?: string }))
+    void sdk.whenReady.then((init) => setState((init.state ?? {}) as { dbPath?: string; focus?: NodeTarget }))
   }, [])
   if (!state) return <div style={{ padding: 24, fontSize: 12 }}>正在读取…</div>
   if (!state.dbPath) return <div style={{ padding: 24, fontSize: 12 }}>这个窗口没有指定故事库。</div>
-  return <GraphWindow dbPath={state.dbPath} initialTitle={state.title} />
+  return <GraphWindow dbPath={state.dbPath} focus={state.focus} />
 }

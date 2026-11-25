@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, detailsOf, messageOf, sdk } from '../api'
+import type { RawMatch } from './App'
 import './raw.css'
 
 interface Column {
@@ -8,52 +9,57 @@ interface Column {
   notNull?: boolean
   primaryKey?: boolean
   readonly?: boolean
-  enum?: string[]
+  enum?: Array<string | number>
   foreignKey?: { table: string }
   default?: unknown
 }
 interface TableMeta { name: string; primaryKey: string[]; readonly: boolean; columns: Column[] }
-interface Schema { tables: TableMeta[]; views: TableMeta[]; schemaVersion?: number }
+interface Schema { tables: TableMeta[]; views: TableMeta[]; schemaVersion?: number; currentSchemaVersion?: number }
 type Row = Record<string, unknown>
 type DisplayRow = { row: Row; key: string; isNew?: boolean; index?: number }
 
-const READONLY_ALWAYS = new Set(['id', 'created_at', 'updated_at', 'word_count', 'duration_sec', 'time_ms'])
 const PAGE = 100
 
 function keyOf(meta: TableMeta, row: Row): string {
-  return meta.primaryKey.map((name) => String(row[name])).join('\u0001')
+  return JSON.stringify(meta.primaryKey.length ? pkOf(meta, row) : row)
 }
 function pkOf(meta: TableMeta, row: Row): Record<string, unknown> {
   return Object.fromEntries(meta.primaryKey.map((name) => [name, row[name]]))
 }
-function isReadonly(column: Column): boolean {
-  return Boolean(column.primaryKey || column.readonly || READONLY_ALWAYS.has(column.name))
+function isReadonly(column: Column, isNew = false): boolean {
+  return Boolean(column.readonly || (column.primaryKey && !isNew))
 }
 function cellText(value: unknown): string {
   return value === null || value === undefined ? '∅' : String(value)
 }
 function defaultFor(column: Column): unknown {
-  const raw = column.default ?? column.enum?.[0] ?? null
-  if (raw === null || raw === undefined) return null
-  return /INT|REAL|NUM/i.test(column.type) ? Number(raw) : raw
+  if (column.default == null) return undefined
+  const raw = String(column.default)
+  if (/^null$/i.test(raw)) return undefined
+  if (raw.startsWith("'") && raw.endsWith("'")) return raw.slice(1, -1).replace(/''/g, "'")
+  const numeric = Number(raw)
+  return Number.isFinite(numeric) ? numeric : undefined
 }
 
-export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
+export function RawData({ dbPath, initialMatch, onDirty }: { dbPath: string; initialMatch?: RawMatch; onDirty: (dirty: boolean) => void }) {
   const [schema, setSchema] = useState<Schema | null>(null)
-  const [table, setTable] = useState('T1_2_entity')
+  const [table, setTable] = useState(initialMatch?.table ?? 'T1_2_entity')
   const [rows, setRows] = useState<Row[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
   const [order, setOrder] = useState('')
   const [dir] = useState<'asc' | 'desc'>('asc')
-  const [filterColumn, setFilterColumn] = useState('')
-  const [filterOp, setFilterOp] = useState('contains')
-  const [filterValue, setFilterValue] = useState('')
+  const [filterColumn, setFilterColumn] = useState(initialMatch?.field ?? '')
+  const [filterOp, setFilterOp] = useState(initialMatch ? 'eq' : 'contains')
+  const [filterValue, setFilterValue] = useState(initialMatch?.value ?? '')
+  const [appliedFilter, setAppliedFilter] = useState(initialMatch ? [{ column: initialMatch.field, op: 'eq', value: initialMatch.value }] : [])
   const [edits, setEdits] = useState<Map<string, { row: Row; values: Row }>>(new Map())
   const [inserts, setInserts] = useState<Row[]>([])
   const [deletes, setDeletes] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
+  const requestRef = useRef(0)
   const [saved, setSaved] = useState('')
   const [conflict, setConflict] = useState(false)
   const [conflictRows, setConflictRows] = useState<string[]>([])
@@ -65,36 +71,38 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
     if (!schema) return null
     return [...schema.tables, ...schema.views].find((item) => item.name === table) ?? null
   }, [schema, table])
-  const oldSchema = Number(schema?.schemaVersion ?? 24) < 24
+  const oldSchema = (schema?.schemaVersion ?? 24) < (schema?.currentSchemaVersion ?? 24)
   const readonly = oldSchema || !meta || meta.readonly || !schema?.tables.some((item) => item.name === table)
   const dirty = edits.size > 0 || inserts.length > 0 || deletes.size > 0
   const dirtyCount = edits.size + inserts.length + deletes.size
 
   const load = useCallback(async () => {
+    const request = ++requestRef.current
     setBusy(true)
     setError('')
     try {
       const currentSchema = schema ?? await call<Schema>('story.schema', { path: dbPath }, 30_000)
+      if (request !== requestRef.current) return
       if (!schema) setSchema(currentSchema)
       const current = [...currentSchema.tables, ...currentSchema.views].find((item) => item.name === table)
       if (!current) return
-      const filters = filterColumn && filterValue !== '' ? [{ column: filterColumn, op: filterOp, value: filterValue }] : []
+      const filters = appliedFilter
       const result = await call<{ rows: Row[]; total: number }>('story.rows', { path: dbPath, table, limit: PAGE, offset, order: order || current.primaryKey[0], dir, filters }, 30_000)
+      if (request !== requestRef.current) return
       setRows(result.rows)
       setTotal(result.total)
       try {
         const payload = await call<{ jobs: Array<{ state: string; dbPath: string }> }>('story.jobs.list', undefined, 10_000)
-        setJobBusy((payload.jobs ?? []).some((job) => (job.state === 'queued' || job.state === 'running') && job.dbPath === dbPath))
-      } catch { setJobBusy(false) }
+        if (request === requestRef.current) setJobBusy((payload.jobs ?? []).some((job) => (job.state === 'queued' || job.state === 'running') && job.dbPath === dbPath))
+      } catch { if (request === requestRef.current) setJobBusy(false) }
     } catch (cause) {
-      setError(`${codeOf(cause)}：${messageOf(cause)}`)
+      if (request === requestRef.current) setError(`${codeOf(cause)}：${messageOf(cause)}`)
     } finally {
-      setBusy(false)
+      if (request === requestRef.current) setBusy(false)
     }
-  }, [dbPath, dir, filterColumn, filterOp, filterValue, offset, order, schema, table])
+  }, [dbPath, dir, appliedFilter, offset, order, schema, table])
 
   useEffect(() => { void load() }, [load])
-  useEffect(() => { setOffset(0); setOrder(''); setEdits(new Map()); setInserts([]); setDeletes(new Set()); setSelected(new Set()) }, [table])
 
   const setCell = (row: Row, column: Column, value: unknown) => {
     if (!meta || readonly || isReadonly(column)) return
@@ -171,8 +179,12 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
   }
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (!meta || readonly || !dirty) return true
+    if (!dirty) return true
+    if (!meta || readonly || busy || saving.current) return false
+    saving.current = true
     setBusy(true)
+    setConflict(false)
+    setConflictRows([])
     setError('')
     try {
       const updates = [...edits.values()].map(({ row, values }) => {
@@ -183,7 +195,7 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
       }).filter((item) => Object.keys(item.values).length > 0)
       const body = {
         updates,
-        inserts: inserts.map((row) => ({ values: Object.fromEntries(meta.columns.filter((column) => !column.primaryKey && !isReadonly(column)).map((column) => [column.name, row[column.name] ?? null])) })),
+        inserts: inserts.map((row) => ({ values: Object.fromEntries(meta.columns.filter((column) => !isReadonly(column, true) && row[column.name] !== undefined).map((column) => [column.name, row[column.name]])) })),
         deletes: [...deletes].map((key) => ({ pk: JSON.parse(key) })),
       }
       await call('story.mutateRows', { path: dbPath, table, body }, 30_000)
@@ -202,9 +214,10 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
       }
       return false
     } finally {
+      saving.current = false
       setBusy(false)
     }
-  }, [dbPath, deletes, dirty, edits, inserts, load, meta, readonly, table])
+  }, [busy, dbPath, deletes, dirty, edits, inserts, load, meta, readonly, table])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -217,8 +230,9 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
   }, [dirty, save])
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('story-raw-dirty', { detail: dirty }))
-  }, [dirty])
+    onDirty(dirty)
+  }, [dirty, onDirty])
+  useEffect(() => () => { onDirty(false); sdk.setContext({ 'focus.dirty': false }) }, [onDirty])
 
   useEffect(() => {
     const offSave = sdk.onRequest('window.save', async (payload) => {
@@ -238,7 +252,7 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
     return () => { offSave(); offClose() }
   }, [dirty, dirtyCount, save])
 
-  if (!schema) return <p className="page-loading">{error || '正在读取 schema…'}</p>
+  if (!schema || !meta) return <p className="page-loading">{error || '正在读取 schema…'}</p>
 
   const display: DisplayRow[] = [
     ...inserts.map((row, index) => ({ row: { ...row, __new: true, __index: index }, key: `new:${index}`, isNew: true, index })),
@@ -247,24 +261,28 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
   const tableGroups = ['T0', 'T1', 'T2', 'T3'].map((prefix) => ({ prefix, items: schema.tables.filter((item) => item.name.startsWith(prefix)) }))
   tableGroups.push({ prefix: '视图', items: schema.views })
   const changeTable = (name: string) => {
+    if (busy || name === table) return
     if (dirty && !window.confirm(`有 ${dirtyCount} 处未保存，切换会丢弃。继续？`)) return
+    setRows([]); setTotal(0); setOffset(0); setOrder(''); setEdits(new Map()); setInserts([]); setDeletes(new Set()); setSelected(new Set())
+    setFilterColumn(''); setFilterOp('contains'); setFilterValue(''); setAppliedFilter([])
+    setSaved(''); setConflict(false); setConflictRows([])
     setTable(name)
   }
 
   return (
     <div className="raw-page">
       <header className="page-head">
-        <div><p className="eyebrow">原始数据</p><h2>{table} <small>{total} 行</small></h2></div>
+        <h2>{table} <small>{total} 行</small></h2>
         <div className="raw-actions">
           <button onClick={() => void load()} disabled={busy}>刷新</button>
-          <button onClick={() => { setInserts((previous) => [...previous, Object.fromEntries(meta!.columns.map((column) => [column.name, column.primaryKey ? undefined : (defaultFor(column))]))]) }} disabled={readonly || table === 'T0_1_meta'}>新增行</button>
-          <button onClick={() => void removeSelected()} disabled={readonly || selected.size === 0}>删除选中{selected.size ? ` (${selected.size})` : ''}</button>
-          <button className="primary" onClick={() => void save()} disabled={!dirty || busy || readonly || oldSchema || jobBusy}>保存{dirty ? ` (${dirtyCount})` : ''}</button>
+          <button onClick={() => { setInserts((previous) => [...previous, Object.fromEntries(meta.columns.map((column) => [column.name, defaultFor(column)]))]) }} disabled={busy || readonly || table === 'T0_1_meta'}>新增行</button>
+          <button onClick={() => void removeSelected()} disabled={busy || readonly || selected.size === 0}>删除选中{selected.size ? ` (${selected.size})` : ''}</button>
+          <button className="primary" onClick={() => void save()} disabled={!dirty || busy || readonly || jobBusy}>保存{dirty ? ` (${dirtyCount})` : ''}</button>
         </div>
       </header>
       {error && <div className="banner error">{error}</div>}
       {jobBusy && <div className="banner warn">这个库上有后台作业正在写入，保存已暂时禁用；作业结束后刷新即可。</div>}
-      {oldSchema && <div className="banner warn">这个库的 schema 低于 24，请先在故事设置里迁移；当前只能查看。</div>}
+      {oldSchema && <div className="banner warn">请在故事设置中升级此数据库后编辑。</div>}
       {conflict && (
         <div className="banner warn">
           数据已被外部修改，保存被拒绝。
@@ -273,7 +291,7 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
           <button onClick={() => { setConflict(false); setConflictRows([]) }}>取消</button>
         </div>
       )}
-      {readonly && <div className="banner">此表只读（视图或 embedding），不能编辑。</div>}
+      {readonly && !oldSchema && <div className="banner">此表只读。</div>}
       {saved && <div className="banner ok">{saved}</div>}
 
       <div className="raw-layout">
@@ -288,10 +306,10 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
             <select value={filterColumn} onChange={(event) => setFilterColumn(event.target.value)}><option value="">不过滤</option>{meta!.columns.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select>
             <select value={filterOp} onChange={(event) => setFilterOp(event.target.value)}>{['contains', 'eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'is_null', 'not_null'].map((op) => <option key={op} value={op}>{op}</option>)}</select>
             <input placeholder="值" value={filterValue} onChange={(event) => setFilterValue(event.target.value)} />
-            <button onClick={() => { setOffset(0); void load() }}>应用过滤</button>
+            <button disabled={busy} onClick={() => { setOffset(0); setSelected(new Set()); setAppliedFilter(filterColumn && (filterValue !== '' || filterOp.endsWith('_null')) ? [{ column: filterColumn, op: filterOp, value: filterValue }] : []) }}>应用过滤</button>
             <span className="muted">{total === 0 ? 0 : offset + 1}–{Math.min(offset + PAGE, total)} / {total}</span>
-            <button onClick={() => setOffset(Math.max(0, offset - PAGE))} disabled={offset === 0}>上一页</button>
-            <button onClick={() => setOffset(offset + PAGE)} disabled={offset + PAGE >= total}>下一页</button>
+            <button onClick={() => setOffset(Math.max(0, offset - PAGE))} disabled={busy || offset === 0}>上一页</button>
+            <button onClick={() => setOffset(offset + PAGE)} disabled={busy || offset + PAGE >= total}>下一页</button>
           </div>
           <div className="raw-grid-wrap">
             <table className="raw-grid">
@@ -301,16 +319,17 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
                   <tr key={key} className={isNew ? 'new' : ''}>
                     <td><input type="checkbox" checked={selected.has(key)} disabled={isNew} onChange={(event) => { setSelected((previous) => { const next = new Set(previous); if (event.target.checked) next.add(key); else next.delete(key); return next }) }} /></td>
                     <td className="num">{rowIndex + 1}</td>
-                    <td><button className="row-del" onClick={() => {
+                    <td><button className="row-del" disabled={busy || readonly} onClick={() => {
                       if (isNew) setInserts((previous) => previous.filter((_, itemIndex) => itemIndex !== index))
                       else { void removeRow(row) }
                     }}>删除</button></td>
                     {meta!.columns.map((column) => (
-                      <td key={column.name} data-column={column.name} className={isReadonly(column) || readonly ? 'readonly' : ''}>
+                      <td key={column.name} data-column={column.name} className={isReadonly(column, isNew) || readonly ? 'readonly' : ''}>
                         <Cell
                           column={column}
                           value={row[column.name]}
-                          readonly={readonly || isReadonly(column)}
+                          readonly={readonly || isReadonly(column, isNew)}
+                          disabled={busy}
                           onChange={(value) => isNew
                             ? setInserts((previous) => previous.map((item, itemIndex) => itemIndex === index ? { ...item, [column.name]: value } : item))
                             : setCell(row, column, value)}
@@ -341,9 +360,12 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
   )
 }
 
-function Cell({ column, value, readonly, onChange }: { column: Column; value: unknown; readonly: boolean; onChange: (value: unknown) => void }) {
+function Cell({ column, value, readonly, disabled, onChange }: { column: Column; value: unknown; readonly: boolean; disabled: boolean; onChange: (value: unknown) => void }) {
   if (readonly) return <span className="cell-text" title={cellText(value)}>{cellText(value)}</span>
-  if (column.enum?.length) return <select value={value == null ? '' : String(value)} onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}><option value="">∅</option>{column.enum.map((item) => <option key={item} value={item}>{item}</option>)}</select>
+  if (column.enum?.length) return <select disabled={disabled} value={value == null ? '' : String(value)} onChange={(event) => {
+    const raw = event.target.value
+    onChange(raw === '' ? null : column.enum!.find((item) => String(item) === raw))
+  }}><option value="">∅</option>{column.enum.map((item) => <option key={item} value={String(item)}>{item}</option>)}</select>
   const numeric = /INT|REAL|NUM/i.test(column.type)
-  return <input type={numeric ? 'number' : 'text'} value={value == null ? '' : String(value)} onChange={(event) => { const raw = event.target.value; onChange(raw === '' ? null : numeric ? Number(raw) : raw) }} />
+  return <input disabled={disabled} step={column.type.includes('INT') ? 1 : 'any'} type={numeric ? 'number' : 'text'} value={value == null ? '' : String(value)} onChange={(event) => { const raw = event.target.value; onChange(raw === '' ? null : numeric ? Number(raw) : raw) }} />
 }

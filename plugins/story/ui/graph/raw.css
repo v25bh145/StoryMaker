@@ -1,24 +1,24 @@
 .raw-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.raw-actions { display: flex; gap: 6px; }
+.raw-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .raw-actions button { border: 1px solid #d8dde8; background: #ffffff; border-radius: 5px; padding: 4px 9px; font-size: 11px; cursor: pointer; }
 .raw-actions button.primary { background: #2f5d50; border-color: #2f5d50; color: #fff; }
 .raw-layout { flex: 1; display: flex; min-height: 0; }
 .raw-tables { width: 170px; flex: none; border-right: 1px solid #eef1f6; overflow: auto; padding: 6px; }
-.raw-tables button { display: block; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 3px 6px; font-size: 10px; color: #2c3446; cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.raw-tables button { display: block; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 3px 6px; font-size: 11px; color: #2c3446; cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .raw-tables button.active { background: #eef1f6; color: #1c2333; }
 .raw-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .raw-toolbar { display: flex; gap: 5px; align-items: center; padding: 7px 10px; border-bottom: 1px solid #eef1f6; flex-wrap: wrap; }
-.raw-toolbar select, .raw-toolbar input, .raw-toolbar button { border: 1px solid #d8dde8; background: #ffffff; border-radius: 4px; padding: 3px 6px; font-size: 10px; }
+.raw-toolbar select, .raw-toolbar input, .raw-toolbar button { border: 1px solid #d8dde8; background: #ffffff; border-radius: 4px; padding: 3px 6px; font-size: 11px; }
 .raw-toolbar input { width: 130px; }
 .raw-grid-wrap { flex: 1; overflow: auto; }
-.raw-grid { border-collapse: collapse; font-size: 10px; min-width: 100%; }
-.raw-grid th { position: sticky; top: 0; z-index: 1; background: #f3eee3; border: 1px solid #d8dde8; padding: 4px 6px; text-align: left; white-space: nowrap; font-weight: 500; }
-.raw-grid th small { display: block; color: #8a93a6; font-size: 8px; font-weight: 400; }
-.raw-grid td { border: 1px solid #eee8db; padding: 1px 3px; vertical-align: middle; }
+.raw-grid { border-collapse: collapse; font-size: 11px; min-width: 100%; }
+.raw-grid th { position: sticky; top: 0; z-index: 1; background: #eaf1f3; border: 1px solid #d8dde8; padding: 4px 6px; text-align: left; white-space: nowrap; font-weight: 500; }
+.raw-grid th small { display: block; color: #8a93a6; font-size: 9px; font-weight: 400; }
+.raw-grid td { border: 1px solid #e1e8eb; padding: 1px 3px; vertical-align: middle; }
 .raw-grid tr.new td { background: #f5f8ee; }
-.raw-grid td.readonly { background: #f7f4ec; color: #6b7488; }
-.raw-grid td input, .raw-grid td select { width: 100%; min-width: 70px; border: 0; background: transparent; padding: 3px; font-size: 10px; color: #1c2333; }
-.raw-grid td input:focus, .raw-grid td select:focus { outline: 1px solid #5b8cff; background: #ffffff; }
+.raw-grid td.readonly { background: #f3f7f8; color: #6b7488; }
+.raw-grid td input:not([type="checkbox"]), .raw-grid td select { width: 100%; min-width: 70px; border: 0; background: transparent; padding: 3px; font-size: 11px; color: #1c2333; }
+.raw-grid td input:focus, .raw-grid td select:focus { outline: 1px solid #287c75; background: #ffffff; }
 .cell-text { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-del { border: 0; background: transparent; color: #a33a32; font-size: 9px; cursor: pointer; }
 .banner.ok { background: #eef6ed; color: #37633a; border: 1px solid #cfe2cd; }

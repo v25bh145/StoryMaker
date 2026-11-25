@@ -31,5 +31,6 @@ it('lays out 10k nodes without sampling', () => {
   worker.onmessage({ data: { nodes, edges, width: 1400, height: 900 } })
   const elapsed = Date.now() - started
   expect(Object.keys(posted[0]!.positions)).toHaveLength(10_000)
+  expect(posted[0]!.positions['entity:1000']).not.toEqual(posted[0]!.positions['entity:1001'])
   expect(elapsed).toBeLessThan(3000)
 })
