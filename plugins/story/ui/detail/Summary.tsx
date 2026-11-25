@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { call, messageOf, sdk } from '../api'
 import { nodeLabel } from '../copy'
-import { SkillPicker } from '../Skills'
-import { useStoryJob } from '../useStoryJob'
+import { isStoryJobActive, jobSteps, useStoryJob } from '../useStoryJob'
 import { RELATION_LABELS, type Fields } from './Related'
 
 interface Change { type: string; action: 'insert' | 'update' | 'delete'; before: Fields; after: Fields; reason: string }
@@ -19,13 +18,13 @@ export function BeatSummary({ dbPath, id, summary, fields, labels, disabled, dra
   draftRelations: boolean
   onApplied: (id: number) => void
 }) {
-  const [skills, setSkills] = useState<string[]>([])
   const [request, setRequest] = useState<{ id: string; input: string }>()
   const [busy, setBusy] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
   const [error, setError] = useState('')
   const { job, error: pollError, retry } = useStoryJob<SummaryResult>(request?.id ?? '')
-  const running = Boolean(request && (!job || ['queued', 'running'].includes(job.state)))
-  const input = JSON.stringify({ summary, fields, skills, id })
+  const running = Boolean(request && isStoryJobActive(job))
+  const input = JSON.stringify({ summary, fields, id })
   const stale = Boolean(request && input !== request.input)
   const changes = job?.state === 'succeeded' ? job.result?.changes ?? [] : []
 
@@ -35,12 +34,21 @@ export function BeatSummary({ dbPath, id, summary, fields, labels, disabled, dra
     setRequest(undefined)
     try {
       const result = await call<{ job: { id: string } }>('story.jobs.start', {
-        path: dbPath, kind: 'beat_summary', skillPaths: skills,
+        path: dbPath, kind: 'beat_summary',
         args: { beat_id: id ?? null, summary, fields },
       })
       setRequest({ id: result.job.id, input })
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(false) }
+  }
+  const cancel = async () => {
+    if (!request) return
+    setCancelling(true)
+    try {
+      await call('story.tasks.cancel', { id: request.id })
+      retry()
+    } catch (cause) { setError(messageOf(cause)) }
+    finally { setCancelling(false) }
   }
   const apply = async () => {
     if (stale || !request || !changes.length) return
@@ -62,17 +70,21 @@ export function BeatSummary({ dbPath, id, summary, fields, labels, disabled, dra
   }
   return <section className="detail-card beat-summary">
     <header><div><h2>从摘要整理拍</h2><p className="muted">填写或改写基本信息中的摘要，分析拍字段、节点和关联的变化。</p></div>
-      <button disabled={disabled || busy || running || !summary.trim()} onClick={() => void start()}>分析摘要</button></header>
+      <button disabled={disabled || busy || running || !summary.trim()} onClick={() => void start()}>{busy && !changes.length ? '提交中…' : job?.state === 'failed' ? '重新分析' : '分析摘要'}</button></header>
     {draftRelations && <p className="muted">保存手动编辑的关联后即可重新分析。</p>}
-    <SkillPicker value={skills} onChange={setSkills} disabled={busy || running} />
-    {running && <p role="status">{job?.phase || '正在分析摘要…'} <button onClick={() => void call('story.tasks.cancel', { id: request?.id }).catch((cause) => setError(messageOf(cause)))}>取消分析</button></p>}
-    {job?.state === 'failed' && <p className="error-text">{job.error?.message || '分析失败，请重试。'}</p>}
+    {running && <div className="summary-progress">
+      <div role="status"><strong>{cancelling || job?.cancelRequested ? '正在取消分析' : pollError ? '暂时无法读取进度' : job?.phase || '等待执行'}</strong>
+        <span>完成后可预览拍、节点和关联的变更。</span></div>
+      <button disabled={cancelling || job?.cancelRequested} onClick={() => void cancel()}>取消分析</button>
+      <progress {...jobSteps(job)} aria-label="摘要分析进度" />
+    </div>}
+    {job?.state === 'failed' && <div role="alert" className="summary-failed"><strong>分析失败</strong><p>{job.error?.message || '请重新分析。'}</p></div>}
     {job?.state === 'cancelled' && <p role="status">已取消分析</p>}
     {job?.state === 'succeeded' && !changes.length && <p role="status">没有生成可应用的变更。</p>}
     {changes.length > 0 && <>
       <header className="summary-actions"><strong>待确认变更 · {changes.length} 项</strong>
         <button className="primary" disabled={busy || disabled || stale} onClick={() => void apply()}>应用变更…</button></header>
-      {stale && <p role="status">摘要、字段或技能已修改，请重新分析。</p>}
+      {stale && <p role="status">摘要或字段已修改，请重新分析。</p>}
       {changes.map((change, index) => <details className="summary-change" key={index} open={index === 0}>
         <summary><b>{actions[change.action]}{RELATION_LABELS[change.type] ?? nodeLabel(change.type)}</b><span>{change.reason}</span></summary>
         {Object.keys({ ...change.before, ...change.after }).filter((key) => key !== 'id' && key !== 'created_at' && key !== 'updated_at').map((key) => <div className="summary-diff" key={key}>

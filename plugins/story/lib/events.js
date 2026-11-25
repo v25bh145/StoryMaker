@@ -147,9 +147,10 @@ function createAggregator(options = {}) {
       current.startedAt = current.startedAt ?? updatedAt
     } else if (type === 'phase') {
       current.phase = String(event.stage ?? event.phase ?? current.phase)
-      if (typeof event.done === 'number' && typeof event.total === 'number' && event.total > 0) {
-        current.progress = { done: event.done, total: event.total }
-      }
+      current.progress = typeof event.done === 'number' && typeof event.total === 'number' && event.total > 0
+        ? { done: event.done, total: event.total }
+        : null
+      if (event.note) current.progress = { ...current.progress, note: String(event.note) }
     } else if (type === 'call') {
       current.calls += 1
       current.phase = current.phase || String(event.task ?? '')
@@ -158,7 +159,7 @@ function createAggregator(options = {}) {
       current.state = 'running'
       if (event.result && typeof event.result === 'object') current.result = event.result
     } else if (type === 'cancelled') current.state = 'cancelled'
-    else if (type === 'finished') current.state = event.error ? 'failed' : 'succeeded'
+    else if (type === 'finished') current.state = TERMINAL.has(event.state) ? event.state : event.error ? 'failed' : 'succeeded'
     else if (type === 'error') {
       current.error = event.error ?? { code: 'E_UNKNOWN', message: '作业失败' }
       current.state = 'failed'

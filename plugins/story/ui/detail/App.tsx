@@ -195,7 +195,10 @@ export function DetailApp(): React.ReactElement {
         for (let offset = 0; !cancelled; offset += 500) {
           const batch = await call<{ rows: Array<Record<string, unknown>>; total: number }>('story.rows', { path, table: name, limit: 500, offset, order: 'id' }, 20_000)
           for (const row of batch.rows) {
-            found.push({ value: row.id, label: String(row.label || row.title || row.slugline || row.name || row.statement || row.subject || row.alias || (nodeDef?.labelField && row[nodeDef.labelField]) || `编号 ${row.id}`) })
+            const label = name === schema.nodeTypes.state_change?.table
+              ? `${row.old_value || '—'} → ${row.new_value || '—'}`
+              : (nodeDef?.labelField && row[nodeDef.labelField]) || row.label || row.title || row.name || `编号 ${row.id}`
+            found.push({ value: row.id, label: String(label) })
           }
           if (!batch.rows.length || offset + batch.rows.length >= batch.total) break
         }
@@ -300,8 +303,9 @@ export function DetailApp(): React.ReactElement {
   const filename = state.dbPath?.split(/[\\/]/).pop() || '故事详情'
   useEffect(() => {
     document.title = filename
-    sdk.setTitle(dirty ? `${filename} •` : filename)
-  }, [filename, dirty])
+    const node = state.draft ? `新建${nodeLabel(state.type)}` : label || nodeLabel(state.type)
+    sdk.setTitle(`${node} · ${filename}${dirty ? ' •' : ''}`)
+  }, [filename, dirty, label, state.draft, state.type])
   const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null
 
   const summaryFields = Object.fromEntries(editableColumns

@@ -72,6 +72,12 @@
 .beat-summary header { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
 .beat-summary header h2,.beat-summary header p { margin:0 0 4px; }
 .beat-summary button { white-space:nowrap; }
+.summary-progress { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px 12px; padding:12px; background:#f3f6fb; border:1px solid #dee6f1; border-radius:6px; }
+.summary-progress [role="status"] { display:grid; gap:3px; }
+.summary-progress [role="status"] span { font-size:12px; color:#546475; }
+.summary-progress progress { grid-column:1/-1; width:100%; height:8px; accent-color:#435baf; }
+.summary-failed { padding:10px 12px; border:1px solid #efd2d2; background:#fdf3f3; border-radius:6px; color:#8c3232; }
+.summary-failed p { margin:4px 0 0; overflow-wrap:anywhere; }
 .summary-change { background:#f7fafb; border:1px solid #dee7eb; border-radius:6px; padding:6px; }
 .summary-change summary { cursor:pointer; }
 .summary-change summary span { margin-left:6px; color:#536973; }

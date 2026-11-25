@@ -11,12 +11,13 @@ interface Job {
   kind?: string
   dbPath?: string
   state: JobState
+  cancelRequested?: boolean
   phase?: string
-  progress?: { percent?: number; message?: string } | null
+  progress?: { percent?: number; done?: number; total?: number; note?: string } | null
   createdAt?: string
   startedAt?: string
   finishedAt?: string
-  error?: string
+  error?: string | { code?: string; message?: string } | null
   result?: unknown
   args?: unknown
   warnings?: unknown[]
@@ -67,9 +68,20 @@ function timeText(value?: string): string {
   return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
-function progressOf(job: Job): number {
-  const value = Number(job.progress?.percent)
-  return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0
+function progressOf(job: Job): number | null {
+  if (job.state === 'succeeded') return 100
+  const { percent, done, total } = job.progress ?? {}
+  const value = percent ?? (typeof done === 'number' && typeof total === 'number' && total > 0 ? done / total * 100 : NaN)
+  return Number.isFinite(value) ? Math.round(Math.min(100, Math.max(0, value))) : null
+}
+
+function stateOf(job: Job): JobState {
+  return job.cancelRequested && (job.state === 'queued' || job.state === 'running') ? 'cancel_requested' : job.state
+}
+
+function errorText(error: NonNullable<Job['error']>): string {
+  if (typeof error === 'string') return error
+  return [error.message, error.code].filter(Boolean).join(' · ') || jsonText(error)
 }
 
 function jsonText(value: unknown): string {
@@ -91,12 +103,14 @@ export function App(): React.ReactElement {
   const [selected, setSelected] = useState<Job | null>(null)
   const [detail, setDetail] = useState<Job | null>(null)
   const [logs, setLogs] = useState<LogsResult | null>(null)
+  const [logsFailed, setLogsFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [notify, setNotify] = useState(true)
   const noticeTimer = useRef<number | undefined>(undefined)
   const loadSeq = useRef(0)
+  const detailSeq = useRef(0)
 
   const flash = useCallback((text: string) => {
     setNotice(text)
@@ -123,23 +137,34 @@ export function App(): React.ReactElement {
     }
   }, [offset, q, state])
 
-  const loadDetail = useCallback(async (job: Job) => {
-    setSelected(job)
-    setDetail(job)
-    setLogs(null)
-    try {
-      const result = await sdk.request<DetailResult>('plugin:tasks', 'tasks.detail', { provider: job.provider, id: job.id })
-      setDetail(result.job)
-    } catch (cause) {
-      flash(`读取详情失败：${cause instanceof Error ? cause.message : String(cause)}`)
-    }
-    try {
-      const result = await sdk.request<LogsResult>('plugin:tasks', 'tasks.logs', { provider: job.provider, id: job.id, tail: 200 })
-      setLogs(result)
-    } catch {
-      setLogs(null)
-    }
+  const loadDetail = useCallback(async (provider: string, id: string) => {
+    const seq = ++detailSeq.current
+    await Promise.all([
+      sdk.request<DetailResult>('plugin:tasks', 'tasks.detail', { provider, id }).then(({ job }) => {
+        if (seq === detailSeq.current) setDetail(job)
+      }).catch((cause) => {
+        if (seq === detailSeq.current) flash(`读取详情失败：${cause instanceof Error ? cause.message : String(cause)}`)
+      }),
+      sdk.request<LogsResult>('plugin:tasks', 'tasks.logs', { provider, id, tail: 200 }).then((result) => {
+        if (seq !== detailSeq.current) return
+        setLogsFailed(false)
+        setLogs(result)
+      }).catch(() => {
+        if (seq === detailSeq.current) setLogsFailed(true)
+      }),
+    ])
   }, [flash])
+
+  const current = jobs.find((job) => selected?.id === job.id && selected.provider === job.provider) ?? detail ?? selected
+  const currentState = current?.state
+  const selectedError = current?.error || detail?.error
+  useEffect(() => {
+    if (!selected) return
+    void loadDetail(selected.provider, selected.id)
+    if (!currentState || !['queued', 'running', 'cancel_requested'].includes(currentState)) return
+    const timer = window.setInterval(() => void loadDetail(selected.provider, selected.id), 3000)
+    return () => window.clearInterval(timer)
+  }, [selected, currentState, loadDetail])
 
   useEffect(() => {
     void sdk.request('plugin:tasks', 'tasks.seen').catch(() => undefined)
@@ -257,24 +282,36 @@ export function App(): React.ReactElement {
               <span>发起构建、编排或渲染后，进度会出现在这里。</span>
             </div>
           ) : (
-            jobs.map((job) => (
-              <button
-                key={`${job.provider}:${job.id}`}
-                className={`task-row ${selected?.id === job.id && selected.provider === job.provider ? 'active' : ''}`}
-                onClick={() => void loadDetail(job)}
-              >
-                <span className={`state-dot ${job.state}`} />
-                <span className="task-main">
-                  <span className="task-title">{job.kind || job.id}</span>
-                  <span className="task-sub">{job.providerName || job.provider} · {job.phase || '—'} · {timeText(job.createdAt)}</span>
-                  <span className="task-progress"><i style={{ width: `${progressOf(job)}%` }} /></span>
-                </span>
-                <span className="task-state">
-                  <b>{STATE_LABEL[job.state] || job.state}</b>
-                  <small>{progressOf(job)}%</small>
-                </span>
-              </button>
-            ))
+            jobs.map((job) => {
+              const rowState = stateOf(job)
+              const progress = progressOf(job)
+              const indeterminate = progress === null && rowState === 'running'
+              return (
+                <button
+                  key={`${job.provider}:${job.id}`}
+                  className={`task-row ${selected?.id === job.id && selected.provider === job.provider ? 'active' : ''}`}
+                  onClick={() => {
+                    if (selected?.id === job.id && selected.provider === job.provider) return
+                    detailSeq.current += 1
+                    setSelected(job)
+                    setDetail(null)
+                    setLogs(null)
+                    setLogsFailed(false)
+                  }}
+                >
+                  <span className={`state-dot ${rowState}`} />
+                  <span className="task-main">
+                    <span className="task-title">{job.kind || job.id}</span>
+                    <span className="task-sub">{job.providerName || job.provider} · {job.phase || '—'} · {timeText(job.createdAt)}</span>
+                    {(indeterminate || progress !== null) && <span className={`task-progress ${indeterminate ? 'indeterminate' : ''}`}><i style={progress === null ? undefined : { width: `${progress}%` }} /></span>}
+                  </span>
+                  <span className="task-state">
+                    <b>{STATE_LABEL[rowState] || rowState}</b>
+                    {progress !== null && <small>{progress}%</small>}
+                  </span>
+                </button>
+              )
+            })
           )}
           <div className="pager">
             <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>上一页</button>
@@ -284,7 +321,7 @@ export function App(): React.ReactElement {
         </section>
 
         <aside className="task-detail">
-          {!selected ? (
+          {!current ? (
             <div className="empty detail-empty">
               <strong>选一个任务</strong>
               <span>右侧会显示参数、结果、错误和日志。</span>
@@ -293,34 +330,34 @@ export function App(): React.ReactElement {
             <>
               <div className="detail-head">
                 <div>
-                  <h2>{detail?.kind || selected.kind || selected.id}</h2>
-                  <p>{detail?.providerName || selected.providerName || selected.provider} · {selected.id}</p>
+                  <h2>{current.kind || current.id}</h2>
+                  <p>{current.providerName || current.provider} · {current.id}</p>
                 </div>
-                <span className={`pill ${selected.state}`}>{STATE_LABEL[selected.state] || selected.state}</span>
+                <span className={`pill ${stateOf(current)}`}>{STATE_LABEL[stateOf(current)] || current.state}</span>
               </div>
               <div className="detail-actions">
                 <button
                   className="danger"
-                  disabled={busy || !['queued', 'running'].includes(selected.state)}
-                  onClick={() => void cancel(detail ?? selected)}
+                  disabled={busy || !['queued', 'running'].includes(stateOf(current))}
+                  onClick={() => void cancel(current)}
                 >
                   取消任务
                 </button>
               </div>
               <dl className="facts">
-                <dt>库</dt><dd>{detail?.dbPath || selected.dbPath || '—'}</dd>
-                <dt>阶段</dt><dd>{detail?.phase || selected.phase || '—'}</dd>
-                <dt>开始</dt><dd>{timeText(detail?.startedAt || selected.startedAt)}</dd>
-                <dt>结束</dt><dd>{timeText(detail?.finishedAt || selected.finishedAt)}</dd>
+                <dt>库</dt><dd>{current.dbPath || '—'}</dd>
+                <dt>阶段</dt><dd>{[current.phase, current.progress?.note].filter(Boolean).join(' · ') || '—'}</dd>
+                <dt>开始</dt><dd>{timeText(current.startedAt)}</dd>
+                <dt>结束</dt><dd>{timeText(current.finishedAt)}</dd>
               </dl>
-              {detail?.error && <pre className="error-box">{detail.error}</pre>}
+              {selectedError && <pre className="error-box">{errorText(selectedError)}</pre>}
               <details>
                 <summary>参数</summary>
-                <pre>{jsonText(detail?.args ?? selected.args)}</pre>
+                <pre>{jsonText(detail?.args ?? current.args)}</pre>
               </details>
               <details>
                 <summary>结果</summary>
-                <pre>{jsonText(detail?.result ?? selected.result)}</pre>
+                <pre>{jsonText(current.result ?? detail?.result)}</pre>
               </details>
               <details>
                 <summary>警告与用量</summary>
@@ -328,7 +365,7 @@ export function App(): React.ReactElement {
               </details>
               <div className="logs-head">
                 <strong>日志</strong>
-                <span>{logs ? `${logs.lines} 行${logs.truncated ? ' · 已截断' : ''}` : '读取中…'}</span>
+                <span>{logsFailed ? '读取失败' : logs ? `${logs.lines} 行${logs.truncated ? ' · 已截断' : ''}` : '读取中…'}</span>
                 <button onClick={() => void copyLogs()} disabled={!logs?.text}>复制</button>
               </div>
               <pre className="logs">{logs?.text || '暂无日志'}</pre>

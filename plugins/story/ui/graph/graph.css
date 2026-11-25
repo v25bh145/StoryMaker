@@ -114,3 +114,6 @@
 .type-condition { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:3px; margin-top:4px; }
 .type-condition > :is(input,select,button) { min-width:0; padding-inline:3px; }
 .condition-value { grid-column:1 / -1; }
+.graph-selection { position:absolute; z-index:3; min-width:130px; width:max-content; max-width:min(225px, calc(100% - 12px)); max-height:calc(100% - 12px); overflow:auto; box-sizing:border-box; border:1px solid #cbdde1; border-radius:8px; background:#fff; box-shadow:0 4px 16px #28434e24; }
+.graph-selection strong { line-height:1.3; }
+.graph-selection > span { color:#405d68; font-size:11px; }

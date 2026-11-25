@@ -1,21 +1,33 @@
-.tracks-page { background:#f6f8fa; min-height:100%; }
-.tracks-page .page-head { background:#fff; }
-.tracks-page .list-tools { flex-wrap:wrap; }
-.tracks-page .list-tools label { display:inline-flex; gap:6px; align-items:center; }
-.tracks-page .list-tools input { width:88px; accent-color:#327c74; }
-.track-scroll { margin:16px; overflow:auto; border:1px solid #28394b; border-radius:9px; background:#202b39; }
-.track-sequence { position:relative; min-height:183px; padding-bottom:19px; }
-.track-ruler { display:block; position:relative; width:100%; height:30px; background:#263446; color:#ccdcec; border:0; text-align:left; cursor:crosshair; }
-.track-ruler span { position:absolute; top:3px; padding-left:4px; font:11px/24px ui-monospace, monospace; border-left:1px solid #5c7087; pointer-events:none; }
-.track-lane { position:relative; height:44px; border-bottom:1px solid #435266; }
-.track-clip { position:absolute; top:5px; bottom:5px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:left; padding:0 5px; border:1px solid #7b9bc0; border-radius:4px; color:#f3f8ff; background:#38597f; cursor:pointer; }
-.scene-track .track-clip { background:#315d60; border-color:#578688; }
-.track-clip[aria-pressed="true"] { background:#326981; border-color:#b7e9ed; box-shadow:inset 0 0 0 1px #b7e9ed; }
-.track-playhead { position:absolute; inset-block:0; width:1px; background:#8be3f2; pointer-events:none; }
+.tracks-page { height:100%; min-height:0; display:flex; flex-direction:column; background:#f5f8f9; }
+.tracks-page .page-head { background:#fff; flex:none; }
+.tracks-page .list-tools select { max-width:360px; }
+.track-inspector { flex:1; min-height:0; overflow:auto; padding:14px 18px; }
+.track-selection { padding:14px 16px; border:1px solid #dce6e9; border-radius:8px; background:#fff; color:#203940; }
+.track-selection header { display:flex; justify-content:space-between; gap:12px; align-items:center; }
+.track-selection header small { color:#536973; }
+.track-selection h3 { margin:2px 0; font-size:17px; }
+.track-selection p { margin:10px 0; line-height:1.55; white-space:pre-wrap; }
+.track-selection dl { display:flex; flex-wrap:wrap; margin:9px 0 0; gap:9px 20px; }
+.track-selection dl div { display:grid; gap:3px; }
+.track-selection dt { color:#536973; font-size:11px; }
+.track-selection dd { margin:0; font-variant-numeric:tabular-nums; }
+.track-selection button, .track-toolbar label { white-space:nowrap; }
+.track-dock { flex:none; max-height:56%; overflow:auto; border-top:1px solid #d5e2e6; background:#fff; }
+.track-toolbar { display:flex; justify-content:space-between; align-items:center; padding:7px 13px; gap:8px; }
+.track-toolbar output { color:#1d625b; font:600 13px ui-monospace, monospace; }
+.track-toolbar label { display:inline-flex; gap:6px; align-items:center; }
+.track-toolbar input { width:100px; accent-color:#327c74; }
+.track-editor { display:grid; grid-template-columns:80px minmax(0,1fr); border-top:1px solid #dce6e9; background:#edf3f5; }
+.track-scroll { overflow:auto; overscroll-behavior-x:contain; }
+.track-sequence { position:relative; padding-bottom:8px; min-width:100%; }
+.track-ruler { display:block; position:relative; width:100%; height:30px; background:#f1f6f7; color:#435e68; border:0; text-align:left; cursor:crosshair; }
+.track-ruler span { position:absolute; top:3px; padding-left:4px; font:11px/24px ui-monospace, monospace; border-left:1px solid #a6b9c1; pointer-events:none; }
+.track-lane { position:relative; height:37px; border-bottom:1px solid #dbe6e9; }
+.track-clip { position:absolute; top:4px; bottom:4px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:left; padding:0 5px; border:1px solid #a9becf; border-radius:4px; color:#234253; background:#dfebf3; cursor:pointer; }
+.scene-track .track-clip { background:#e0efed; border-color:#aacdc7; }
+.track-clip[aria-pressed="true"] { background:#bcdfd9; color:#124e4a; border-color:#347772; box-shadow:inset 0 0 0 1px #347772; }
+.track-playhead { position:absolute; inset-block:0; width:1px; background:#bf6443; pointer-events:none; }
 .track-playhead::before { content:''; position:absolute; width:9px; height:6px; left:-4px; background:inherit; clip-path:polygon(0 0, 100% 0, 50% 100%); }
-.track-selection { display:flex; align-items:center; gap:12px; padding:0 16px 16px; }
-.track-editor { display:grid; grid-template-columns:76px minmax(0, 1fr); margin:16px; overflow:hidden; border:1px solid #28394b; border-radius:9px; background:#202b39; }
-.track-editor .track-scroll { margin:0; border:0; border-radius:0; }
-.track-names { color:#d4e3ef; border-right:1px solid #435266; background:#243345; }
-.track-names > * { display:flex; align-items:center; height:44px; padding-left:10px; border-bottom:1px solid #435266; }
-.track-names b { height:30px; background:#263446; color:#ccdcec; font-size:11px; }
+.track-names { color:#435e68; border-right:1px solid #d6e2e5; background:#f6f9fa; }
+.track-names > * { display:flex; align-items:center; height:37px; padding-left:10px; border-bottom:1px solid #dbe6e9; }
+.track-names b { height:30px; font-size:11px; background:#f1f6f7; }

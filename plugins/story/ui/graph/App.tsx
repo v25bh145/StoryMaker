@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { call, messageOf } from '../api'
-import { nodeLabel, NODE_TYPES } from '../copy'
+import { GRAPH_FIELDS, nodeLabel, NODE_TYPES } from '../copy'
 import { useGraphActions } from './Actions'
 import { GraphCanvas, type CanvasControls } from './Canvas'
 import { NODE_COLORS, neighborhood, type GraphEdge, type GraphNode, type GraphPayload } from './model'
@@ -49,6 +49,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
   const searchInput = useRef<HTMLInputElement>(null)
   const canvas = useRef<CanvasControls>(null)
   const [viewName, setViewName] = useState('')
+  const [savedName, setSavedName] = useState('')
   const viewKey = `story.graph.filters:${dbPath}`
   const [views, setViews] = useState<SavedView[]>(() => {
     try { return JSON.parse(localStorage.getItem(viewKey) ?? '[]') as SavedView[] }
@@ -126,6 +127,11 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
     canvas.current?.locate(id)
   }
   const selectedNode = visible.nodes.find((node) => node.id === selected)
+  const connected = selectedNode ? visible.edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id).length : 0
+  const saveViews = (next: SavedView[]) => {
+    localStorage.setItem(viewKey, JSON.stringify(next))
+    setViews(next)
+  }
   const rawMatches = !center && onRawMatch ? results?.rawMatches ?? [] : []
   const searchCount = matches.length + rawMatches.length
   const firstResult = matches[0]
@@ -177,7 +183,8 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
               onChange={(conditions) => setFilters((current) => ({ ...current, [type]: conditions }))} />)}
           </details>
           {!center && <details className="graph-views"><summary>筛选视图</summary>
-            {views.length > 0 && <select aria-label="已保存视图" value="" onChange={(event) => {
+            {views.length > 0 && <select aria-label="已保存视图" value={savedName} onChange={(event) => {
+              setSavedName(event.target.value)
               const view = views.find((item) => item.name === event.target.value)
               if (view) {
                 setTypes(view.types)
@@ -187,25 +194,36 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
                   : {}))
               }
             }}><option value="">选择视图</option>{views.map((view) => <option key={view.name}>{view.name}</option>)}</select>}
+            {savedName && <button onClick={() => {
+              saveViews(views.filter((item) => item.name !== savedName))
+              setSavedName('')
+            }}>删除视图</button>}
             <form onSubmit={(event) => {
               event.preventDefault()
               const name = viewName.trim()
               if (!name) return
               const next = [...views.filter((item) => item.name !== name), { name, types, filters }]
-              localStorage.setItem(viewKey, JSON.stringify(next))
-              setViews(next)
+              saveViews(next)
+              setSavedName(name)
               setViewName('')
             }}><input aria-label="视图名称" value={viewName} onChange={(event) => setViewName(event.target.value)} placeholder="视图名称" /><button>保存视图</button></form>
           </details>}
         </aside>
         <div className="graph-main">
           <GraphCanvas ref={canvas} layout={layout} nodes={visible.nodes} edges={visible.edges} active={actions.connectFrom?.id ?? selected}
+            selection={selectedNode ? { id: selectedNode.id, content: <>
+              <small>{nodeLabel(selectedNode.type)} · ID {selectedNode.id.split(':')[1]} · {connected} 条可见连线</small>
+              <strong>{selectedNode.label}</strong>
+              {Object.entries(selectedNode.attrs ?? {}).filter(([field, value]) => field in GRAPH_FIELDS && value != null && value !== '').slice(0, 3).map(([field, value]) =>
+                <span key={field}>{GRAPH_FIELDS[field]} · {String(value)}</span>)}
+              <div><button onClick={() => locate(selectedNode.id)}>居中</button>{selectedNode.id !== center && <button onClick={() => open(selectedNode)}>打开详情</button>}</div>
+            </> } : undefined}
             onSelect={(node) => { setSelected(node?.id ?? null); if (node) actions.chooseNode(node) }}
             onOpen={open} onDelete={() => { if (selectedNode && !center) void actions.deleteNode(selectedNode) }}
             onMenu={(event, node, edge) => setMenu({ x: Math.min(event.clientX, window.innerWidth - 165), y: Math.min(event.clientY, window.innerHeight - 142), node, edge })}
           />
           {data && !searching && visible.nodes.length === 0 && <p className="graph-stage-message graph-empty">{layout.nodes.length ? '没有匹配的节点' : '这个库里还没有可显示的节点'}</p>}
-          {(query.trim() || selectedNode) && <aside className="graph-inspector">
+          {query.trim() && <aside className="graph-inspector">
             {query.trim() && <div className="graph-search-results">
               <b aria-live="polite">{searching ? '正在搜索…' : `${searchCount} 个结果`}</b>
               <ul>{matches.slice(0, resultLimit).map((item, index) => <li key={item.id}><button id={index === 0 ? 'graph-first-result' : undefined} aria-pressed={selected === item.id} onClick={() => locate(item.id)} onDoubleClick={() => { const node = visible.nodes.find((candidate) => candidate.id === item.id); if (node) open(node) }}>
@@ -214,11 +232,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
               {rawMatches.slice(0, Math.max(0, resultLimit - matches.length)).map((item, index) => <li key={`${item.table}:${item.field}:${index}`}><button id={matches.length === 0 && index === 0 ? 'graph-first-result' : undefined} onClick={() => onRawMatch?.(item)}><span>{item.table}</span><small>{item.snippet}</small></button></li>)}</ul>
               {searchCount > resultLimit && <button onClick={() => setResultLimit((limit) => limit + RESULT_PAGE)}>显示更多结果</button>}
             </div>}
-            {selectedNode && <div className="graph-selection">
-              <small>{nodeLabel(selectedNode.type)}{selectedNode.id === center ? ' · 当前节点' : ''}</small>
-              <strong>{selectedNode.label}</strong>
-              <div><button onClick={() => locate(selectedNode.id)}>居中</button>{selectedNode.id !== center && <button onClick={() => open(selectedNode)}>打开详情</button>}</div>
-            </div>}
+
           </aside>}
         </div>
       </div>

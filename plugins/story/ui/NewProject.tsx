@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { call, messageOf, sdk } from './api'
 import { SkillPicker } from './Skills'
-import { useStoryJob, type StoryJob } from './useStoryJob'
+import { isStoryJobActive, jobSteps, useStoryJob, type StoryJob } from './useStoryJob'
 
 type Mode = 'blank' | 'text' | 'video' | 'template'
 const modes: Array<{ id: Mode; label: string; extensions?: string[] }> = [
@@ -26,7 +26,7 @@ export function NewProject() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const { job, error: pollError, retry } = useStoryJob(jobId)
-  const running = Boolean(jobId && (!job || job.state === 'queued' || job.state === 'running'))
+  const running = Boolean(jobId && isStoryJobActive(job))
   const disabled = submitting || running
   const pickSource = async () => {
     try {
@@ -78,9 +78,10 @@ export function NewProject() {
         <div className="row">
           <button className="primary" disabled={disabled || !output || (mode === 'blank' ? !title.trim() : !source) || (mode === 'template' && !prompt.trim() && !skills.length)} onClick={() => void start()}>{submitting ? '正在提交…' : '创建故事库'}</button>
           {job?.state === 'succeeded' && <button onClick={() => void call('story.openGraph', { path: job.result && (job.result as { db_path?: string }).db_path || output }).catch((cause) => setError(messageOf(cause)))}>打开故事库</button>}
-          {running && <button onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>取消任务</button>}
+          {running && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>取消任务</button>}
           <span role="status">{status}</span>
         </div>
+        {running && <progress {...jobSteps(job)} aria-label="创建故事库进度" />}
         {(error || pollError) && <div className="error-text">{error || pollError}{pollError && <button onClick={retry}>重试查询</button>}</div>}
       </section>
     </main>

@@ -45,6 +45,9 @@ button:disabled { cursor: default; opacity: .45; }
 .task-sub { color: #6b7280; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-progress { display: block; height: 3px; border-radius: 999px; background: #e5e7eb; overflow: hidden; margin-top: 2px; }
 .task-progress i { display: block; height: 100%; background: #2563eb; border-radius: inherit; transition: width .3s ease; }
+.task-progress.indeterminate i { width: 32%; animation: task-progress-slide 1.5s ease-in-out infinite alternate; }
+@keyframes task-progress-slide { to { transform: translateX(212%); } }
+@media (prefers-reduced-motion: reduce) { .task-progress.indeterminate i { animation: none; } }
 .task-state { flex: none; text-align: right; display: flex; flex-direction: column; gap: 2px; }
 .task-state b { font-size: 11px; font-weight: 600; }
 .task-state small { color: #6b7280; font-size: 10px; }

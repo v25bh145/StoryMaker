@@ -49,9 +49,7 @@ function buildEnv(settings, base = process.env) {
   const env = { ...base }
   const normalized = normalizeSettings(settings)
   if (normalized.deepseekKey) env.DEEPSEEK_API_KEY = normalized.deepseekKey
-  else delete env.DEEPSEEK_API_KEY
   if (normalized.glmKey) env.GLM_API_KEY = normalized.glmKey
-  else delete env.GLM_API_KEY
   env.STORYDB_MAX_WORKERS = String(normalized.maxWorkers)
   return env
 }
@@ -60,8 +58,8 @@ function buildEnv(settings, base = process.env) {
 function describe(settings) {
   const normalized = normalizeSettings(settings)
   return {
-    deepseek: normalized.deepseekKey ? '已配置' : '未配置',
-    glm: normalized.glmKey ? '已配置' : '未配置',
+    deepseek: normalized.deepseekKey || process.env.DEEPSEEK_API_KEY ? '已配置' : '未配置',
+    glm: normalized.glmKey || process.env.GLM_API_KEY ? '已配置' : '未配置',
     python: normalized.pythonPath ? '自定义' : '默认',
     maxWorkers: normalized.maxWorkers,
   }
@@ -74,8 +72,8 @@ function publicView(settings) {
     pythonPath: normalized.pythonPath,
     port: normalized.port,
     maxWorkers: normalized.maxWorkers,
-    hasDeepseekKey: Boolean(normalized.deepseekKey),
-    hasGlmKey: Boolean(normalized.glmKey),
+    hasDeepseekKey: Boolean(normalized.deepseekKey || process.env.DEEPSEEK_API_KEY),
+    hasGlmKey: Boolean(normalized.glmKey || process.env.GLM_API_KEY),
   }
 }
 
@@ -83,7 +81,7 @@ function publicView(settings) {
 function redact(text, settings) {
   const normalized = normalizeSettings(settings)
   let output = String(text ?? '')
-  for (const key of [normalized.deepseekKey, normalized.glmKey]) {
+  for (const key of [normalized.deepseekKey, normalized.glmKey, process.env.DEEPSEEK_API_KEY, process.env.GLM_API_KEY]) {
     if (key && key.length >= 6) output = output.split(key).join('***')
   }
   return output

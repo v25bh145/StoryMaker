@@ -52,8 +52,8 @@ export function RecordsPage({ type, nodes, onOpen, onLocate, onCreate }: {
       <thead><tr><th>标题</th><th>ID</th>{columns.map((key) => <th key={key}>{GRAPH_FIELDS[key]}</th>)}</tr></thead>
       <tbody>{rows.slice(currentPage * size, (currentPage + 1) * size).map((node) => {
         const target = { type, id: Number(node.id.split(':')[1]) }
-        return <tr key={node.id} onContextMenu={(event) => setMenu(menuAt(event, target))} onDoubleClick={() => onOpen(target)}>
-          <td><button className="record-title" onClick={() => onOpen(target)}>{node.label}</button></td>
+        return <tr key={node.id} onContextMenu={(event) => setMenu(menuAt(event, target))} onClick={() => onOpen(target)}>
+          <td><button className="record-title">{node.label}</button></td>
           <td className="num">{target.id}</td>
           {columns.map((key) => <td key={key}>{String(node.attrs?.[key] ?? '—')}</td>)}
         </tr>

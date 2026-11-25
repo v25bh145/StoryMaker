@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { CanvasGraphRenderer } from './renderer'
 import type { GraphEdge, GraphNode } from './model'
 import type { LayoutRequest, Point } from './layout.worker'
@@ -12,6 +12,7 @@ interface Props {
   nodes: GraphNode[]
   edges: GraphEdge[]
   active: string | null
+  selection?: { id: string; content: ReactNode }
   onSelect: (node: GraphNode | null) => void
   onOpen: (node: GraphNode) => void
   onMenu: (event: MouseEvent, node: GraphNode | null, edge: GraphEdge | null) => void
@@ -19,7 +20,7 @@ interface Props {
 }
 
 export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanvas({
-  layout, nodes, edges, active, onSelect, onOpen, onMenu, onDelete,
+  layout, nodes, edges, active, selection, onSelect, onOpen, onMenu, onDelete,
 }, ref) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const renderer = useRef<CanvasGraphRenderer | null>(null)
@@ -28,16 +29,42 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
   const pendingLocation = useRef<string>()
   const [loading, setLoading] = useState(true)
   const [layoutError, setLayoutError] = useState(false)
-  const [revision, setRevision] = useState(0)
+  const [subset, setSubset] = useState<{ base: LayoutRequest; request: LayoutRequest }>()
   const [layoutVersion, setLayoutVersion] = useState(0)
   const [zoom, setZoom] = useState(100)
   const renderedLayout = useRef(0)
   const frame = useRef(0)
 
+  const popup = useRef<HTMLDivElement>(null)
+  const anchor = useRef<string>()
+  anchor.current = selection?.id
+  const updatePopup = useCallback(() => {
+    const view = renderer.current
+    const element = popup.current
+    const target = canvas.current
+    const point = anchor.current && positions.current[anchor.current]
+    if (!view || !element || !target || !point) {
+      if (element) element.style.visibility = 'hidden'
+      return
+    }
+    const { x, y, k } = view.getViewport()
+    const px = x + point.x * k
+    const py = y + point.y * k
+    const width = target.clientWidth
+    const height = target.clientHeight
+    element.style.visibility = px >= 0 && px <= width && py >= 0 && py <= height ? 'visible' : 'hidden'
+    const left = px + 20 + element.offsetWidth <= width ? px + 20 : px - 20 - element.offsetWidth
+    element.style.left = `${Math.max(6, Math.min(width - element.offsetWidth - 6, left))}px`
+    element.style.top = `${Math.max(6, Math.min(height - element.offsetHeight - 6, py - 18))}px`
+  }, [])
+
   const draw = useCallback(() => {
     cancelAnimationFrame(frame.current)
-    frame.current = requestAnimationFrame(() => renderer.current?.render())
-  }, [])
+    frame.current = requestAnimationFrame(() => {
+      renderer.current?.render()
+      updatePopup()
+    })
+  }, [updatePopup])
 
   const fit = useCallback(() => {
     const view = renderer.current
@@ -107,8 +134,9 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
     setLoading(true)
     setLayoutError(false)
     const worker = new Worker(new URL('./layout.worker.ts', import.meta.url), { type: 'module' })
+    const filteredLayout = subset?.base === layout ? subset.request : undefined
     worker.onmessage = ({ data }: MessageEvent<{ positions: Record<string, Point> }>) => {
-      positions.current = data.positions
+      positions.current = filteredLayout ? { ...positions.current, ...data.positions } : data.positions
       setLayoutVersion((value) => value + 1)
       setLoading(false)
       worker.terminate()
@@ -118,9 +146,13 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
       setLayoutError(true)
       worker.terminate()
     }
-    worker.postMessage(layout)
+    worker.postMessage(filteredLayout ?? layout)
     return () => worker.terminate()
-  }, [layout, revision])
+  }, [layout, subset])
+
+  const relayoutVisible = () => {
+    if (nodes.length) setSubset({ base: layout, request: { nodes, edges, center: layout.center } })
+  }
 
   useEffect(() => {
     const view = renderer.current
@@ -133,7 +165,8 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
       if (id) locate(id)
     }
     view.render({ selected: new Set(active ? [active] : []), focus: new Set(layout.center ? [layout.center] : []) })
-  }, [nodes, edges, layoutVersion, active, layout.center, fit, locate])
+    updatePopup()
+  }, [nodes, edges, layoutVersion, active, layout.center, fit, locate, selection?.id, updatePopup])
 
   const point = (event: MouseEvent<HTMLCanvasElement>): Point => {
     const bounds = event.currentTarget.getBoundingClientRect()
@@ -193,6 +226,7 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
           onMenu(event, node, node ? null : renderer.current?.hitTestEdge(x, y) ?? null)
         }}
         onKeyDown={(event) => {
+          if (event.key === 'Escape') onSelect(null)
           if (event.key === 'Delete' || event.key === 'Backspace') {
             event.preventDefault()
             onDelete()
@@ -200,9 +234,10 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
           if (event.key === '+' || event.key === '=') scaleFromCenter(1.2)
           if (event.key === '-') scaleFromCenter(1 / 1.2)
           if (event.key.toLowerCase() === 'f') fit()
-          if (event.key.toLowerCase() === 'l') setRevision((value) => value + 1)
+          if (event.key.toLowerCase() === 'l') relayoutVisible()
         }}
       />
+      {selection && <div className="graph-selection" ref={popup} style={{ visibility: 'hidden' }}>{selection.content}</div>}
       {loading && <div className="graph-stage-message graph-loading">正在排列节点…</div>}
       {layoutError && <div className="graph-stage-message">布局失败，请重新布局。</div>}
       <div className="graph-zoom">
@@ -210,7 +245,7 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
         <span>{zoom}%</span>
         <button aria-label="放大" onClick={() => scaleFromCenter(1.2)}>+</button>
         <button onClick={fit}>适应窗口</button>
-        <button onClick={() => setRevision((value) => value + 1)}>重新布局</button>
+        <button disabled={loading || !nodes.length} onClick={relayoutVisible}>重新布局</button>
       </div>
     </div>
   )

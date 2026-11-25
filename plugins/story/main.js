@@ -508,7 +508,7 @@ module.exports = {
           // ignore
         }
       }
-      return { ok: true, windowId: result.tabId || result.id, created: result.created !== false, dbPath }
+      return { ok: true, windowId: result.tabId || result.id, groupId: result.id, created: result.created !== false, dbPath }
     }
 
     async function openDetailWindow(payload = {}) {
@@ -521,8 +521,13 @@ module.exports = {
       const parentFields = { episode: 'draft_id', scene: 'episode_id', shot: 'scene_id' }
       const parentId = payload.initial?.[parentFields[type]]
       const key = draft ? (Number.isInteger(parentId) ? `draft:${parentId}` : 'draft') : String(id)
+      const groups = await ctx.bus.request('main', 'window.query', {
+        typeId: 'story-graph', dedupeKey: `story-graph:${dbPath}`,
+      })
+      const groupId = groups?.at(-1)?.id ?? (await openGraphWindow({ dbPath })).groupId
       const result = await ctx.bus.request('main', 'window.create', {
         typeId: 'story-detail',
+        groupId,
         title: path.basename(dbPath),
         params: { dbPath, type, id: draft ? null : id, draft, ...(payload.initial && typeof payload.initial === 'object' ? { initial: payload.initial } : {}) },
         dedupeKey: `story-detail:${dbPath}:${type}:${key}`,
@@ -534,7 +539,7 @@ module.exports = {
           // ignore
         }
       }
-      return { ok: true, windowId: result.tabId || result.id, created: result.created !== false, dbPath }
+      return { ok: true, windowId: result.tabId || result.id, groupId: result.id, created: result.created !== false, dbPath }
     }
 
     const read = (topic, builder) =>
@@ -784,10 +789,9 @@ module.exports = {
 
     async function startJob(payload) {
       const request = jobRequest(payload)
-      const instructions = await skillInstructions(payload.skillPaths)
+      const instructions = request.kind === 'beat_summary' ? '' : await skillInstructions(payload.skillPaths)
       if (instructions) {
-        if (request.kind === 'beat_summary') request.args.skill_prompt = instructions
-        else if (['arrange', 'render'].includes(request.kind) || (request.kind === 'template' && request.args.action === 'instantiate')) {
+        if (['arrange', 'render'].includes(request.kind) || (request.kind === 'template' && request.args.action === 'instantiate')) {
           request.args.prompt = [request.args.prompt, '## 用户选用的技能', instructions].filter(Boolean).join('\n\n')
         } else throw storyError('E_INVALID', '此任务没有可附加技能的提示词')
       }

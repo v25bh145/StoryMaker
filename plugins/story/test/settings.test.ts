@@ -45,8 +45,9 @@ describe('密钥卫生', () => {
     expect(env.STORYDB_MAX_WORKERS).toBe('3')
     expect(env.PATH).toBe('/bin')
 
-    const cleared = settings.buildEnv({}, { DEEPSEEK_API_KEY: 'old', PATH: '/bin' })
-    expect(cleared).not.toHaveProperty('DEEPSEEK_API_KEY')
+    const base = { DEEPSEEK_API_KEY: 'from-env', GLM_API_KEY: 'glm-from-env' }
+    expect(settings.buildEnv({}, base)).toMatchObject(base)
+    expect(settings.buildEnv({ deepseekKey: DEEPSEEK }, base)).toMatchObject({ ...base, DEEPSEEK_API_KEY: DEEPSEEK })
   })
 
   it('describe 只给「已配置/未配置」，publicView 只给布尔', () => {

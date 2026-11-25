@@ -272,7 +272,15 @@ export function RawData({ dbPath, initialMatch, onDirty }: { dbPath: string; ini
   return (
     <div className="raw-page">
       <header className="page-head">
-        <h2>{table} <small>{total} 行</small></h2>
+        <div className="raw-table-picker">
+          <h2>原始数据 <small>{total} 行</small></h2>
+          <select aria-label="数据表" value={table} disabled={busy}
+            onChange={(event) => changeTable(event.target.value)}>
+            {tableGroups.filter((group) => group.items.length).map((group) => <optgroup key={group.prefix} label={group.prefix}>
+              {group.items.map((item) => <option value={item.name} key={item.name}>{item.name}</option>)}
+            </optgroup>)}
+          </select>
+        </div>
         <div className="raw-actions">
           <button onClick={() => void load()} disabled={busy}>刷新</button>
           <button onClick={() => { setInserts((previous) => [...previous, Object.fromEntries(meta.columns.map((column) => [column.name, defaultFor(column)]))]) }} disabled={busy || readonly || table === 'T0_1_meta'}>新增行</button>
@@ -295,12 +303,6 @@ export function RawData({ dbPath, initialMatch, onDirty }: { dbPath: string; ini
       {saved && <div className="banner ok">{saved}</div>}
 
       <div className="raw-layout">
-        <aside className="raw-tables">
-          {tableGroups.map((group) => (
-            <div key={group.prefix}><p className="nav-section">{group.prefix}</p>{group.items.map((item) => <button key={item.name} className={table === item.name ? 'active' : ''} onClick={() => changeTable(item.name)}>{item.name}</button>)}</div>
-          ))}
-        </aside>
-
         <section className="raw-main">
           <div className="raw-toolbar">
             <select value={filterColumn} onChange={(event) => setFilterColumn(event.target.value)}><option value="">不过滤</option>{meta!.columns.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select>

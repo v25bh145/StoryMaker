@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
 import { GraphApp, type GraphLocation, type RawMatch } from './App'
 import { type GraphPayload } from './model'
@@ -8,6 +8,7 @@ import { Review } from '../panels'
 import { SkillPicker } from '../Skills'
 import { Tracks } from './Tracks'
 import { RawData } from './RawData'
+import { isStoryJobActive, jobSteps, useStoryJob } from '../useStoryJob'
 import './window.css'
 
 type Page = 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'raw' | `records:${string}`
@@ -31,11 +32,6 @@ const COUNT_LABELS: Array<[string, string]> = [
   ['drafts', '草稿'], ['episodes', '章节'], ['scenes', '场'], ['shots', '镜头'],
 ]
 
-const SECTIONS = [
-  { label: '', items: [['graph', '全图'], ['overview', '概览']] },
-  { label: '内容', items: [['tracks', '轨道']] },
-  { label: '工作流', items: [['review', '审阅'], ['tasks', '任务'], ['raw', '原始数据']] },
-] as const
 const RECORD_SECTIONS = [
   ['entity', 'relation', 'alias', 'timeline', 'plotline', 'theme'],
   ['fact', 'knowledge', 'state_change', 'foreshadow'],
@@ -202,12 +198,17 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
       <div className="story-workspace">
         <aside className="story-sidebar">
           <nav aria-label="故事页面">
-            {SECTIONS.slice(0, 2).map((section) => <div key={section.label}>{section.label && <p className="nav-section">{section.label}</p>}{section.items.map(([id, label]) => navButton(id, label))}</div>)}
+            <div className="story-nav-group">
+              {navButton('graph', '全图')}{navButton('overview', '概览')}{navButton('tracks', '轨道')}
+            </div>
             <details open>
               <summary>节点列表</summary>
               {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => type === 'arrange' ? navButton(type, '编排') : ['beat', 'world_rule'].includes(type) ? navButton(type as Page, nodeLabel(type)) : navButton(`records:${type}`, nodeLabel(type)))}</div>)}
             </details>
-            {SECTIONS.slice(2).map((section) => <div key={section.label}><p className="nav-section">{section.label}</p>{section.items.map(([id, label]) => navButton(id, label))}</div>)}
+            <div className="story-nav-group story-data-nav">{navButton('raw', '原始数据')}</div>
+            <div className="story-nav-group">
+              <p className="nav-section">工作流</p>{navButton('review', '审阅')}{navButton('tasks', '任务')}
+            </div>
           </nav>
         </aside>
         <main className="story-main">
@@ -220,7 +221,7 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
           {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('beat')} />}
           {page === 'tracks' && !pageLoading && <Tracks rows={rows} onOpen={open} />}
           {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} />}
-          {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} />}
+          {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('world_rule')} />}
           {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} />}
           {page === 'review' && reviewNotice && <p className="banner" role="status">{reviewNotice}</p>}
           {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => open({ type: row.source, id: row.target_id })} onRebuild={() => void rebuildFromSource()} />}
@@ -306,8 +307,8 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, 
       <header className="page-head">
         <div><h2>拍 <small>{beats.length}</small></h2></div>
         <div className="list-tools">
-          <input placeholder="搜索标题" value={query} onChange={(event) => setQuery(event.target.value)} />
-          <select value={filter} onChange={(event) => setFilter(event.target.value)}>
+          <input aria-label="搜索标题" placeholder="搜索标题" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <select aria-label="按时间线筛选" value={filter} onChange={(event) => setFilter(event.target.value)}>
             <option value="">全部时间线</option>
             {[...timeline.entries()].map(([id, name]) => <option key={String(id)} value={String(id)}>{name}</option>)}
           </select>
@@ -316,12 +317,12 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, 
       </header>
       <div className="table-wrap">
         <table className="story-table">
-          <thead><tr><th>#</th><th>标题</th><th>时间线</th><th>情节线</th><th>情绪</th><th>张力</th><th>出场</th><th>功能</th><th>价值</th></tr></thead>
+          <thead><tr><th>标题</th><th>ID</th><th>序号</th><th>时间线</th><th>情节线</th><th>情绪</th><th>张力</th><th>出场</th><th>功能</th><th>价值</th></tr></thead>
           <tbody>
             {beats.map((row, index) => (
-              <tr key={String(row.id)} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'beat', id: Number(row.id) })) }} onDoubleClick={() => onOpen({ type: 'beat', id: Number(row.id) })}>
-                <td className="num">{text(row.ordinal)}</td>
-                <td><b>{text(row.title)}</b><small>{text(row.story_time_text)}</small></td>
+              <tr key={String(row.id)} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'beat', id: Number(row.id) })) }} onClick={() => onOpen({ type: 'beat', id: Number(row.id) })}>
+                <td><button className="record-title">{text(row.title)}</button><small>{text(row.story_time_text)}</small></td>
+                <td className="num">{text(row.id)}</td><td className="num">{text(row.ordinal)}</td>
                 <td>{timeline.get(row.timeline_id) ?? '—'}</td>
                 <td>{plots.get(Number(row.id))?.join('、') || '—'}</td>
                 <td><Spark value={emotions[index]} max={5} kind="emotion" /><span className={emotions[index] && emotions[index] < 0 ? 'neg' : 'pos'}>{emotions[index]}</span></td>
@@ -383,21 +384,25 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate }: {
     const summary = type === 'shot'
       ? [row.shot_size, row.camera_mov, row.camera_angle, `${text(row.time_ms)} ms`].filter(Boolean).join(' · ')
       : `${nested.length} ${['章', '场', '镜'][depth]}`
-    return <div key={key}>
-      <div className={`tree-row ${type}`} style={{ paddingLeft: 8 + depth * 18 }}
-        onDoubleClick={() => onOpen(target)} onContextMenu={(event) => setMenu(menuAt(event, target))}>
-        {nested.length > 0 ? <button className={`chevron${folded ? '' : ' open'}`} aria-label={folded ? `展开 ${label}` : `折叠 ${label}`} aria-expanded={!folded}
-          onDoubleClick={(event) => event.stopPropagation()} onClick={() => setCollapsed((previous) => {
-            const next = new Set(previous)
-            if (next.has(key)) next.delete(key)
-            else next.add(key)
-            return next
-          })} /> : <span className="chevron leaf" aria-hidden="true" />}
-        <button className="tree-title" onClick={(event) => { if (event.detail === 0) onOpen(target) }}>{label}</button>
-        <small>{summary}</small>
-      </div>
+    return <Fragment key={key}>
+      <tr className={`tree-row ${type}`} onClick={() => onOpen(target)} onContextMenu={(event) => setMenu(menuAt(event, target))}>
+        <td><div className="tree-cell" style={{ paddingLeft: depth * 18 }}>
+          {nested.length > 0 ? <button className={`chevron${folded ? '' : ' open'}`} aria-label={folded ? `展开 ${label}` : `折叠 ${label}`} aria-expanded={!folded}
+            onClick={(event) => {
+              event.stopPropagation()
+              setCollapsed((previous) => {
+                const next = new Set(previous)
+                if (next.has(key)) next.delete(key)
+                else next.add(key)
+                return next
+              })
+            }} /> : <span className="chevron leaf" aria-hidden="true" />}
+          <button className="record-title">{label || '未命名草稿'}</button>
+        </div></td>
+        <td className="num">{id}</td><td>{nodeLabel(type)}</td><td className="tree-summary">{summary}</td>
+      </tr>
       {!folded && nested.length > 0 && drawRows(nested, depth + 1)}
-    </div>
+    </Fragment>
   })
 
   const childIndex = menu ? ARRANGE_TYPES.indexOf(menu.type) : -1
@@ -409,14 +414,18 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate }: {
         <button onClick={() => setCollapsed(new Set())}>展开全部</button>
         <button onClick={() => setCollapsed(new Set(ARRANGE_TYPES))}>折叠全部</button>
       </div></header>
-      <div className="tree">{drawRows(rows.draft ?? [], 0)}{!rows.draft?.length && <p className="muted">暂无草稿</p>}</div>
+      <div className="table-wrap"><table className="story-table tree">
+        <thead><tr><th>标题</th><th>ID</th><th>类型</th><th>摘要</th></tr></thead>
+        <tbody>{drawRows(rows.draft ?? [], 0)}</tbody>
+      </table></div>
+      {!rows.draft?.length && <p className="page-loading">暂无草稿</p>}
       {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate}
         onCreate={parentField ? () => onCreate(ARRANGE_TYPES[childIndex + 1]!, { [parentField]: menu.id }) : undefined} />}
     </div>
   )
 }
 
-function WorldPage({ rows, onOpen, onLocate }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void }) {
+function WorldPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void; onCreate: () => void }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [menu, setMenu] = useState<ListMenu | null>(null)
@@ -424,9 +433,15 @@ function WorldPage({ rows, onOpen, onLocate }: { rows: Record<string, Row[]>; on
   const kinds = [...new Set((rows.world ?? []).map((row) => text(row.kind)).filter(Boolean))]
   return (
     <div className="list-page" onClick={() => { if (menu) setMenu(null) }} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
-      <header className="page-head"><div><h2>世界观 <small>{list.length}</small></h2></div><div className="list-tools"><input placeholder="搜索名称" value={query} onChange={(event) => setQuery(event.target.value)} /><select value={kind} onChange={(event) => setKind(event.target.value)}><option value="">全部类型</option>{kinds.map((item) => <option key={item} value={item}>{item}</option>)}</select></div></header>
-      <div className="table-wrap"><table className="story-table"><thead><tr><th>类型</th><th>名称</th><th>陈述</th><th>代价</th><th>限制</th></tr></thead><tbody>
-        {list.map((row) => <tr key={String(row.id)} onDoubleClick={() => onOpen({ type: 'world_rule', id: Number(row.id) })} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'world_rule', id: Number(row.id) })) }}><td>{text(row.kind)}</td><td><b>{text(row.name)}</b></td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
+      <header className="page-head"><div><h2>世界观 <small>{list.length}</small></h2></div><div className="list-tools">
+        <input aria-label="搜索标题" placeholder="搜索标题" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <select aria-label="按类型筛选" value={kind} onChange={(event) => setKind(event.target.value)}>
+          <option value="">全部类型</option>{kinds.map((item) => <option key={item} value={item}>{item}</option>)}
+        </select>
+        <button onClick={onCreate}>新增世界观</button>
+      </div></header>
+      <div className="table-wrap"><table className="story-table"><thead><tr><th>标题</th><th>ID</th><th>类型</th><th>陈述</th><th>代价</th><th>限制</th></tr></thead><tbody>
+        {list.map((row) => <tr key={String(row.id)} onClick={() => onOpen({ type: 'world_rule', id: Number(row.id) })} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'world_rule', id: Number(row.id) })) }}><td><button className="record-title">{text(row.name)}</button></td><td className="num">{text(row.id)}</td><td>{text(row.kind)}</td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
       </tbody></table></div>
       {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} />}
     </div>
@@ -439,7 +454,10 @@ function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
   const [skills, setSkills] = useState<string[]>([])
   const [draftId, setDraftId] = useState('')
   const [message, setMessage] = useState('')
+  const [jobId, setJobId] = useState('')
   const [busy, setBusy] = useState(false)
+  const { job, error: progressError, retry } = useStoryJob(jobId)
+  const active = Boolean(jobId && isStoryJobActive(job))
   const start = async () => {
     setBusy(true)
     setMessage('')
@@ -460,8 +478,8 @@ function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
         path = dbPath
       }
       if (kind === 'arrange' && !prompt.trim() && !skills.length) throw new Error('编排需要一句意图')
-      await call('story.jobs.start', { kind, path, args, skillPaths: ['arrange', 'render'].includes(kind) ? skills : [] }, 30_000)
-      setMessage('任务已提交，可以在任务管理中查看进度。')
+      const { job: started } = await call<{ job: { id: string } }>('story.jobs.start', { kind, path, args, skillPaths: ['arrange', 'render'].includes(kind) ? skills : [] }, 30_000)
+      setJobId(started.id)
     } catch (cause) {
       setMessage(`${codeOf(cause)}：${messageOf(cause)}`)
     } finally {
@@ -476,7 +494,12 @@ function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
         {(kind === 'render' || kind === 'video_add_episode') && <label className="field"><span>草稿</span><select value={draftId} onChange={(event) => setDraftId(event.target.value)}><option value="">选择草稿</option>{drafts.map((draft) => <option key={String(draft.id)} value={String(draft.id)}>{text(draft.title)}</option>)}</select></label>}
         {(kind === 'arrange' || kind === 'render') && <label className="field"><span>{kind === 'arrange' ? '编排意图' : '渲染提示'}</span><textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>}
         {(kind === 'arrange' || kind === 'render') && <SkillPicker value={skills} onChange={setSkills} disabled={busy} />}
-        <div className="task-actions"><button className="primary" onClick={() => void start()} disabled={busy}>{busy ? '提交中…' : '提交任务'}</button><button onClick={() => void sdk.request('plugin:tasks', 'tasks.open', {}, { timeoutMs: 5000 }).catch(() => undefined)}>打开任务管理</button></div>
+        <div className="task-actions"><button className="primary" onClick={() => void start()} disabled={busy || active}>{busy ? '提交中…' : '提交任务'}</button><button onClick={() => void sdk.request('plugin:tasks', 'tasks.open', {}, { timeoutMs: 5000 }).catch(() => undefined)}>打开任务管理</button></div>
+        {active && <div className="task-current" role="status"><span>{[job?.phase || '等待执行', job?.progress?.note].filter(Boolean).join(' · ')}</span><progress {...jobSteps(job)} aria-label="任务进度" /></div>}
+        {job?.state === 'succeeded' && <p role="status">任务已完成</p>}
+        {job?.state === 'cancelled' && <p role="status">任务已取消</p>}
+        {job?.state === 'failed' && <p role="alert">{job.error?.message || '任务失败'}</p>}
+        {progressError && <p role="alert">{progressError} <button onClick={retry}>重试查询</button></p>}
         {message && <p className="task-message">{message}</p>}
       </div>
     </div>
