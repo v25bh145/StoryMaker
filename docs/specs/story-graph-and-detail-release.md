@@ -23,6 +23,10 @@
 - storyDB pytest：257 passed。
 - storyDB wheel `0.4.0` 在干净 venv 安装成功。
 
+## 运行时要求
+
+- 内置 Python 运行时必须包含 storyDB `>= 0.4.0`（serve v2）。升级代码后若仍报 `E_STORY_HTTP_404 ... /stats`，说明应用还在用旧的 `resources/python`，重新执行 `pnpm run prepare:python` 或把新 wheel 装进该运行时，然后完全退出并重启应用。
+
 ## 已知限制
 
 - 真实 `build_text` / `build_video` 成功路径需要外部 LLM/GLM 密钥与视频源，e2e 未覆盖；任务创建、参数校验、取消、失败与日志路径已覆盖。
