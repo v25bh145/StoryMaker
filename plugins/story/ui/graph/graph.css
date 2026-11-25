@@ -107,3 +107,10 @@
 .edge-edit-form label { display: grid; grid-template-columns: minmax(100px, 1fr) 2fr; align-items: center; gap: 8px; }
 .delete-blocker { grid-template-columns: 1fr auto auto; align-items: center; margin: 5px 0; }
 .graph-app button.danger { color: #a3322b; }
+.graph-filters:has(.type-condition) { width:205px; }
+.graph-conditions .type-conditions { padding:5px 0; border-bottom:1px solid var(--graph-line); }
+.type-conditions header { display:flex; align-items:center; justify-content:space-between; gap:3px; }
+.type-conditions header button { min-height:22px; padding:1px 4px; }
+.type-condition { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:3px; margin-top:4px; }
+.type-condition > :is(input,select,button) { min-width:0; padding-inline:3px; }
+.condition-value { grid-column:1 / -1; }

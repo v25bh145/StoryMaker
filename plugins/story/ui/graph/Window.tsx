@@ -5,10 +5,12 @@ import { type GraphPayload } from './model'
 import { RecordMenu, RecordsPage, menuAt, type ListMenu, type NodeTarget } from './Records'
 import { nodeLabel, NODE_TYPES } from '../copy'
 import { Review } from '../panels'
+import { SkillPicker } from '../Skills'
+import { Tracks } from './Tracks'
 import { RawData } from './RawData'
 import './window.css'
 
-type Page = 'overview' | 'graph' | 'beat' | 'arrange' | 'world_rule' | 'review' | 'tasks' | 'raw' | `records:${string}`
+type Page = 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'raw' | `records:${string}`
 
 interface Stats {
   meta: { title?: string }
@@ -31,13 +33,13 @@ const COUNT_LABELS: Array<[string, string]> = [
 
 const SECTIONS = [
   { label: '', items: [['graph', '全图'], ['overview', '概览']] },
-  { label: '内容', items: [['beat', '拍'], ['arrange', '编排'], ['world_rule', '世界观']] },
+  { label: '内容', items: [['tracks', '轨道']] },
   { label: '工作流', items: [['review', '审阅'], ['tasks', '任务'], ['raw', '原始数据']] },
 ] as const
 const RECORD_SECTIONS = [
   ['entity', 'relation', 'alias', 'timeline', 'plotline', 'theme'],
   ['fact', 'knowledge', 'state_change', 'foreshadow'],
-  ['draft', 'episode', 'scene', 'shot'],
+  ['beat', 'world_rule', 'arrange'],
 ]
 const ROW_SOURCE = [
   ['draft', 'T3_5_draft', 'id'], ['episode', 'T3_1_episode', 'no'], ['scene', 'T3_2_scene', 'ordinal'],
@@ -49,6 +51,7 @@ const ROW_SOURCE = [
 const PAGE_ROWS: Partial<Record<Page, readonly string[]>> = {
   beat: ['beat', 'timeline', 'plotline', 'beatPlotline', 'beatEntity'],
   arrange: ['draft', 'episode', 'scene', 'shot'],
+  tracks: ['draft', 'episode', 'scene', 'shot'],
   world_rule: ['world'],
   tasks: ['draft'],
 }
@@ -82,6 +85,7 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
   const [loading, setLoading] = useState(true)
   const [pageLoading, setPageLoading] = useState(false)
   const [pageError, setPageError] = useState('')
+  const [reviewNotice, setReviewNotice] = useState('')
   const [rawDirty, setRawDirty] = useState(false)
   const dirtyRef = useRef(false)
   const requestRef = useRef(0)
@@ -174,12 +178,19 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
       const files = await sdk.request<string[]>('main', 'dialog.openFile', {
         title: '选择重建源文本',
         filters: [{ name: '文本', extensions: ['md', 'txt'] }],
-      })
+      }, { timeoutMs: 300_000 })
       const source = Array.isArray(files) ? files[0] : ''
       if (!source) return
-      await call('story.jobs.start', { kind: 'build_text', dbPath, args: { source, overwrite: false } }, 30_000)
-    } catch {
-      // 失败由任务窗口展示；这里不打断审阅页。
+      const output = await sdk.saveFile({
+        title: '保存重建的故事库',
+        defaultPath: dbPath.replace(/\.db$/i, '') + '-重建.db',
+      })
+      if (!output) return
+      const target = /\.db$/i.test(output) ? output : output + '.db'
+      await call('story.createProject', { kind: 'build_text', dbPath: target, args: { source } }, 30_000)
+      setReviewNotice('重建任务已提交，进度可在任务管理中查看。')
+    } catch (cause) {
+      setError(messageOf(cause))
     }
   }
 
@@ -194,7 +205,7 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
             {SECTIONS.slice(0, 2).map((section) => <div key={section.label}>{section.label && <p className="nav-section">{section.label}</p>}{section.items.map(([id, label]) => navButton(id, label))}</div>)}
             <details open>
               <summary>节点列表</summary>
-              {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => navButton(`records:${type}`, nodeLabel(type)))}</div>)}
+              {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => type === 'arrange' ? navButton(type, '编排') : ['beat', 'world_rule'].includes(type) ? navButton(type as Page, nodeLabel(type)) : navButton(`records:${type}`, nodeLabel(type)))}</div>)}
             </details>
             {SECTIONS.slice(2).map((section) => <div key={section.label}><p className="nav-section">{section.label}</p>{section.items.map(([id, label]) => navButton(id, label))}</div>)}
           </nav>
@@ -206,11 +217,13 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
           <div className="graph-host" hidden={page !== 'graph'}>
             <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => { setRawMatch(match); setPage('raw') }} />
           </div>
-          {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} />}
+          {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('beat')} />}
+          {page === 'tracks' && !pageLoading && <Tracks rows={rows} onOpen={open} />}
           {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} />}
           {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} />}
           {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} />}
-          {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => open({ type: row.source === 'entity' ? 'entity' : row.source === 'beat' ? 'beat' : 'foreshadow', id: row.target_id })} onRebuild={() => void rebuildFromSource()} />}
+          {page === 'review' && reviewNotice && <p className="banner" role="status">{reviewNotice}</p>}
+          {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => open({ type: row.source, id: row.target_id })} onRebuild={() => void rebuildFromSource()} />}
           {page === 'tasks' && <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} />}
           {page === 'raw' && <RawData dbPath={dbPath} initialMatch={rawMatch} onDirty={onDirty} />}
         </main>
@@ -230,6 +243,7 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
         {COUNT_LABELS.map(([key, label]) => (
           <button key={key} onClick={() => {
             if (key === 'beats') return onJump('beat')
+            if (['drafts', 'episodes', 'scenes', 'shots'].includes(key)) return onJump('arrange')
             if (key === 'worldRules') return onJump('world_rule')
             const type = { entities: 'entity', relations: 'relation', aliases: 'alias', facts: 'fact', knowledge: 'knowledge', stateChanges: 'state_change', foreshadows: 'foreshadow', openForeshadows: 'foreshadow', timelines: 'timeline', plotlines: 'plotline', themes: 'theme', drafts: 'draft', episodes: 'episode', scenes: 'scene', shots: 'shot' }[key]
             if (type) onJump(`records:${type}`)
@@ -262,7 +276,7 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
   )
 }
 
-function BeatsPage({ rows, onOpen, onLocate }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void }) {
+function BeatsPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void; onCreate: () => void }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
   const [menu, setMenu] = useState<ListMenu | null>(null)
@@ -297,6 +311,7 @@ function BeatsPage({ rows, onOpen, onLocate }: { rows: Record<string, Row[]>; on
             <option value="">全部时间线</option>
             {[...timeline.entries()].map(([id, name]) => <option key={String(id)} value={String(id)}>{name}</option>)}
           </select>
+          <button onClick={onCreate}>新增拍</button>
         </div>
       </header>
       <div className="table-wrap">
@@ -390,6 +405,7 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate }: {
   return (
     <div className="list-page" onClick={() => { if (menu) setMenu(null) }} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
       <header className="page-head"><h2>编排</h2><div className="list-tools">
+        <button onClick={() => onCreate('draft')}>新增草稿</button>
         <button onClick={() => setCollapsed(new Set())}>展开全部</button>
         <button onClick={() => setCollapsed(new Set(ARRANGE_TYPES))}>折叠全部</button>
       </div></header>
@@ -420,6 +436,7 @@ function WorldPage({ rows, onOpen, onLocate }: { rows: Record<string, Row[]>; on
 function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
   const [kind, setKind] = useState<'arrange' | 'render' | 'video_add_episode' | 'template'>('arrange')
   const [prompt, setPrompt] = useState('')
+  const [skills, setSkills] = useState<string[]>([])
   const [draftId, setDraftId] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -439,11 +456,11 @@ function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
         const files = await sdk.request<string[]>('main', 'dialog.openFile', { title: '选择要追加的视频', defaultPath: dbPath }, { timeoutMs: 5 * 60_000 })
         const source = (files ?? []).find((file) => /\.(mp4|mov|mkv|m4v|webm)$/i.test(file))
         if (!source) throw new Error('没有选择视频文件')
-        args = { db_path: dbPath, draftId: Number(draftId), source }
+        args = { db_path: dbPath, draft_id: Number(draftId), source }
         path = dbPath
       }
-      if (kind === 'arrange' && !prompt.trim()) throw new Error('编排需要一句意图')
-      await call('story.jobs.start', { kind, path, args }, 30_000)
+      if (kind === 'arrange' && !prompt.trim() && !skills.length) throw new Error('编排需要一句意图')
+      await call('story.jobs.start', { kind, path, args, skillPaths: ['arrange', 'render'].includes(kind) ? skills : [] }, 30_000)
       setMessage('任务已提交，可以在任务管理中查看进度。')
     } catch (cause) {
       setMessage(`${codeOf(cause)}：${messageOf(cause)}`)
@@ -458,6 +475,7 @@ function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
         <div className="segmented">{(['arrange', 'render', 'video_add_episode', 'template'] as const).map((item) => <button key={item} className={kind === item ? 'active' : ''} onClick={() => setKind(item)}>{item === 'arrange' ? '编排' : item === 'render' ? '渲染' : item === 'video_add_episode' ? '追加一集' : '抽模板'}</button>)}</div>
         {(kind === 'render' || kind === 'video_add_episode') && <label className="field"><span>草稿</span><select value={draftId} onChange={(event) => setDraftId(event.target.value)}><option value="">选择草稿</option>{drafts.map((draft) => <option key={String(draft.id)} value={String(draft.id)}>{text(draft.title)}</option>)}</select></label>}
         {(kind === 'arrange' || kind === 'render') && <label className="field"><span>{kind === 'arrange' ? '编排意图' : '渲染提示'}</span><textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>}
+        {(kind === 'arrange' || kind === 'render') && <SkillPicker value={skills} onChange={setSkills} disabled={busy} />}
         <div className="task-actions"><button className="primary" onClick={() => void start()} disabled={busy}>{busy ? '提交中…' : '提交任务'}</button><button onClick={() => void sdk.request('plugin:tasks', 'tasks.open', {}, { timeoutMs: 5000 }).catch(() => undefined)}>打开任务管理</button></div>
         {message && <p className="task-message">{message}</p>}
       </div>

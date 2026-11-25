@@ -3,6 +3,8 @@ import { call, codeOf, messageOf, sdk } from '../api'
 import { nodeLabel } from '../copy'
 import { GraphApp } from '../graph/App'
 import type { GraphPayload } from '../graph/model'
+import { RelatedPanel, relatedChanges, relatedDrafts, type Column, type TableMeta, type RelatedDrafts } from './Related'
+import { BeatSummary } from './Summary'
 import './detail.css'
 
 interface DetailState {
@@ -11,24 +13,6 @@ interface DetailState {
   id?: number | null
   draft?: boolean
   initial?: Record<string, unknown>
-}
-
-interface Column {
-  name: string
-  type: string
-  notNull?: boolean
-  default?: unknown
-  primaryKey?: boolean
-  readonly?: boolean
-  enum?: Array<string | number>
-  foreignKey?: { table: string; column: string; onDelete?: string }
-}
-
-interface TableMeta {
-  name: string
-  primaryKey: string[]
-  readonly: boolean
-  columns: Column[]
 }
 
 interface SchemaPayload {
@@ -45,7 +29,7 @@ interface RecordPayload {
   meta: { type: string; table: string; label: string }
 }
 
-const FIELD_LABELS: Record<string, string> = {
+export const FIELD_LABELS: Record<string, string> = {
   kind: '类型', name: '名称', description: '描述', importance: '重要度', original: '原创',
   from_entity_id: '起点实体', to_entity_id: '终点实体', label: '标签', directed: '有向', strength: '强度',
   target_entity_id: '目标实体', from: '起点', alias: '称谓', type: '类型',
@@ -57,6 +41,19 @@ const FIELD_LABELS: Record<string, string> = {
   episode_id: '章节', draft_id: '草稿', location: '地点', time_of_day: '时段', int_ext: '内外景',
   bgm: '配乐', word_count: '字数', duration_sec: '时长（秒）', parent_draft_id: '父草稿', form: '形式',
   no: '章节号', target_form: '目标形式', language: '语言', created_at: '创建时间', updated_at: '修改时间',
+  entity_id: '实体', beat_id: '拍', from_beat_id: '发起拍', to_beat_id: '后续拍', fact_id: '事实',
+  since_beat_id: '从哪一拍开始', relation_id: '关系', alias_id: '称谓',
+  foreshadow_id: '伏笔', plotline_id: '情节线', scene_id: '场景', learned_from: '获知途径',
+  status: '事件', publicity: '公开程度', state: '知晓状态', field: '变化项目', old_value: '变化前', new_value: '变化后', cause: '变化原因',
+  role: '角色', appearance: '外观与服装', occupation: '职业', identity: '身份', true_identity: '真实身份',
+  want: '欲望', need: '需求', wound: '创伤', lie: '误信', arc_start: '弧光起点', arc_end: '弧光终点',
+  voice: '说话方式', verbal_tics: '口头禅', backstory: '前史', parent_id: '上级地点', geography: '地理特征', atmosphere: '氛围',
+  leader_entity_id: '领袖', territory_entity_id: '领地', ideology: '理念', resources: '资源', structure: '组织结构',
+  logline: '一句话故事', theme_line: '主题句', hook: '开场钩子', cliffhanger: '章末悬念', reversal: '反转',
+  start_ms: '起点（毫秒）', end_ms: '终点（毫秒）', shot_size: '景别', camera_pos: '机位', camera_mov: '运镜',
+  camera_zoom: '镜头变焦', camera_angle: '机位角度', effect: '画面效果', rules_text: '内部规矩',
+  type_before: '原类型', type_after: '新类型', duration_hint: '时长提示', names: '别名', author: '作者',
+
 }
 
 function text(value: unknown): string {
@@ -82,14 +79,12 @@ function initialValue(column: Column): unknown {
 
 export function DetailApp(): React.ReactElement {
   const [state, setState] = useState<DetailState>({})
-  const [tab, setTab] = useState<'fields' | 'graph'>('fields')
+  const [tab, setTab] = useState<'fields' | 'related' | 'graph'>('fields')
   const [record, setRecord] = useState<RecordPayload | null>(null)
   const [schema, setSchema] = useState<SchemaPayload | null>(null)
   const [values, setValues] = useState<Record<string, unknown>>({})
   const [original, setOriginal] = useState<Record<string, unknown>>({})
-  const [related, setRelated] = useState<Record<string, Array<Record<string, unknown>>>>({})
-  const [relatedOriginal, setRelatedOriginal] = useState<Record<string, Array<Record<string, unknown>>>>({})
-  const [relatedDeleted, setRelatedDeleted] = useState<Set<string>>(() => new Set())
+  const [related, setRelated] = useState<RelatedDrafts>({})
   const [options, setOptions] = useState<Record<string, Array<{ value: unknown; label: string }>>>({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -109,15 +104,14 @@ export function DetailApp(): React.ReactElement {
   const oldSchema = (schema?.schemaVersion ?? 24) < (schema?.currentSchemaVersion ?? 24)
 
   const editableColumns = useMemo(
-    () => (table?.columns ?? []).filter((column) => !column.primaryKey && !column.readonly && !['created_at', 'updated_at'].includes(column.name)),
+    () => (table?.columns ?? [])
+      .filter((column) => !column.primaryKey && !column.readonly && !['created_at', 'updated_at'].includes(column.name))
+      .map(referenceColumn),
     [table],
   )
 
-  const dirty = useMemo(() => {
-    if (!table) return false
-    if (JSON.stringify(related) !== JSON.stringify(relatedOriginal) || relatedDeleted.size > 0) return true
-    return editableColumns.some((column) => JSON.stringify(values[column.name] ?? null) !== JSON.stringify(original[column.name] ?? null))
-  }, [editableColumns, original, related, relatedDeleted, relatedOriginal, values, table])
+  const relations = useMemo(() => relatedChanges(related, schema?.tables ?? []), [related, schema])
+  const dirty = Boolean(table && (relations.length || editableColumns.some((column) => values[column.name] !== original[column.name])))
 
   useEffect(() => {
     dirtyRef.current = dirty
@@ -142,7 +136,7 @@ export function DetailApp(): React.ReactElement {
       const schemaPayload = await loadSchema(next.dbPath)
       try {
         const jobs = await call<{ jobs: Array<{ state: string; dbPath: string }> }>('story.jobs.list', undefined, 10_000)
-        setJobBusy((jobs.jobs ?? []).some((job) => (job.state === 'queued' || job.state === 'running') && job.dbPath === next.dbPath))
+        setJobBusy((jobs.jobs ?? []).some((job) => (job.state === 'queued' || job.state === 'running') && job.dbPath === next.dbPath && (job as { kind?: string }).kind !== 'beat_summary'))
       } catch { setJobBusy(false) }
       if (next.draft) {
         const name = schemaPayload.nodeTypes[next.type]?.table
@@ -157,9 +151,7 @@ export function DetailApp(): React.ReactElement {
       setRecord(payload)
       setValues(payload.fields)
       setOriginal(payload.fields)
-      setRelated(JSON.parse(JSON.stringify(payload.related || {})))
-      setRelatedOriginal(JSON.parse(JSON.stringify(payload.related || {})))
-      setRelatedDeleted(new Set())
+      setRelated(relatedDrafts(payload.related ?? {}))
     } catch (cause) {
       setError(`${codeOf(cause)}：${messageOf(cause)}`)
     } finally {
@@ -187,32 +179,48 @@ export function DetailApp(): React.ReactElement {
     }
   }, [load])
 
-  // 外键下拉：按表懒加载一次。
+  const relatedGroups = Object.keys(related).join(',')
   useEffect(() => {
-    if (!state.dbPath || !editableColumns.length) return
+    if (!state.dbPath || !schema) return
+    const path = state.dbPath
     let cancelled = false
-    const tables = [...new Set(editableColumns.filter((column) => column.foreignKey).map((column) => column.foreignKey!.table))]
+    const columns = [...editableColumns, ...(tab === 'related'
+      ? schema.tables.filter((entry) => relatedGroups.split(',').includes(entry.name)).flatMap((entry) => entry.columns.map(referenceColumn))
+      : [])]
+    const tables = new Set(columns.flatMap((column) => column.foreignKey ? [column.foreignKey.table] : []))
     for (const name of tables) {
-      if (options[name]) continue
-      void call<{ rows: Array<Record<string, unknown>> }>('story.rows', { path: state.dbPath, table: name, limit: 500, order: 'id', dir: 'asc' }, 20_000)
-        .then((payload) => {
-          if (cancelled) return
-          const labelField = schema?.nodeTypes && Object.values(schema.nodeTypes).find((item) => item.table === name)?.labelField
-          setOptions((previous) => ({
-            ...previous,
-            [name]: payload.rows.map((row) => ({
-              value: row.id,
-              label: String((labelField && row[labelField]) || row.name || row.title || row.label || row.statement || row.subject || `#${row.id}`),
-            })),
-          }))
-        })
-        .catch(() => undefined)
+      const loadOptions = async () => {
+        const nodeDef = Object.values(schema.nodeTypes).find((item) => item.table === name)
+        const found: Array<{ value: unknown; label: string }> = []
+        for (let offset = 0; !cancelled; offset += 500) {
+          const batch = await call<{ rows: Array<Record<string, unknown>>; total: number }>('story.rows', { path, table: name, limit: 500, offset, order: 'id' }, 20_000)
+          for (const row of batch.rows) {
+            found.push({ value: row.id, label: String(row.label || row.title || row.slugline || row.name || row.statement || row.subject || row.alias || (nodeDef?.labelField && row[nodeDef.labelField]) || `编号 ${row.id}`) })
+          }
+          if (!batch.rows.length || offset + batch.rows.length >= batch.total) break
+        }
+        if (!cancelled) setOptions((previous) => ({ ...previous, [name]: found }))
+      }
+      void loadOptions().catch((cause) => { if (!cancelled) setError(messageOf(cause)) })
     }
     return () => { cancelled = true }
-  }, [editableColumns, options, schema, state.dbPath])
+  }, [editableColumns, relatedGroups, schema, state.dbPath, tab])
+
+  const acceptRecord = useCallback(async (id: number) => {
+    const previous = stateRef.current
+    const next = { dbPath: previous.dbPath, type: previous.type, draft: false, id }
+    if (previous.draft && next.dbPath && next.type) {
+      void sdk.request('main', 'window.retarget', { dedupeKey: `story-detail:${next.dbPath}:${next.type}:${id}` }, { timeoutMs: 4000 }).catch(() => undefined)
+    }
+    stateRef.current = next
+    setState(next)
+    sdk.saveState(next)
+    await load(next)
+    setSavedAt(new Date().toLocaleTimeString())
+  }, [load])
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (!state.dbPath || !state.type || !table) return false
+    if (!state.dbPath || !state.type || !table || saving || oldSchema || jobBusy) return false
     if (!dirty && !state.draft) return true
     setSaving(true)
     setError('')
@@ -222,21 +230,15 @@ export function DetailApp(): React.ReactElement {
         const id = result.node?.id
         setSavedAt(new Date().toLocaleTimeString())
         sdk.setContext({ 'focus.dirty': false })
-        if (id != null) {
-          setOriginal(values)
-          setState((previous) => ({ ...previous, draft: false, id }))
-          stateRef.current = { ...stateRef.current, draft: false, id }
-          void sdk.request("main", "window.retarget", { dedupeKey: `story-detail:${state.dbPath}:${state.type}:${id}` }, { timeoutMs: 4000 }).catch(() => undefined)
-          void load({ dbPath: state.dbPath, type: state.type, id })
-        }
+        if (id != null) await acceptRecord(id)
         return true
       }
       const id = state.id
       if (id == null) return false
       const changed = Object.fromEntries(editableColumns.filter((column) => JSON.stringify(values[column.name] ?? null) !== JSON.stringify(original[column.name] ?? null)).map((column) => [column.name, values[column.name] ?? null]))
       const base = Object.fromEntries(Object.keys(changed).map((name) => [name, original[name] ?? null]))
-      await call('story.saveRecord', { path: state.dbPath, type: state.type, id, fields: changed, base }, 30_000)
-      setOriginal((previous) => ({ ...previous, ...changed }))
+      await call('story.saveRecord', { path: state.dbPath, type: state.type, id, fields: changed, base, related: relations }, 30_000)
+      await load(state)
       setSavedAt(new Date().toLocaleTimeString())
       setConflict(false)
       return true
@@ -247,30 +249,18 @@ export function DetailApp(): React.ReactElement {
     } finally {
       setSaving(false)
     }
-  }, [editableColumns, original, state, table, values, dirty])
+  }, [editableColumns, original, state, table, values, dirty, relations, load, saving, oldSchema, jobBusy, acceptRecord])
 
 
   const overwrite = useCallback(async () => {
     if (!state.dbPath || !state.type || state.id == null || !table) return
     try {
       const latest = await call<RecordPayload>('story.record', { path: state.dbPath, type: state.type, id: state.id }, 20_000)
-      const fields = Object.fromEntries(editableColumns.map((column) => [column.name, values[column.name] ?? null]))
-      const base = Object.fromEntries(editableColumns.map((column) => [column.name, latest.fields[column.name] ?? null]))
-      let pruneOldProfile = false
-      if (state.type === 'entity' && values.kind && original.kind && values.kind !== original.kind) {
-        const choice = await sdk.confirm({ title: '修改实体类型', message: `把类型从 ${String(original.kind)} 改为 ${String(values.kind)}？`, detail: '新类型档案会自动创建；旧类型档案会在保存后删除。取消则回退整个类型修改。', buttons: ['取消', '继续'], cancelId: 0, defaultId: 0 })
-        if (choice !== 1) {
-          setValues((previous) => ({ ...previous, kind: original.kind }))
-          return false
-        }
-        pruneOldProfile = true
-      }
-      const relatedPayload = [
-        ...Object.entries(related).map(([table, rows]) => ({ table, op: 'upsert', rows })),
-        ...[...relatedDeleted].map((item) => { const [table, pk] = item.split('|'); return { table, op: 'delete', pk } }),
-      ]
-      await call('story.saveRecord', { path: state.dbPath, type: state.type, id: state.id, fields, base, ...(pruneOldProfile ? { pruneOldProfile: true } : {}), ...(relatedPayload.length ? { related: relatedPayload } : {}) }, 30_000)
-      setOriginal(latest.fields)
+      const fields = Object.fromEntries(editableColumns.filter((column) => values[column.name] !== original[column.name]).map((column) => [column.name, values[column.name] ?? null]))
+      const base = Object.fromEntries(Object.keys(fields).map((name) => [name, latest.fields[name] ?? null]))
+      const changes = relatedChanges(related, schema?.tables ?? [], latest.related)
+      await call('story.saveRecord', { path: state.dbPath, type: state.type, id: state.id, fields, base, related: changes }, 30_000)
+      await load(state)
       setConflict(false)
       setError('')
       setSavedAt(new Date().toLocaleTimeString())
@@ -279,7 +269,7 @@ export function DetailApp(): React.ReactElement {
       setError(`${codeOf(cause)}：${messageOf(cause)}`)
       if (codeOf(cause) === 'E_JOB_BUSY') setJobBusy(true)
     }
-  }, [editableColumns, state, table, values])
+  }, [editableColumns, state, table, values, load, original, related, schema])
 
   useEffect(() => {
     const offSave = sdk.onRequest('window.save', async (payload) => {
@@ -307,21 +297,6 @@ export function DetailApp(): React.ReactElement {
 
   const label = record?.meta?.label || text(values.name || values.title || values.statement || values.subject || values.alias || values.id)
 
-  const relatedMeta = (name: string) => schema?.tables.find((item) => item.name === name)
-  const updateRelated = (table: string, index: number, column: string, value: unknown) => {
-    setRelated((previous) => ({
-      ...previous,
-      [table]: (previous[table] ?? []).map((row, rowIndex) => rowIndex === index ? { ...row, [column]: value } : row),
-    }))
-  }
-  const deleteRelated = (table: string, row: Record<string, unknown>) => {
-    const meta = relatedMeta(table)
-    if (!meta) return
-    const key = `${table}|${meta.primaryKey.map((name) => String(row[name] ?? '')).join(',')}`
-    setRelated((previous) => ({ ...previous, [table]: (previous[table] ?? []).filter((item) => item !== row) }))
-    setRelatedDeleted((previous) => new Set(previous).add(key))
-  }
-
   const filename = state.dbPath?.split(/[\\/]/).pop() || '故事详情'
   useEffect(() => {
     document.title = filename
@@ -329,7 +304,9 @@ export function DetailApp(): React.ReactElement {
   }, [filename, dirty])
   const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null
 
-  const relatedEntries = Object.entries(related)
+  const summaryFields = Object.fromEntries(editableColumns
+    .filter((column) => column.name !== 'summary' && (state.draft ? values[column.name] != null : values[column.name] !== original[column.name]))
+    .map((column) => [column.name, values[column.name]]))
   const status = saving ? '保存中…' : dirty ? '未保存' : savedAt ? `已保存 ${savedAt}` : '已保存'
 
   return (
@@ -352,9 +329,24 @@ export function DetailApp(): React.ReactElement {
 
       {center && <nav className="detail-tabs" aria-label="节点详情">
         <button aria-current={tab === 'fields' ? 'page' : undefined} onClick={() => setTab('fields')}>记录</button>
+        <button aria-current={tab === 'related' ? 'page' : undefined} onClick={() => setTab('related')}>关联记录</button>
         <button aria-current={tab === 'graph' ? 'page' : undefined} onClick={() => setTab('graph')}>关联图谱</button>
       </nav>}
       {tab === 'graph' && center && state.dbPath && <DetailGraph dbPath={state.dbPath} center={center} />}
+      {table && state.id != null && <div className="detail-related-host" hidden={tab !== 'related'}>
+        <RelatedPanel
+        drafts={related} tables={schema?.tables ?? []} parent={table.name} parentId={state.id} disabled={loading || saving || oldSchema || jobBusy}
+        change={(group, rows) => setRelated((current) => ({ ...current, [group]: rows }))}
+        lookup={(column, value) => {
+          const reference = referenceColumn(column)
+          return reference.foreignKey ? options[reference.foreignKey.table]?.find((item) => item.value === value)?.label : undefined
+        }}
+        field={(column, value, onChange, key) => {
+          const reference = referenceColumn(column)
+          return <Field key={key} column={reference} value={value} onChange={onChange} dbPath={state.dbPath ?? ''} friendly
+            options={reference.foreignKey ? options[reference.foreignKey.table] : undefined} />
+        }} />
+      </div>}
       <main className="detail-body" hidden={tab !== 'fields'}>
         {loading ? <p className="muted">正在读取…</p> : (
           <>
@@ -374,42 +366,9 @@ export function DetailApp(): React.ReactElement {
               </div>
             </section>
 
-            {relatedEntries.length > 0 && (
-              <section className="detail-card">
-                <h2>关联</h2>
-                {relatedEntries.map(([name, rows]) => (
-                  <div className="related-block" key={name}>
-                    <h3>{name} <small>{rows.length}</small></h3>
-                    {rows.length === 0 ? <p className="muted">没有关联行</p> : (
-                      <div className="related-table">
-                        {rows.slice(0, 20).map((row, index) => {
-                          const meta = relatedMeta(name)
-                          const columns = (meta?.columns ?? []).filter((column) => !column.primaryKey && !column.readonly && column.name !== 'created_at')
-                          return (
-                            <div className="related-row" key={`${name}:${index}`}>
-                              {columns.slice(0, 6).map((column) => (
-                                <label key={column.name} title={column.name}>
-                                  <span>{FIELD_LABELS[column.name] || column.name}</span>
-                                  {column.enum ? (
-                                    <select value={String(row[column.name] ?? '')} onChange={(event) => updateRelated(name, index, column.name, column.enum?.find((option) => String(option) === event.target.value) ?? null)}>
-                                      <option value="">—</option>
-                                      {column.enum.map((option) => <option key={option} value={option}>{option}</option>)}
-                                    </select>
-                                  ) : (
-                                    <input value={text(row[column.name])} onChange={(event) => updateRelated(name, index, column.name, event.target.value)} />
-                                  )}
-                                </label>
-                              ))}
-                              <button className="link danger" onClick={() => deleteRelated(name, row)}>删除</button>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </section>
-            )}
+            {state.type === 'beat' && state.dbPath && <BeatSummary dbPath={state.dbPath} id={state.id}
+              summary={text(values.summary)} fields={summaryFields} labels={FIELD_LABELS}
+              disabled={oldSchema || jobBusy || saving || relations.length > 0} draftRelations={relations.length > 0} onApplied={(id) => void acceptRecord(id)} />}
           </>
         )}
       </main>
@@ -454,31 +413,37 @@ const NODE_BY_TABLE: Record<string, string> = {
   T3_1_episode: 'episode', T3_2_scene: 'scene', T3_4_shot: 'shot',
 }
 
+function referenceColumn(column: Column): Column {
+  if (column.name !== 'reader_reveal_beat_id') return column
+  return { ...column, foreignKey: { table: 'T2_1_beat', column: 'id' } }
+}
+
 function Field({
   column,
   value,
   options,
   dbPath,
   onChange,
+  friendly = false,
 }: {
   column: Column
   value: unknown
   options?: Array<{ value: unknown; label: string }>
   dbPath: string
+  friendly?: boolean
   onChange: (value: unknown) => void
 }) {
-  const label = FIELD_LABELS[column.name] ?? column.name
-  const common = { id: `field-${column.name}`, value: value == null ? '' : String(value) }
+  const label = FIELD_LABELS[column.name] ?? (friendly ? '补充信息' : column.name)
+  const common = { value: value == null ? '' : String(value) }
   if (column.foreignKey) {
     return (
       <label className="field" data-field={column.name}>
         <span>{label}{column.notNull && <b>*</b>}</span>
         <span className="field-ref">
-          <select value={value == null ? '' : String(value)} onChange={(event) => onChange(event.target.value === '' ? null : Number(event.target.value))}>
-            <option value="">（空）</option>
-            {(options ?? []).map((option) => <option key={String(option.value)} value={String(option.value)}>{option.label}</option>)}
-          </select>
-          {value != null && column.foreignKey && NODE_BY_TABLE[column.foreignKey.table] && (() => {
+          <ReferenceSelect label={label} value={value}
+            options={column.name === 'reader_reveal_beat_id' ? [{ value: -1, label: '尚未揭示' }, ...(options ?? [])] : options}
+            onChange={(next) => onChange(column.name === 'reader_reveal_beat_id' && next == null ? -1 : next)} />
+          {value != null && Number(value) >= 0 && column.foreignKey && NODE_BY_TABLE[column.foreignKey.table] && (() => {
             const type = NODE_BY_TABLE[column.foreignKey!.table]
             const id = Number(value)
             const label = (options ?? []).find((option) => Number(option.value) === id)?.label ?? String(value)
@@ -486,9 +451,8 @@ function Field({
               <>
                 <button type="button" className="ref-link" title="打开详情" onClick={() => void sdk.request('plugin:story', 'story.openDetail', { path: dbPath, type, id }).catch(() => undefined)}>详情</button>
                 <button type="button" className="ref-link" title="在图谱中查看" onClick={() => void sdk.request('plugin:story', 'story.openGraph', { path: dbPath, focus: { type, id } }).catch(() => undefined)}>图谱</button>
-                <button type="button" className="ref-link" title="聚焦该节点" onClick={() => void sdk.request('plugin:story', 'story.openGraph', { path: dbPath, focus: { type, id } }).catch(() => undefined)}>聚焦</button>
                 <button type="button" className="ref-link" title="复制名称和 ID" onClick={() => void navigator.clipboard.writeText(`${label} (${type}:${id})`).catch(() => undefined)}>复制</button>
-                <button type="button" className="ref-link" title="清除引用" onClick={() => onChange(null)}>清除</button>
+                <button type="button" className="ref-link" title="清除引用" onClick={() => onChange(column.name === 'reader_reveal_beat_id' ? -1 : null)}>清除</button>
               </>
             )
           })()}
@@ -501,8 +465,8 @@ function Field({
       <label className="field" data-field={column.name}>
         <span>{label}{column.notNull && <b>*</b>}</span>
         <select {...common} onChange={(event) => onChange(column.enum?.find((option) => String(option) === event.target.value) ?? null)}>
-          {!column.notNull && <option value="">（空）</option>}
-          {column.enum.map((option) => <option key={option} value={option}>{option}</option>)}
+          <option value="">请选择</option>
+          {column.enum.map((option) => <option key={option} value={option}>{friendly ? DISPLAY_VALUES[String(option)] ?? option : option}</option>)}
         </select>
       </label>
     )
@@ -542,4 +506,29 @@ function Field({
       />
     </label>
   )
+}
+
+
+const DISPLAY_VALUES: Record<string, string> = {
+  actor: '行动者', witness: '在场见证', mentioned: '被提及', location: '地点',
+  public: '公开', secret: '秘密', rumored: '传闻', start: '开始', changed: '发生变化', end: '结束',
+  knows: '知道', suspects: '怀疑', unaware: '不知情', misled: '被误导',
+  planted: '埋设', emphasized: '强调', paid: '回收', subverted: '反转',
+}
+
+function ReferenceSelect({ label, value, options, onChange }: { label: string; value: unknown; options?: Array<{ value: unknown; label: string }>; onChange: (value: unknown) => void }) {
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLocaleLowerCase()
+  const matches = (options ?? []).filter((item) => item.label.toLocaleLowerCase().includes(needle))
+  const selected = options?.find((item) => item.value === value)
+  const visible = matches.slice(0, 100)
+  if (selected && !visible.includes(selected)) visible.unshift(selected)
+  return <span className="reference-select">
+    {(options?.length ?? 0) > 20 && <input aria-label={`搜索${label}`} placeholder={`搜索${label}`} value={query} onChange={(event) => setQuery(event.target.value)} />}
+    <select aria-label={label} value={String(value ?? '')} onChange={(event) => onChange(event.target.value === '' ? null : Number(event.target.value))}>
+      <option value="">{options ? '请选择' : '正在读取选项…'}</option>
+      {value != null && !selected && <option value={String(value)}>已选记录</option>}
+      {visible.map((item) => <option key={String(item.value)} value={String(item.value)}>{item.label}</option>)}
+    </select>
+  </span>
 }

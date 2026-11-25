@@ -235,15 +235,30 @@ test('图谱过滤、搜索与新增入口', async () => {
 
     await frame.locator('.graph-types button', { hasText: '实体' }).click()
     await expect(frame.locator('.graph-meta')).toContainText('52 / 670 节点')
-    await frame.getByLabel('筛选字段').selectOption('kind')
-    await frame.getByLabel('筛选值').selectOption('character')
+    const entityFilters = frame.getByRole('region', { name: '实体的条件' })
+    await entityFilters.getByRole('button', { name: '加条件' }).click()
+    await entityFilters.getByLabel('筛选字段').first().selectOption('kind')
+    await entityFilters.getByLabel('筛选值').first().selectOption('character')
     await expect(frame.locator('.graph-meta')).not.toContainText('52 / 670 节点')
-    await frame.locator('.graph-views summary').click()
-    await frame.getByLabel('视图名称').fill('角色视图')
+    await entityFilters.getByRole('button', { name: '加条件' }).click()
+    await entityFilters.getByLabel('筛选字段').nth(1).selectOption('importance')
+    await entityFilters.getByLabel('比较方式').nth(1).selectOption('gte')
+    await entityFilters.getByLabel('筛选值').nth(1).fill('3')
+    await frame.locator('.graph-types button').filter({ hasText: /^拍/ }).click()
+    const beatFilters = frame.getByRole('region', { name: '拍的条件' })
+    await beatFilters.getByRole('button', { name: '加条件' }).click()
+    await expect(beatFilters.getByLabel('筛选字段').locator('option[value="importance"]')).toHaveCount(0)
+    await beatFilters.getByLabel('筛选字段').selectOption('function_tag')
+    await expect(beatFilters.getByLabel('筛选值').locator('option')).not.toHaveCount(1)
+    await beatFilters.getByLabel('筛选值').selectOption({ index: 1 })
+    await frame.locator('.graph-views summary', { hasText: '筛选视图' }).click()
+    await frame.getByLabel('视图名称').fill('角色与拍')
     await frame.getByRole('button', { name: '保存视图' }).click()
-    await frame.getByLabel('筛选值').selectOption('location')
-    await frame.getByLabel('已保存视图').selectOption('角色视图')
-    await expect(frame.getByLabel('筛选值')).toHaveValue('character')
+    await entityFilters.getByLabel('筛选值').first().selectOption('location')
+    await frame.getByLabel('已保存视图').selectOption('角色与拍')
+    await expect(entityFilters.getByLabel('筛选值').first()).toHaveValue('character')
+    await expect(entityFilters.getByLabel('筛选值').nth(1)).toHaveValue('3')
+    await expect(beatFilters.getByLabel('筛选字段')).toHaveValue('function_tag')
 
     const before = await countTabs(sm, 'story-detail')
     await frame.getByLabel('新增节点').selectOption('entity')
@@ -326,6 +341,14 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await expect(frame.locator('.tree-row.shot')).toHaveCount(0)
     await frame.locator('button', { hasText: '展开全部' }).click()
     await expect(frame.locator('.tree-row.scene').first()).toBeVisible()
+
+    await frame.getByRole('button', { name: '轨道', exact: true }).click()
+    await expect(frame.getByLabel('时间标尺')).toBeVisible()
+    const clip = frame.locator('.shot-track .track-clip').first()
+    await clip.click()
+    await expect(frame.locator('.track-selection')).toContainText('镜头')
+    await expect(frame.getByRole('slider', { name: '轨道缩放' })).toBeVisible()
+
 
     await frame.locator('.story-sidebar nav button', { hasText: '世界观' }).click()
     await expect(frame.locator('.story-table tbody tr')).toHaveCount(10, { timeout: 20_000 })
@@ -433,28 +456,42 @@ test('folder：.db 批量探测并标记故事库', async () => {
   }
 })
 
-test('故事设置：新建库字段与最近库入口', async () => {
+test('独立的新建故事库窗口可创建并打开空白库', async () => {
   test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-settings-'))
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-new-db-'))
+  const db = path.join(userDataDir, '新故事.db')
   const sm = await StoryMakerApp.launch({
     userDataDir,
-    env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
+    env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_SAVE_FILE: db },
   })
   try {
     await sm.command('story.settings')
     const [group] = await sm.windows({ typeId: 'story-settings' })
     await sm.waitForReady(group!.id)
-    const frame = sm.frame(group!.id)
-    await expect(frame.locator('p.eyebrow', { hasText: '新建故事库' })).toBeVisible()
-    await expect(frame.locator('select').last()).toHaveValue('novel')
-    await expect(frame.locator('button', { hasText: '从文本建库' })).toBeVisible()
-    await expect(frame.locator('button', { hasText: '打开已有库' })).toBeVisible()
-    await expect(frame.getByText(/服务 apiVersion/)).toContainText('apiVersion 2', { timeout: 20_000 })
+    const settings = sm.frame(group!.id)
+    await expect(settings.getByRole('button', { name: '打开已有库…' })).toBeVisible()
+    await settings.getByRole('button', { name: '新建故事库…', exact: true }).click()
+    await expect.poll(async () => countTabs(sm, 'story-new')).toBe(1)
+    const [create] = await sm.windows({ typeId: 'story-new' })
+    await sm.waitForReady(create!.id)
+    const frame = sm.frame(create!.id)
+    for (const name of ['空白故事库', '导入文本', '导入视频', '从模板创建']) {
+      await expect(frame.getByRole('button', { name, exact: true })).toBeVisible()
+    }
+    await frame.getByLabel('故事标题').fill('新故事')
+    await frame.getByRole('button', { name: '保存位置…' }).click()
+    await frame.getByRole('button', { name: '创建故事库', exact: true }).click()
+    await expect(frame.getByRole('status')).toHaveText('故事库已创建', { timeout: 20_000 })
+    await frame.getByRole('button', { name: '打开故事库', exact: true }).click()
+    await expect.poll(async () => countTabs(sm, 'story-graph')).toBe(1)
+    const [graph] = await sm.windows({ typeId: 'story-graph' })
+    await expect(sm.frame(graph!.id).locator('.story-file strong')).toHaveText('新故事.db')
+    const summary = await sm.request<{ meta: { title: string } }>('plugin:story', 'story.stats', { path: db })
+    expect(summary.meta.title).toBe('新故事')
   } finally {
     await sm.dispose()
   }
 })
-
 
 test('原始数据：外部修改后保存显示冲突行', async () => {
   test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
@@ -909,6 +946,44 @@ test('空库：图谱空态与概览零计数', async () => {
     await expect(frame!.locator('.graph-empty')).toContainText('这个库里还没有可显示的节点', { timeout: 20_000 })
     await frame!.locator('button', { hasText: '概览' }).click()
     await expect(frame!.locator('.stat', { hasText: '实体' }).first()).toContainText('0', { timeout: 20_000 })
+  } finally {
+    await sm.dispose()
+  }
+})
+
+
+test('详情关联通过名称选择外键，可新增、编辑并删除', async () => {
+  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-related-'))
+  const db = path.join(userDataDir, 'related.db')
+  fs.copyFileSync(V23, db)
+  const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
+  try {
+    const { node: beat } = await sm.request<{ node: { id: number } }>('plugin:story', 'story.createRecord', {
+      path: db, type: 'beat', fields: { title: '关联验收', ordinal: 901 },
+    })
+    const { node: entity } = await sm.request<{ node: { id: number } }>('plugin:story', 'story.createRecord', {
+      path: db, type: 'entity', fields: { name: '关联验收人物', kind: 'character' },
+    })
+    await sm.request('plugin:story', 'story.openDetail', { path: db, type: 'beat', id: beat.id })
+    const [group] = await sm.windows({ typeId: 'story-detail' })
+    await sm.waitForReady(group!.id)
+    const frame = sm.frame(group!.id)
+    await frame.getByRole('button', { name: '关联记录', exact: true }).click()
+    await frame.getByRole('button', { name: '新增出场与参与' }).click()
+    const editor = frame.locator('.relation-fields')
+    await editor.getByRole('combobox', { name: '实体', exact: true }).selectOption({ label: '关联验收人物' })
+    await frame.locator('.detail-actions .primary').click()
+    const related = async () => (await sm.request<{ related: Record<string, Array<{ entity_id: number; role: string }>> }>('plugin:story', 'story.record', { path: db, type: 'beat', id: beat.id })).related.T2_2_beat_entity
+    await expect.poll(related).toEqual([expect.objectContaining({ entity_id: entity.id, role: 'actor' })])
+    const card = frame.locator('.relation-item').filter({ hasText: '关联验收人物' })
+    await card.getByRole('button', { name: '查看与编辑' }).click()
+    await card.getByLabel('角色').selectOption('witness')
+    await frame.locator('.detail-actions .primary').click()
+    await expect.poll(related).toEqual([expect.objectContaining({ entity_id: entity.id, role: 'witness' })])
+    await card.getByRole('button', { name: '删除', exact: true }).click()
+    await frame.locator('.detail-actions .primary').click()
+    await expect.poll(related).toEqual([])
   } finally {
     await sm.dispose()
   }

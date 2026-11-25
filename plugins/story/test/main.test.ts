@@ -141,13 +141,13 @@ describe('story 插件主模块', () => {
     await expect(world.call('story.overview', { projectId: 'abc' })).rejects.toMatchObject({ code: 'E_INVALID' })
   })
 
-  it('命令能开窗，新建项目打开设置', async () => {
+  it('命令分别打开设置和新建库窗口', async () => {
     const open = (await world.call('command.execute', { commandId: 'story.settings' })) as { ok: boolean }
     expect(open.ok).toBe(true)
     expect(world.opened).toEqual(['story-settings'])
 
     await world.call('command.execute', { commandId: 'story.newProject' })
-    expect(world.opened).toEqual(['story-settings', 'story-settings'])
+    expect(world.opened).toEqual(['story-settings', 'story-new'])
 
     const unknown = (await world.call('command.execute', { commandId: 'nope' })) as { ok: boolean }
     expect(unknown.ok).toBe(false)

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { call, messageOf } from '../api'
-import { GRAPH_FIELDS, nodeLabel, NODE_TYPES } from '../copy'
+import { nodeLabel, NODE_TYPES } from '../copy'
 import { useGraphActions } from './Actions'
 import { GraphCanvas, type CanvasControls } from './Canvas'
 import { NODE_COLORS, neighborhood, type GraphEdge, type GraphNode, type GraphPayload } from './model'
+import { matchesConditions, TypeConditions, type Filters, type Condition } from './Filters'
 import './graph.css'
 
 export interface GraphLocation { id: string }
@@ -17,11 +18,9 @@ interface SearchResult {
 
 export interface RawMatch { table: string; field: string; value: string; snippet: string }
 interface SearchPayload { results: SearchResult[]; rawMatches?: RawMatch[] }
-interface Filter { field: string; value: string }
-interface SavedView { name: string; types: string[]; filter: Filter }
+interface SavedView { name: string; types: string[]; filters?: Filters; filter?: Pick<Condition, 'field' | 'value'> }
 
 const RESULT_PAGE = 50
-const EMPTY_FILTER: Filter = { field: '', value: '' }
 const EMPTY_NODES: GraphNode[] = []
 const EMPTY_EDGES: GraphEdge[] = []
 
@@ -37,7 +36,8 @@ interface Props {
 export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch }: Props) {
   const [hops, setHops] = useState(1)
   const [types, setTypes] = useState<string[]>([])
-  const [filter, setFilter] = useState<Filter>(EMPTY_FILTER)
+  const [filters, setFilters] = useState<Filters>({})
+  const [filterType, setFilterType] = useState('')
   const [scope, setScope] = useState<'label' | 'full'>('label')
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchPayload | null>(null)
@@ -64,18 +64,15 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
     const existing = new Set(scopedNodes.map((node) => node.id))
     return { nodes: scopedNodes, edges: edges.filter((edge) => existing.has(edge.source) && existing.has(edge.target)), center }
   }, [data, center, hops])
-  const counts = useMemo(() => {
-    const byType: Record<string, number> = {}
-    for (const node of layout.nodes) byType[node.type] = (byType[node.type] ?? 0) + 1
+  const groups = useMemo(() => {
+    const byType: Record<string, GraphNode[]> = {}
+    for (const node of layout.nodes) (byType[node.type] ??= []).push(node)
     return byType
   }, [layout])
+  const visibleFilterTypes = [...new Set(types.length ? types : [filterType, ...Object.keys(filters).filter((type) => filters[type]?.length)])]
+    .filter((type) => groups[type])
   const typed = useMemo(() => layout.nodes.filter((node) => types.length === 0 || types.includes(node.type)), [layout, types])
-  const fields = useMemo(() => [...new Set(typed.flatMap((node) => Object.keys(node.attrs ?? {})))].sort(), [typed])
-  const values = useMemo(() => [...new Set(typed.flatMap((node) => {
-    const value = node.attrs?.[filter.field]
-    return value == null || value === '' ? [] : [String(value)]
-  }))].sort((a, b) => a.localeCompare(b, 'zh', { numeric: true })), [typed, filter.field])
-  const filtered = useMemo(() => typed.filter((node) => !filter.field || !filter.value || String(node.attrs?.[filter.field]) === filter.value), [typed, filter])
+  const filtered = useMemo(() => typed.filter((node) => matchesConditions(node, filters[node.type] ?? [])), [typed, filters])
   const filteredIds = useMemo(() => new Set(filtered.map((node) => node.id)), [filtered])
   const matches = useMemo(() => (results?.results ?? []).filter((item) => filteredIds.has(item.id)), [filteredIds, results])
   const visible = useMemo(() => {
@@ -106,7 +103,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
   useEffect(() => {
     if (!location) return
     setTypes([])
-    setFilter(EMPTY_FILTER)
+    setFilters({})
     setQuery('')
     setResults(null)
     setSelected(location.id)
@@ -162,34 +159,39 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
       {error && <div className="banner error">{error}<button onClick={() => setError('')}>关闭</button></div>}
       <div className="graph-workspace">
         <aside className="graph-filters" aria-label="图谱筛选">
-          <div className="graph-filter-title"><b>节点类型</b><button disabled={!types.length && !filter.field} onClick={() => { setTypes([]); setFilter(EMPTY_FILTER) }}>重置</button></div>
+          <div className="graph-filter-title"><b>节点类型</b><button disabled={!types.length && !Object.values(filters).some((conditions) => conditions.length)} onClick={() => { setTypes([]); setFilters({}) }}>重置</button></div>
           <div className="graph-types">
-            {Object.entries(counts).map(([type, count]) => (
+            {Object.entries(groups).map(([type, nodes]) => (
               <button key={type} aria-pressed={types.includes(type)} onClick={() => {
                 setTypes((previous) => previous.includes(type) ? previous.filter((item) => item !== type) : [...previous, type])
-                setFilter(EMPTY_FILTER)
-              }}><i style={{ background: NODE_COLORS[type] }} />{nodeLabel(type)}<small>{count}</small></button>
+              }}><i style={{ background: NODE_COLORS[type] }} />{nodeLabel(type)}<small>{nodes.length}</small></button>
             ))}
           </div>
-          <label className="graph-field">值筛选
-            <select aria-label="筛选字段" value={filter.field} onChange={(event) => setFilter({ field: event.target.value, value: '' })}>
-              <option value="">选择字段</option>
-              {fields.map((field) => <option key={field} value={field}>{GRAPH_FIELDS[field] ?? field}</option>)}
-            </select>
-          </label>
-          {filter.field && <select aria-label="筛选值" value={filter.value} onChange={(event) => setFilter({ ...filter, value: event.target.value })}>
-            <option value="">全部值</option>{values.map((value) => <option key={value} value={value}>{value}</option>)}
-          </select>}
+          <details className="graph-views graph-conditions" open><summary>各类型值筛选</summary>
+            {!types.length && <select aria-label="添加类型条件" value={filterType} onChange={(event) => setFilterType(event.target.value)}>
+              <option value="">选择节点类型</option>
+              {Object.keys(groups).map((type) => <option key={type} value={type}>{nodeLabel(type)}</option>)}
+            </select>}
+            {visibleFilterTypes.map((type) => <TypeConditions key={type} type={type}
+              nodes={groups[type] ?? []} conditions={filters[type] ?? []}
+              onChange={(conditions) => setFilters((current) => ({ ...current, [type]: conditions }))} />)}
+          </details>
           {!center && <details className="graph-views"><summary>筛选视图</summary>
             {views.length > 0 && <select aria-label="已保存视图" value="" onChange={(event) => {
               const view = views.find((item) => item.name === event.target.value)
-              if (view) { setTypes(view.types); setFilter(view.filter) }
+              if (view) {
+                setTypes(view.types)
+                const legacy = view.filter
+                setFilters(view.filters ?? (legacy?.field && legacy.value
+                  ? Object.fromEntries((view.types.length ? view.types : Object.keys(groups)).map((type) => [type, [{ ...legacy, op: 'eq' as const }]]))
+                  : {}))
+              }
             }}><option value="">选择视图</option>{views.map((view) => <option key={view.name}>{view.name}</option>)}</select>}
             <form onSubmit={(event) => {
               event.preventDefault()
               const name = viewName.trim()
               if (!name) return
-              const next = [...views.filter((item) => item.name !== name), { name, types, filter }]
+              const next = [...views.filter((item) => item.name !== name), { name, types, filters }]
               localStorage.setItem(viewKey, JSON.stringify(next))
               setViews(next)
               setViewName('')
@@ -229,7 +231,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           {!center && <button className="danger" onClick={() => void actions.deleteNode(menu.node!)}>删除节点</button>}
         </>}
         {!menu.node && menu.edge && <button onClick={() => actions.inspectEdge(menu.edge)}>查看连线</button>}
-        {!menu.node && !menu.edge && <button onClick={() => { setTypes([]); setFilter(EMPTY_FILTER); setQuery(''); setResults(null) }}>清除筛选与搜索</button>}
+        {!menu.node && !menu.edge && <button onClick={() => { setTypes([]); setFilters({}); setQuery(''); setResults(null) }}>清除筛选与搜索</button>}
       </div>}
       {actions.dialogs}
     </div>

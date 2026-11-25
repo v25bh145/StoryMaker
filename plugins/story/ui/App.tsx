@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { sdk } from './api'
+import { NewProject } from './NewProject'
 import { SettingsApp } from './SettingsApp'
 import type { NodeTarget } from './graph/Records'
 import { GraphWindow } from './graph/Window'
 import { DetailApp } from './detail/App'
 
 export function App() {
+  if (sdk.typeId === 'story-new') return <NewProject />
   if (sdk.typeId === 'story-settings') return <SettingsApp />
   if (sdk.typeId === 'story-graph') return <GraphWindowHost />
   if (sdk.typeId === 'story-detail') return <DetailApp />

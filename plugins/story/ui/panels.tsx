@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { call, messageOf } from './api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { call, messageOf, sdk } from './api'
 import type {
   BeatRow,
   DraftDetail,
@@ -13,6 +13,7 @@ import type {
   SceneRow,
   SelectionKind,
 } from './types'
+import './review.css'
 
 const KINDS = ['character', 'location', 'faction', 'organization', 'item', 'concept', 'creature', 'event', 'other']
 const EDITABLE = new Set(['open_relation', 'unpaid_foreshadow', 'suspicious_kind'])
@@ -50,18 +51,21 @@ function usePage<T>(topic: string, projectPath: string, query: Record<string, un
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
+  const generation = useRef(0)
   const load = useCallback(
     async (after: number) => {
+      const id = ++generation.current
       setLoading(true)
       setError('')
       try {
         const payload = await call<Page<T> & { ok: boolean }>(topic, { path: projectPath, after, ...query }, 20_000)
+        if (id !== generation.current) return
         setItems((current) => (after ? [...current, ...payload.items] : payload.items))
         setNext(payload.next ?? null)
       } catch (caught) {
-        setError(messageOf(caught))
+        if (id === generation.current) setError(messageOf(caught))
       } finally {
-        setLoading(false)
+        if (id === generation.current) setLoading(false)
       }
     },
     [topic, projectPath, JSON.stringify(query)],
@@ -70,9 +74,10 @@ function usePage<T>(topic: string, projectPath: string, query: Record<string, un
   useEffect(() => {
     setItems([])
     void load(0)
+    return () => { generation.current += 1 }
   }, [load])
 
-  return { items, next, error, loading, loadMore: () => next !== null && void load(next) }
+  return { items, next, error, loading, reload: () => void load(0), loadMore: () => next !== null && void load(next) }
 }
 
 /* ------------------------------------------------------------------ 概览 */
@@ -269,6 +274,15 @@ export function Drafts({
 
 /* ------------------------------------------------------------------ 审阅 */
 
+const ISSUE_LABELS: Record<string, string> = {
+  open_relation: '关系未标结束', unpaid_foreshadow: '伏笔尚未回收', suspicious_kind: '实体类型待确认',
+  missing_field: '缺少信息', placeholder: '占位实体', unmapped: '拍未纳入编排', unplanted: '伏笔未关联拍',
+  emphasized_without_plant: '强调过但未埋设', beat_missing_summary: '拍缺摘要',
+  beat_without_participants: '拍缺出场记录', payoff_without_plant: '回收过但未埋设',
+  scene_without_shots: '场景缺镜头', overlapping_shot: '镜头时间重叠',
+}
+const SEVERITY_LABELS: Record<string, string> = { error: '优先处理', warn: '待检查', info: '提示' }
+
 export function Review({
   projectPath,
   selection,
@@ -283,7 +297,14 @@ export function Review({
   onRebuild?: () => void
 }) {
   const [issue, setIssue] = useState('')
-  const page = usePage<ReviewRow>('story.review', projectPath, issue ? { issue } : {})
+  const [severity, setSeverity] = useState('')
+  const [query, setQuery] = useState('')
+  const [search, setSearch] = useState('')
+  const page = usePage<ReviewRow>('story.review', projectPath, { paged: 1, limit: 100, issue, severity, q: search })
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(query.trim()), 180)
+    return () => window.clearTimeout(timer)
+  }, [query])
   const [summary, setSummary] = useState<ReviewSummaryRow[]>([])
   const [editing, setEditing] = useState('')
   const [beats, setBeats] = useState<BeatRow[]>([])
@@ -305,7 +326,7 @@ export function Review({
     refreshSummary()
   }, [refreshSummary, page.items.length])
 
-  const rowKey = (row: ReviewRow) => `${row.issue}:${row.target_id}`
+  const rowKey = (row: ReviewRow) => `${row.issue}:${row.source}:${row.target_id}`
   const editable = (row: ReviewRow) => EDITABLE.has(row.issue)
 
   const openEditor = async (row: ReviewRow) => {
@@ -362,35 +383,38 @@ export function Review({
     }
   }
 
-  const issues = ['open_relation', 'unpaid_foreshadow', 'suspicious_kind']
+  const reload = useRef(page.reload)
+  reload.current = page.reload
+  useEffect(() => sdk.onEvent('story.dbChanged', (payload) => {
+    if ((payload as { dbPath?: string })?.dbPath === projectPath) {
+      reload.current()
+      refreshSummary()
+    }
+  }), [projectPath, refreshSummary])
+
+  const issues = [...new Set([...summary.map((row) => row.issue), ...EDITABLE, ...(issue ? [issue] : [])])]
+  const count = (level: string) => summary.reduce((total, row) => total + (level === '' || row.severity === level ? row.count : 0), 0)
+  const refresh = () => { setRemoved([]); setNotes({}); refreshSummary(); page.reload() }
+
   return (
-    <div className="browser">
-      <div className="chips">
-        <button type="button" className={issue ? 'chip' : 'chip active'} onClick={() => setIssue('')}>
-          全部
-        </button>
-        {issues.map((value) => (
-          <button
-            type="button"
-            key={value}
-            className={issue === value ? 'chip active' : 'chip'}
-            onClick={() => setIssue(value)}
-          >
-            {value}
-            {summary
-              .filter((row) => row.issue === value)
-              .reduce((total, row) => total + row.count, 0)
-              ? ` · ${summary.filter((row) => row.issue === value).reduce((total, row) => total + row.count, 0)}`
-              : ''}
-          </button>
-        ))}
-        {onRebuild ? (
-          <button type="button" className="chip rebuild" onClick={onRebuild} title="重新构建这一本，源文本里没变的段落会命中缓存">
-            整次重建…
-          </button>
-        ) : null}
+    <div className="browser review-page">
+      <header className="page-head"><h2>审阅</h2><div className="list-tools">
+        <button onClick={refresh} disabled={page.loading}>刷新</button>
+        {onRebuild && <button type="button" className="chip rebuild" onClick={onRebuild} title="重新构建时，源文本里未改变的段落可命中缓存">整次重建…</button>}
+      </div></header>
+      <div className="review-levels" aria-label="严重程度">
+        {[['', '全部'], ...Object.entries(SEVERITY_LABELS)].map(([value, label]) => <button key={value}
+          aria-pressed={severity === value} data-severity={value} onClick={() => { setSeverity(value); setEditing('') }}>
+          <span>{label}</span><strong>{count(value!)}</strong>
+        </button>)}
       </div>
-      {error ? <div className="error-text">{error}</div> : null}
+      <div className="review-tools">
+        <label>问题类型 <select value={issue} onChange={(event) => { setIssue(event.target.value); setEditing('') }}>
+          <option value="">全部问题</option>{issues.map((value) => <option key={value} value={value}>{ISSUE_LABELS[value] ?? '其他问题'}</option>)}
+        </select></label>
+        <input type="search" aria-label="搜索审阅问题" placeholder="搜索问题描述" value={query} onChange={(event) => setQuery(event.target.value)} />
+      </div>
+      {(error || page.error) && <div className="error-text">{error || page.error}</div>}
       <div className="rows">
         {page.items
           .filter((row) => !removed.includes(rowKey(row)))
@@ -398,26 +422,18 @@ export function Review({
             const key = rowKey(row)
             const active = selection?.kind === 'review' && selection.id === row.ref_id && selection.label === row.issue
             return (
-              <div key={key} className={active ? 'row review-row active' : 'row review-row'}>
+              <div key={key} data-issue={row.issue} className={active ? 'row review-row active' : 'row review-row'}>
                 <button
                   type="button"
                   className="row-main-button"
-                  onClick={() => onSelect({ kind: 'review', id: row.ref_id, label: row.issue })}
+                  onClick={() => onLocate ? onLocate(row) : onSelect({ kind: 'review', id: row.ref_id, label: row.issue })}
                 >
-                  <span className="row-side">{row.severity}</span>
-                  <span className="row-main">{row.detail}</span>
-                  <span className="row-side">{row.issue}</span>
+                  <span className="review-severity" data-severity={row.severity}>{SEVERITY_LABELS[row.severity] ?? '提示'}</span>
+                  <span className="row-main"><b>{ISSUE_LABELS[row.issue] ?? '其他问题'}</b><span>{row.detail.replace('kind=character 但', '标为人物，但')}</span></span>
                 </button>
                 <div className="row-actions">
-                  {editable(row) ? (
-                    <button type="button" className="link" onClick={() => void openEditor(row)}>
-                      {editing === key ? '收起' : '修改'}
-                    </button>
-                  ) : onLocate ? (
-                    <button type="button" className="link" onClick={() => onLocate(row)}>
-                      在库里定位
-                    </button>
-                  ) : null}
+                  {editable(row) && <button type="button" className="link" onClick={() => void openEditor(row)}>{editing === key ? '收起' : '修改'}</button>}
+                  {onLocate && <button type="button" className="link" onClick={() => onLocate(row)}>打开详情</button>}
                 </div>
                 {notes[key] ? <div className="muted small">{notes[key]}</div> : null}
                 {editing === key ? (
@@ -451,7 +467,8 @@ export function Review({
                             公开度
                             <select value={publicity} onChange={(event) => setPublicity(event.target.value)}>
                               <option value="public">公开</option>
-                              <option value="private">隐藏</option>
+                              <option value="secret">秘密</option>
+                              <option value="rumored">传闻</option>
                             </select>
                           </label>
                         ) : null}
@@ -470,8 +487,9 @@ export function Review({
               </div>
             )
           })}
-        {!page.loading && page.items.filter((row) => !removed.includes(rowKey(row))).length === 0 ? (
-          <div className="muted">队列是空的</div>
+        {page.loading && <p role="status">正在读取审阅问题…</p>}
+        {!page.loading && !page.error && page.items.filter((row) => !removed.includes(rowKey(row))).length === 0 ? (
+          <div className="muted">没有匹配的审阅问题</div>
         ) : null}
       </div>
       {page.next !== null ? (

@@ -179,7 +179,7 @@ module.exports = {
         handledJobs.add(job.id)
         if (job.state !== 'succeeded') continue
         try {
-          if (job.kind === 'build_text' && job.dbPath) {
+          if (['build_text', 'build_video', 'init_story'].includes(job.kind) && job.dbPath) {
             projects = addProject(projects, job.dbPath)
             ctx.storage.set(PROJECTS_KEY, projects)
             notifyWindows('story.refresh', { reason: 'build', dbPath: job.dbPath })
@@ -553,6 +553,8 @@ module.exports = {
 
     handle('story.openGraph', openGraphWindow)
     handle('story.openDetail', openDetailWindow)
+    const openNewProject = async () => ({ ok: true, windowId: await ctx.windows.open('story-new') })
+    handle('story.openNewProject', openNewProject)
 
     handle('story.probePaths', async (payload) => {
       const paths = Array.isArray(payload.paths) ? payload.paths.filter((item) => typeof item === 'string' && item) : []
@@ -638,6 +640,11 @@ module.exports = {
       broadcastDbChanged(payload.path, [type])
       return result
     })
+    v2('story.applyBeatSummary', async (api, id, payload, target) => {
+      const result = await api.post(`/api/projects/${id}/beat-summary/apply`, { jobId: payload.jobId })
+      broadcastDbChanged(target, ['beat'])
+      return result
+    })
     v2('story.deletePlan', (api, id, payload) => api.get(`${recordPath(id, payload)}/delete-plan`))
     v2('story.deleteRecord', async (api, id, payload) => {
       const result = await api.del(recordPath(id, payload), payload.body ?? payload)
@@ -705,7 +712,7 @@ module.exports = {
     )
     read('story.review', (api, id, payload) =>
       api.get(`/api/projects/${id}/review`, {
-        query: { issue: payload.issue, after: payload.after, limit: payload.limit },
+        query: { issue: payload.issue, after: payload.after, limit: payload.limit, paged: payload.paged, severity: payload.severity, q: payload.q },
       }),
     )
 
@@ -735,14 +742,16 @@ module.exports = {
       const encoded = payload.projectId || encodeProjectId(projectPath(payload))
       if (!encoded) throw storyError('E_INVALID', '缺少 projectId')
       const api = await client()
-      return api.patch(`/api/projects/${encoded}/review`, payload.patch ?? payload.body ?? payload)
+      const result = await api.patch(`/api/projects/${encoded}/review`, payload.patch ?? payload.body ?? payload)
+      if (typeof payload.path === 'string') broadcastDbChanged(payload.path, [])
+      return result
     })
 
     /** 把发起参数补全：库路径能从源文件推出来就不烦用户。 */
     function jobRequest(payload) {
       const kind = String(payload.kind ?? '')
       const args = { ...(payload.args ?? {}) }
-      if (typeof args.source === 'string' && args.source && !args.db_path) {
+      if (typeof args.source === 'string' && args.source && !args.db_path && !payload.dbPath && !payload.path) {
         args.db_path = args.source.replace(/\.(md|txt)$/i, '') + '.db'
       }
       if (kind === 'render' && !args.out_dir) {
@@ -755,8 +764,33 @@ module.exports = {
       return { kind, dbPath, args }
     }
 
+    async function skillInstructions(paths) {
+      if (!Array.isArray(paths) || paths.length === 0) return ''
+      if (paths.length > 8) throw storyError('E_INVALID', '最多选择 8 项技能')
+      const values = []
+      let size = 0
+      for (const file of new Set(paths)) {
+        if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.md$/i.test(file)) {
+          throw storyError('E_INVALID', '请选择 Markdown 技能文件')
+        }
+        const stat = await fs.stat(file)
+        size += stat.size
+        if (!stat.isFile() || size > 96 * 1024) throw storyError('E_INVALID', '技能文件合计不能超过 96 KB')
+        const content = await fs.readFile(file, 'utf8')
+        values.push(`### ${path.basename(path.dirname(file))} / ${path.basename(file)}\n${content}`)
+      }
+      return values.join('\n\n')
+    }
+
     async function startJob(payload) {
       const request = jobRequest(payload)
+      const instructions = await skillInstructions(payload.skillPaths)
+      if (instructions) {
+        if (request.kind === 'beat_summary') request.args.skill_prompt = instructions
+        else if (['arrange', 'render'].includes(request.kind) || (request.kind === 'template' && request.args.action === 'instantiate')) {
+          request.args.prompt = [request.args.prompt, '## 用户选用的技能', instructions].filter(Boolean).join('\n\n')
+        } else throw storyError('E_INVALID', '此任务没有可附加技能的提示词')
+      }
       const api = await client()
       const result = await api.post(
         '/api/jobs',
@@ -774,6 +808,23 @@ module.exports = {
     }
 
     handle('story.jobs.start', startJob)
+    handle('story.createProject', async (payload) => {
+      const output = path.resolve(String(payload.dbPath || ''))
+      if (!payload.dbPath || !/\.db$/i.test(output)) throw storyError('E_INVALID', '请选择 .db 保存位置')
+      if (!['init_story', 'build_text', 'build_video', 'template'].includes(payload.kind)) throw storyError('E_INVALID', '未知建库方式')
+      try {
+        await fs.lstat(output)
+        throw storyError('E_INVALID', '保存位置已有文件，请选择新的路径')
+      } catch (cause) {
+        if (cause.code !== 'ENOENT') throw cause
+      }
+      const args = { ...payload.args, db_path: output, overwrite: false }
+      if (payload.kind === 'template') {
+        args.action = 'instantiate'
+        args.out_db = output
+      }
+      return startJob({ ...payload, dbPath: output, args })
+    })
 
     // 测试缝：e2e 用假作业验进度/取消，不必真调模型。没开开关就拒绝。
     handle('story.debug.fake', async (payload) => {
@@ -854,10 +905,7 @@ module.exports = {
           const id = await ctx.windows.open('story-settings')
           return { ok: true, windowId: id }
         }
-        if (payload.commandId === 'story.newProject') {
-          const id = await ctx.windows.open('story-settings')
-          return { ok: true, windowId: id }
-        }
+        if (payload.commandId === 'story.newProject') return await openNewProject()
         return { ok: false }
       } catch (error) {
         const shaped = toPayload(error)

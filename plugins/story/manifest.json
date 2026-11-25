@@ -52,6 +52,21 @@
         "width": 520,
         "height": 560
       }
+    },
+    {
+      "id": "story-new",
+      "title": "新建故事库",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "launchable": false,
+      "defaultSize": {
+        "width": 660,
+        "height": 640
+      },
+      "minSize": {
+        "width": 480,
+        "height": 460
+      }
     }
   ],
   "commands": [

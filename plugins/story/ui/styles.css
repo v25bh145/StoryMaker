@@ -664,3 +664,15 @@ button.ghost {
 .recent-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .recent-row{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line,#e6e0d4);padding:8px 0}
 .recent-row p{margin:2px 0;font-size:12px;word-break:break-all}
+.new-story h1 { font-size:17px; margin:0; }
+.project-modes { display:grid; grid-template-columns:repeat(2,1fr); gap:7px; }
+.project-modes button { min-height:42px; text-align:left; padding-inline:10px; }
+.project-modes button[aria-pressed="true"] { background:#dcece9; border-color:#a3cdc8; color:#155750; font-weight:650; }
+.project-form { display:grid; gap:12px; }
+.project-file { display:flex; align-items:center; gap:9px; min-width:0; }
+.project-file button { flex:none; }
+.project-file span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.skill-picker { border:1px solid #d9e3e7; background:#fff; border-radius:7px; padding:7px 9px; }
+.skill-picker summary { cursor:pointer; color:#27484b; font-weight:600; }
+.skill-items { max-height:150px; overflow:auto; display:grid; gap:3px; margin:6px 0; }
+.skill-items label { display:flex; align-items:center; gap:6px; }

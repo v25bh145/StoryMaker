@@ -6,9 +6,6 @@ export function SettingsApp() {
   const [flags, setFlags] = useState({ hasDeepseekKey: false, hasGlmKey: false })
   const [message, setMessage] = useState('')
   const [error, setError] = useState<{ code: string; message: string } | null>(null)
-  const [building, setBuilding] = useState(false)
-  const [newKind, setNewKind] = useState('novel')
-  const [overwrite, setOverwrite] = useState(false)
   const [projects, setProjects] = useState<Array<{ path: string; name: string; addedAt?: number }>>([])
   const [probes, setProbes] = useState<Record<string, { kind?: string; schemaVersion?: number; needsMigration?: boolean; title?: string }>>({})
   const [health, setHealth] = useState<{ apiVersion?: number; serviceVersion?: string; schemaVersion?: number; features?: string[] } | null>(null)
@@ -38,29 +35,6 @@ export function SettingsApp() {
   useEffect(() => {
     void load()
   }, [load])
-
-
-  const build = useCallback(async (mode: 'text' | 'video') => {
-    setError(null)
-    setMessage('')
-    setBuilding(true)
-    try {
-      const files = await sdk.request<string[]>('main', 'dialog.openFile', { title: mode === 'text' ? '选择要构建的文本' : '选择要构建的视频' }, { timeoutMs: 5 * 60_000 })
-      const pattern = mode === 'text' ? /\.(md|txt)$/i : /\.(mp4|mov|mkv|m4v|webm)$/i
-      const source = (files ?? []).find((file) => pattern.test(file))
-      if (!source) {
-        setMessage(mode === 'text' ? '请选择 .md 或 .txt 文件。' : '请选择 .mp4/.mov/.mkv/.webm 文件。')
-        return
-      }
-      const out = source.replace(/\.[^.]+$/, '.db')
-      await call('story.jobs.start', { kind: mode === 'text' ? 'build_text' : 'build_video', dbPath: out, args: { source, overwrite, kind: newKind } }, 30_000)
-      setMessage(`已提交${mode === 'text' ? '文本' : '视频'}建库任务：${out}`)
-    } catch (caught) {
-      setError({ code: codeOf(caught), message: messageOf(caught) })
-    } finally {
-      setBuilding(false)
-    }
-  }, [newKind, overwrite])
 
 
   const reveal = useCallback(async (path: string) => {
@@ -199,6 +173,7 @@ export function SettingsApp() {
           <p className="eyebrow">故事库</p>
           <div className="row">
             <button type="button" onClick={() => void openExisting()}>打开已有库…</button>
+            <button type="button" onClick={() => void call('story.openNewProject').catch((cause) => setError({ code: codeOf(cause), message: messageOf(cause) }))}>新建故事库…</button>
           </div>
           {projects.length === 0 ? <p className="muted">还没有最近打开的故事库。</p> : (
             <div className="recent-list">
@@ -236,21 +211,6 @@ export function SettingsApp() {
           {health && Number(health.apiVersion) < 2 && <div className="banner warn">当前故事服务版本过旧，缺少 v2 接口；请升级 storyDB。</div>}
         </div>
 
-        <div className="card">
-          <p className="eyebrow">新建故事库</p>
-          <p className="muted">从文本或视频建库。输出与源文件同名的 .db；任务提交后可在「任务管理」窗口查看进度。</p>
-          <label className="field">
-            <span>作品类型</span>
-            <select value={newKind} onChange={(event) => setNewKind(event.target.value)}>
-              {['novel','short_story','script','treatment','outline','synopsis','template'].map((kind) => <option key={kind} value={kind}>{kind}</option>)}
-            </select>
-          </label>
-          <label className="row"><input type="checkbox" checked={overwrite} onChange={(event) => setOverwrite(event.target.checked)} /> 覆盖已有同名库</label>
-          <div className="row">
-            <button type="button" onClick={() => void build('text')} disabled={building}>从文本建库…</button>
-            <button type="button" onClick={() => void build('video')} disabled={building}>从视频建库…</button>
-          </div>
-        </div>
         <p className="muted">
           密钥只以环境变量交给守护进程，不写进日志、不落进作业事件。设置页只显示「已配置 / 未配置」。
         </p>
