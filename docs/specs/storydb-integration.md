@@ -4,6 +4,7 @@
 > 源自：调研 [`docs/research/storydb-integration.md`](../research/storydb-integration.md)（v2）＋ 六轮逐题确认 ＋ 十项裁决 ＋ 三路独立校核（[`storydb-integration-review.md`](../research/storydb-integration-review.md)）
 > 新增约定：插件 `story`；storyDB 仓新增服务层 `src/storydb/serve/`（**契约扩张，需同步 ADR 与 `docs/11` 修订**）；ADR-0016；`resources/python` 运行时；本仓首次入站监听
 > 不改的约定：九个公共函数签名不变；`CONTEXT.md` 的六条不变量；agent 侧仍由 dsh 跑 agent 循环（ADR-0014）
+> 取代关系：旧「故事窗口」部分由 [`story-graph-and-detail.md`](story-graph-and-detail.md) 取代；serve v2 见 ADR-0017，任务窗口见 ADR-0018。
 
 ## Problem Statement
 
@@ -83,7 +84,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 - 启动：`python -m storydb.serve --port 0 --state-dir <dir>`；端口由内核分配，成功后写 `<state-dir>/serve.json`（`0600`）：`{pid, port, token, version, schema, startedAt}`。
 - 单实例：`<state-dir>/serve.lock` 存 `{pid, port}`；后启动的进程先探 `GET /api/health`，健康就复用并退出，否则接管。
 - 鉴权：启动时生成 32 字节随机 token；`/api/*` 与 `/mcp` 都要求 `Authorization: Bearer <token>`。实现是**纯 ASGI 中间件**（约 15 行，`hmac.compare_digest`）罩住整个 app，失败回 **403**——不用 `FastMCP(token_verifier=…)`：它强制 `issuer_url`（等于编一个假 OAuth AS）、401 的 `resource_metadata` 指向 404 的 PRM、只管 `/mcp`（`fastmcp/server.py:999,1031`）。403 而非 401，是为了避免 TypeScript 客户端触发 OAuth 发现流程。
-- `GET /api/health`：`{ok, storydb, schema, python, ffmpeg, ffprobe, keys:{deepseek,glm}}`；health 也要求鉴权（只暴露最少信息，避免被本机其他程序枚举）。
+- `GET /api/health`：`{ok, storydb, schema, python, ffmpeg, ffprobe, keys:{deepseek,glm}, apiVersion, serviceVersion, schemaVersion, features}`；health 也要求鉴权（只暴露最少信息，避免被本机其他程序枚举）。v2 的 `features` 至少含 `schema/rows/records/graph/search/probe/deletePlan/jobLogs/stats`，插件缺项时提示升级 storyDB。
 - **MCP 与 `/api` 同端口**：`Mount("/", app=mcp.streamable_http_app())` 放在 `/api` 之后，父 lifespan 里 `async with mcp.session_manager.run()`（Starlette **不**进 Mount 子 app 的 lifespan，不做就是全 500 且日志无线索）；建议 `stateless_http=True`。不要用默认内路径：实测会 `/mcp` 307 + `/mcp/` 404。
 - 只读查询的连接：按 `(realpath, st_ino)` 缓存 `open_db(path, readonly=True)`，`os.replace` 后 inode 变了自然换连接；作业结束/换库时 bump epoch 并关掉旧连接。**禁止 WAL**（残留 `-wal` 会套到新库上）；并发靠 `busy_timeout=5000`（`db/database.py:23-32`）。
 - 写作业结束路径统一：先刷事件、再标终态、再落 `jobs/<id>.jsonl` 末尾。
@@ -99,6 +100,8 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 - 取消：置 `cancelRequested` → worker 在下一个 pass 边界与每次 LLM 调用前抛 `Cancelled` → 1.5s 未退 `SIGTERM` → 再 1.5s `SIGKILL`。终态事件先写再杀。
 - 残留清理：worker 启动时清 `work_dir/calls/**` 下的残片与项目目录的 `.*.tmp`（`persist.py:46,79` 的 `finally`(`:92`) 在 SIGKILL 下不跑，实测每次中断留 1 个）；`_atomic_write` 补 `fsync`。
 - 崩溃恢复：守护进程启动时把残留的 `running` 一律标 `failed(interrupted)`，事件日志残缺的作业从 `jobs/<id>.jsonl` 回放末尾。
+- 任务列表：`GET /api/jobs?offset&limit&q&state` 返回 `{ok, jobs, total}`；`q` 匹配 id/kind/dbPath/error，`state` 过滤，`limit` 默认 50、上限 200；每项带 `provider`。
+- 任务详情：`GET /api/jobs/{id}` 带 `provider:"story"`、`logAvailable`；`GET /api/jobs/{id}/logs?tail=200` 返回 `{text,truncated,bytes,lines}`，`tail` 夹到 1..2000，最多读 1MB，UTF-8 `errors="replace"`，日志缺失 404。
 
 ### MCP 面
 

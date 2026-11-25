@@ -53,7 +53,7 @@ test.describe('agent 注入故事工具', () => {
     const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-acp-calls-')), 'calls.jsonl')
     const { sm, userDataDir } = await setupApp({ log, withPython: true })
     try {
-      await sm.command('story.open')
+      await sm.request('plugin:story', 'story.service.ensure')
       await expect
         .poll(
           async () => {

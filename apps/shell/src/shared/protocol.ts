@@ -25,6 +25,8 @@ export const CHANNELS = {
   fsTrash: 'host:fs:trash',
   stat: 'host:fs:stat',
   quit: 'host:quit',
+  quitRequest: 'host:quit:request',
+  quitResponse: 'host:quit:response',
   flush: 'host:flush',
   flushDone: 'host:flush:done',
   windowsUpdate: 'host:windows:update',
@@ -77,6 +79,17 @@ export interface MessageOptions {
 }
 
 /** preload 暴露给 shell 渲染层的全部能力（白名单）。 */
+export interface QuitRequest {
+  requestId: string
+}
+
+export interface QuitResponse {
+  requestId: string
+  ok: boolean
+  reason?: 'cancel' | 'save-failed'
+  tab?: string
+}
+
 export interface HostApi {
   bootstrap(): Promise<BootstrapResult>
   saveWorkspace(snapshot: WorkspaceSnapshot): Promise<{ ok: boolean; error?: string }>
@@ -109,7 +122,11 @@ export interface HostApi {
   onExternalDrop(listener: (payload: ExternalDropPayload) => void): () => void
   trash(path: string): Promise<void>
   quit(): void
+  onQuitRequest(listener: (payload: QuitRequest) => void): () => void
+  quitResponse(payload: QuitResponse): void
+  /** @deprecated 退出已改走 quit-request/quit-response。 */
   onBeforeQuit(listener: () => void): () => void
+  /** @deprecated 退出已改走 quit-request/quit-response。 */
   beforeQuitDone(): void
   /** 把窗口表镜像给 host，供插件主模块同步查询。 */
   updateWindows(windows: WindowInfo[]): void

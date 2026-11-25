@@ -1,19 +1,42 @@
 {
   "id": "story",
   "name": "故事",
-  "version": "0.1.0",
-  "description": "把 storyDB 接进 StoryMaker：浏览故事库、发起构建/编排/渲染、审阅队列，并让对话里的 agent 通过 MCP 调同一套服务。",
-  "engines": { "framework": "^0.1.0" },
+  "version": "0.2.0",
+  "description": "故事图谱与故事详情：浏览 storyDB、编辑节点/关联、发起构建/编排/渲染，并让 agent 通过 MCP 调同一套服务。",
+  "engines": {
+    "framework": "^0.1.0"
+  },
   "main": "main.js",
   "windowTypes": [
     {
-      "id": "story",
-      "title": "故事",
+      "id": "story-graph",
+      "title": "故事图谱",
       "entry": "dist/index.html",
-      "singleton": true,
-      "launchable": true,
-      "defaultSize": { "width": 1200, "height": 820 },
-      "minSize": { "width": 900, "height": 560 }
+      "singleton": false,
+      "launchable": false,
+      "defaultSize": {
+        "width": 1200,
+        "height": 820
+      },
+      "minSize": {
+        "width": 900,
+        "height": 560
+      }
+    },
+    {
+      "id": "story-detail",
+      "title": "故事详情",
+      "entry": "dist/index.html",
+      "singleton": false,
+      "launchable": false,
+      "defaultSize": {
+        "width": 1000,
+        "height": 760
+      },
+      "minSize": {
+        "width": 760,
+        "height": 560
+      }
     },
     {
       "id": "story-settings",
@@ -21,25 +44,80 @@
       "entry": "dist/index.html",
       "singleton": true,
       "launchable": false,
-      "defaultSize": { "width": 560, "height": 680 },
-      "minSize": { "width": 480, "height": 520 }
+      "defaultSize": {
+        "width": 640,
+        "height": 760
+      },
+      "minSize": {
+        "width": 520,
+        "height": 560
+      }
     }
   ],
   "commands": [
-    { "id": "story.open", "title": "打开故事", "target": "plugin" },
-    { "id": "story.newProject", "title": "新建故事库…", "target": "plugin" },
-    { "id": "story.settings", "title": "故事设置…", "target": "plugin" },
-    { "id": "story.refresh", "title": "刷新", "target": "focused-ui", "when": "focus.type == 'story'" }
+    {
+      "id": "story.open",
+      "title": "打开故事",
+      "target": "plugin"
+    },
+    {
+      "id": "story.newProject",
+      "title": "新建故事库…",
+      "target": "plugin"
+    },
+    {
+      "id": "story.settings",
+      "title": "故事设置…",
+      "target": "plugin"
+    },
+    {
+      "id": "story.refresh",
+      "title": "刷新",
+      "target": "focused-ui",
+      "when": "focus.type == 'story-graph'"
+    },
+    {
+      "id": "story.openGraph",
+      "title": "打开故事图谱",
+      "target": "plugin"
+    },
+    {
+      "id": "story.openDetail",
+      "title": "打开故事详情",
+      "target": "plugin"
+    }
   ],
   "menus": {
     "top": [
-      { "menu": "window", "command": "story.open", "group": "story", "order": 20 },
-      { "menu": "file", "command": "story.newProject", "group": "new", "order": 40 },
-      { "menu": "app", "command": "story.settings", "group": "settings", "order": 60 }
+      {
+        "menu": "window",
+        "command": "story.openGraph",
+        "group": "story",
+        "order": 18
+      },
+      {
+        "menu": "file",
+        "command": "story.newProject",
+        "group": "new",
+        "order": 40
+      },
+      {
+        "menu": "app",
+        "command": "story.settings",
+        "group": "settings",
+        "order": 60
+      }
     ],
     "context": [
       {
-        "scope": "story",
+        "scope": "story-graph",
+        "command": "story.refresh",
+        "label": "刷新",
+        "group": "reload",
+        "order": 10
+      },
+      {
+        "scope": "story-detail",
         "command": "story.refresh",
         "label": "刷新",
         "group": "reload",
@@ -47,5 +125,14 @@
       }
     ]
   },
-  "keybindings": [{ "command": "story.open", "accelerator": "CmdOrCtrl+Shift+S" }]
+  "keybindings": [
+    {
+      "command": "story.openGraph",
+      "accelerator": "CmdOrCtrl+Shift+S"
+    }
+  ],
+  "capabilities": [
+    "story",
+    "task-provider"
+  ]
 }

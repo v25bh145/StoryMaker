@@ -1,8 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell, type MenuItemConstructorOptions } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import {
-  BEFORE_CLOSE_TIMEOUT_MS,
   FRAMEWORK_VERSION,
   type DialogConfirmOptions,
   type Envelope,
@@ -48,6 +48,8 @@ let testFolderCursor = 0
  * 测试模式下原生图片选择器的替代输入：`STORYMAKER_TEST_IMAGE` 指向一张真实存在的图片。
  */
 const testImages = (process.env.STORYMAKER_TEST_IMAGE ?? '').split(path.delimiter).filter(Boolean)
+const testOpenFiles = (process.env.STORYMAKER_TEST_OPEN_FILE ?? '').split(path.delimiter).filter(Boolean)
+let testOpenFileCursor = 0
 let testImageCursor = 0
 
 /** 图片资源目录：插件文档里写绝对路径，渲染时再换成 asset:// 交给协议层读盘。 */
@@ -378,6 +380,11 @@ const registerIpc = (): void => {
   })
 
   ipcMain.handle(CHANNELS.openFile, async (_event, options?: { defaultPath?: string; title?: string }) => {
+    if (TEST && testOpenFiles.length > 0) {
+      const picked = testOpenFiles[testOpenFileCursor % testOpenFiles.length]!
+      testOpenFileCursor += 1
+      return [picked]
+    }
     const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
     const openOptions = {
       title: options?.title ?? '选择附件',
@@ -497,11 +504,30 @@ const registerIpc = (): void => {
   ipcMain.on(CHANNELS.quit, () => app.quit())
 
   ipcMain.on(CHANNELS.flushDone, () => {
-    flushResolve?.()
+    // 保留旧通道的兼容；退出已改走 quit-request/quit-response。
+  })
+
+  ipcMain.on(CHANNELS.quitResponse, (_event, payload: { requestId?: string; ok?: boolean; reason?: string; tab?: string }) => {
+    if (!quitting || !quitRequestId || payload?.requestId !== quitRequestId) return
+    clearQuitTimer()
+    if (payload.ok) {
+      void shutdown()
+      return
+    }
+    if (payload.reason === 'save-failed') {
+      resetQuit()
+      void showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+        type: 'error',
+        title: '无法退出',
+        message: `「${payload.tab ?? '窗口'}」保存失败`,
+        detail: '应用没有退出。请处理该窗口后重试。',
+        buttons: ['好'],
+      })
+      return
+    }
+    resetQuit()
   })
 }
-
-let flushResolve: (() => void) | null = null
 
 app.whenReady().then(async () => {
   workspaceStore = new WorkspaceStore(app.getPath('userData'))
@@ -532,12 +558,27 @@ app.on('window-all-closed', () => {
 
 let finished = false
 let quittingStarted = false
+let quitRequestId: string | null = null
+let quitTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearQuitTimer = (): void => {
+  if (quitTimer) clearTimeout(quitTimer)
+  quitTimer = null
+}
+
+const resetQuit = (): void => {
+  clearQuitTimer()
+  quitting = false
+  quittingStarted = false
+  quitRequestId = null
+}
 
 /** 退出前必须等插件把 watcher 关干净，FSEvents 在 Node 析构中回调会直接 abort。 */
 const shutdown = async (): Promise<void> => {
   if (finished) return
   finished = true
-  flushResolve = null
+  clearQuitTimer()
+  quitRequestId = null
   try {
     await pluginHost?.dispose()
   } catch (error) {
@@ -546,9 +587,25 @@ const shutdown = async (): Promise<void> => {
   app.exit(0)
 }
 
+const promptUnresponsive = async (requestId: string): Promise<void> => {
+  if (!quitting || quitRequestId !== requestId) return
+  const result = await showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+    type: 'warning',
+    title: '窗口未响应',
+    message: '界面还没有回应退出请求',
+    detail: '可以继续等待，或取消这次退出。应用不会自动结束进程。',
+    buttons: ['继续等待', '取消退出'],
+    cancelId: 1,
+    defaultId: 0,
+  })
+  if (!quitting || quitRequestId !== requestId) return
+  if (result.response === 1) resetQuit()
+  else quitTimer = setTimeout(() => void promptUnresponsive(requestId), 5000)
+}
+
 app.on('before-quit', (event) => {
-  if (quitting || quittingStarted) return
   event.preventDefault()
+  if (quitting || quittingStarted) return
   quitting = true
   quittingStarted = true
 
@@ -558,13 +615,9 @@ app.on('before-quit', (event) => {
     return
   }
 
-  flushResolve = () => {
-    void shutdown()
-  }
-  win.webContents.send(CHANNELS.flush)
-  setTimeout(() => {
-    void shutdown()
-  }, BEFORE_CLOSE_TIMEOUT_MS)
+  quitRequestId = randomUUID()
+  win.webContents.send(CHANNELS.quitRequest, { requestId: quitRequestId })
+  quitTimer = setTimeout(() => void promptUnresponsive(quitRequestId!), 5000)
 })
 
 process.on('uncaughtException', (error) => {

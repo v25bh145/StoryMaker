@@ -21,6 +21,14 @@ export function codeOf(error: unknown): string {
   return 'E_STORY'
 }
 
+export function detailsOf(error: unknown): Record<string, unknown> | null {
+  if (error && typeof error === 'object' && 'details' in error) {
+    const details = (error as { details?: unknown }).details
+    if (details && typeof details === 'object') return details as Record<string, unknown>
+  }
+  return null
+}
+
 export function hintOf(error: unknown): string {
   if (error && typeof error === 'object') {
     const details = (error as { details?: unknown }).details

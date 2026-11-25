@@ -20,6 +20,7 @@ const { parseSseChunk, createAggregator } = require('./lib/events')
 const { createPublisher } = require('./lib/progress')
 const { firstMarkdown } = require('./lib/artifacts')
 const { addProject, removeProject, encodeProjectId } = require('./lib/projects')
+const { probePaths } = require('./lib/probe')
 const {
   normalizeSettings,
   mergeSettings,
@@ -33,6 +34,10 @@ const SETTINGS_KEY = 'settings'
 const PROJECTS_KEY = 'projects'
 const FLUSH_MS = 150
 const SSE_RECONNECT_MS = 1_000
+const DETAIL_TYPES = new Set([
+  'entity', 'beat', 'relation', 'alias', 'fact', 'knowledge', 'timeline',
+  'plotline', 'theme', 'world_rule', 'foreshadow', 'shot', 'scene', 'episode', 'draft',
+])
 
 function userDataDir(ctx) {
   if (typeof ctx.paths?.userData === 'string' && ctx.paths.userData) return ctx.paths.userData
@@ -116,6 +121,27 @@ module.exports = {
           .map((window) => window.id)
       } catch {
         return []
+      }
+    }
+
+    function storyWindowIds() {
+      try {
+        return ctx.windows
+          .list()
+          .filter((window) => window.typeId === 'story' || window.typeId === 'story-graph' || window.typeId === 'story-detail')
+          .map((window) => window.id)
+      } catch {
+        return []
+      }
+    }
+
+    function broadcastDbChanged(dbPath, types) {
+      for (const id of storyWindowIds()) {
+        try {
+          ctx.windows.send(id, 'story.dbChanged', { dbPath, types })
+        } catch {
+          // 窗口正在关。
+        }
       }
     }
 
@@ -402,14 +428,19 @@ module.exports = {
 
     handle('story.projects.add', async (payload) => {
       const target = projectPath(payload)
+      let real
       try {
-        await fs.access(target, fs.constants.R_OK)
+        real = await fs.realpath(target)
       } catch {
         throw storyError('E_NOT_FOUND', `打不开这个文件：${target}`, { path: target })
       }
-      projects = addProject(projects, target)
+      const [probe] = await probePaths(resolvePythonOnce(), [real])
+      if (!probe || probe.kind !== 'story') {
+        throw storyError('E_INVALID', '这个文件不是 storyDB 故事库', { path: real, probe })
+      }
+      projects = addProject(projects, real)
       ctx.storage.set(PROJECTS_KEY, projects)
-      return { ok: true, projects: describeProjects() }
+      return { ok: true, projects: describeProjects(), probe }
     })
 
     handle('story.projects.remove', async (payload) => {
@@ -417,6 +448,90 @@ module.exports = {
       ctx.storage.set(PROJECTS_KEY, projects)
       return { ok: true, projects: describeProjects() }
     })
+
+    async function ensureApiV2() {
+      const api = await client()
+      const health = await api.health()
+      if (Number(health?.apiVersion) < 2) {
+        throw storyError('E_SERVE_TOO_OLD', '故事服务版本过旧，请升级 storyDB 后重试', {
+          hint: '需要 apiVersion>=2（schema/rows/records/graph/search/probe/stats）',
+          apiVersion: health?.apiVersion ?? null,
+        })
+      }
+      return { api, health }
+    }
+
+    async function resolveStoryDb(payload = {}) {
+      let target = typeof payload.dbPath === 'string' && payload.dbPath
+        ? payload.dbPath
+        : typeof payload.path === 'string' && payload.path
+          ? payload.path
+          : ''
+      if (!target && projects[0]?.path) target = projects[0].path
+      if (!target) {
+        const files = await ctx.bus.request('main', 'dialog.openFile', {
+          title: '打开故事库',
+        }, { timeoutMs: 5 * 60_000 })
+        target = (Array.isArray(files) ? files : []).find((file) => /\.db$/i.test(file)) || ''
+      }
+      if (!target) throw storyError('E_INVALID', '没有选择故事库')
+      const real = await fs.realpath(target)
+      const [probe] = await probePaths(resolvePythonOnce(), [real])
+      if (!probe || probe.kind !== 'story') {
+        throw storyError('E_INVALID', '这个文件不是 storyDB 故事库', { path: real, probe })
+      }
+      return real
+    }
+
+    async function openGraphWindow(payload = {}) {
+      const dbPath = await resolveStoryDb(payload)
+      const focus = payload.focus && typeof payload.focus === 'object' ? payload.focus : null
+      const result = await ctx.bus.request('main', 'window.create', {
+        typeId: 'story-graph',
+        params: { dbPath, focus },
+        dedupeKey: `story-graph:${dbPath}`,
+      })
+      projects = addProject(projects, dbPath)
+      ctx.storage.set(PROJECTS_KEY, projects)
+      if (!result.created && focus) {
+        try {
+          ctx.windows.send(result.tabId, 'story.focus', focus)
+        } catch {
+          // 窗口可能已经关了。
+        }
+      }
+      if (!result.created) {
+        try {
+          await ctx.windows.focus(result.tabId)
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true, windowId: result.tabId || result.id, created: result.created !== false, dbPath }
+    }
+
+    async function openDetailWindow(payload = {}) {
+      const type = String(payload.type || '')
+      if (!DETAIL_TYPES.has(type)) throw storyError('E_INVALID', `未知节点类型：${type || '(空)'}`)
+      const dbPath = await resolveStoryDb(payload)
+      const id = payload.id == null ? null : Number(payload.id)
+      const draft = payload.draft === true
+      if (!draft && (!Number.isInteger(id) || id < 0)) throw storyError('E_INVALID', '缺少节点 id')
+      const key = draft ? 'draft' : String(id)
+      const result = await ctx.bus.request('main', 'window.create', {
+        typeId: 'story-detail',
+        params: { dbPath, type, id: draft ? null : id, draft, ...(payload.initial && typeof payload.initial === 'object' ? { initial: payload.initial } : {}) },
+        dedupeKey: `story-detail:${dbPath}:${type}:${key}`,
+      })
+      if (!result.created) {
+        try {
+          await ctx.windows.focus(result.tabId)
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true, windowId: result.tabId || result.id, created: result.created !== false, dbPath }
+    }
 
     const read = (topic, builder) =>
       handle(topic, async (payload) => {
@@ -426,6 +541,143 @@ module.exports = {
         const encoded = payload.projectId || encodeProjectId(target)
         return builder(api, encoded, payload, target)
       })
+
+    handle('story.service.ensure', async () => {
+      const { health } = await ensureApiV2()
+      return { ok: true, health, status: statusPayload() }
+    })
+
+    handle('story.openGraph', openGraphWindow)
+    handle('story.openDetail', openDetailWindow)
+
+    handle('story.probePaths', async (payload) => {
+      const paths = Array.isArray(payload.paths) ? payload.paths.filter((item) => typeof item === 'string' && item) : []
+      if (!paths.length) return { ok: true, results: [] }
+      return { ok: true, results: await probePaths(resolvePythonOnce(), paths) }
+    })
+
+    const v2 = (topic, fn) =>
+      handle(topic, async (payload) => {
+        const target = projectPath(payload)
+        const { api } = await ensureApiV2()
+        const encoded = payload.projectId || encodeProjectId(target)
+        return fn(api, encoded, payload, target)
+      })
+
+    v2('story.schema', (api, id) => api.get(`/api/projects/${id}/schema`))
+    v2('story.rows', (api, id, payload) =>
+      api.get(`/api/projects/${id}/tables/${encodeURIComponent(String(payload.table || ''))}/rows`, {
+        query: {
+          limit: payload.limit,
+          offset: payload.offset,
+          order: payload.order,
+          dir: payload.dir,
+          filters: Array.isArray(payload.filters) ? JSON.stringify(payload.filters) : payload.filters,
+        },
+      }),
+    )
+    v2('story.mutateRows', async (api, id, payload) => {
+      if (!payload.table) throw storyError('E_INVALID', '缺少 table')
+      const result = await api.post(
+        `/api/projects/${id}/tables/${encodeURIComponent(String(payload.table))}/mutate`,
+        payload.body ?? payload,
+      )
+      broadcastDbChanged(payload.path, [payload.table])
+      return result
+    })
+    v2('story.tableDeletePlan', (api, id, payload) =>
+      api.get(`/api/projects/${id}/tables/${encodeURIComponent(String(payload.table || ''))}/${encodeURIComponent(String(payload.pk || ''))}/delete-plan`),
+    )
+    v2('story.deleteTableRow', async (api, id, payload) => {
+      const result = await api.del(`/api/projects/${id}/tables/${encodeURIComponent(String(payload.table || ''))}/${encodeURIComponent(String(payload.pk || ''))}`, payload.body ?? { actions: [] })
+      broadcastDbChanged(payload.path, [payload.table])
+      return result
+    })
+    v2('story.graph', (api, id, payload) =>
+      api.get(`/api/projects/${id}/graph`, {
+        query: {
+          types: Array.isArray(payload.types) ? payload.types.join(',') : payload.types,
+          edgeTypes: Array.isArray(payload.edgeTypes) ? payload.edgeTypes.join(',') : payload.edgeTypes,
+        },
+      }),
+    )
+    v2('story.search', (api, id, payload) =>
+      api.get(`/api/projects/${id}/search`, {
+        query: {
+          q: payload.q,
+          scope: payload.scope,
+          types: Array.isArray(payload.types) ? payload.types.join(',') : payload.types,
+          limit: payload.limit,
+        },
+      }),
+    )
+    v2('story.stats', (api, id) => api.get(`/api/projects/${id}/stats`))
+
+    const recordPath = (id, payload) => {
+      const type = String(payload.type || '')
+      if (!DETAIL_TYPES.has(type)) throw storyError('E_INVALID', `未知节点类型：${type || '(空)'}`)
+      if (payload.id == null || !Number.isInteger(Number(payload.id))) throw storyError('E_INVALID', '缺少节点 id')
+      return `/api/projects/${id}/records/${type}/${Number(payload.id)}`
+    }
+
+    v2('story.record', (api, id, payload) => api.get(recordPath(id, payload)))
+    v2('story.saveRecord', async (api, id, payload) => {
+      const result = await api.post(`${recordPath(id, payload)}/save`, payload.body ?? payload)
+      broadcastDbChanged(payload.path, [payload.type])
+      return result
+    })
+    v2('story.createRecord', async (api, id, payload) => {
+      const type = String(payload.type || '')
+      if (!DETAIL_TYPES.has(type)) throw storyError('E_INVALID', `未知节点类型：${type || '(空)'}`)
+      const result = await api.post(`/api/projects/${id}/records/${type}`, payload.body ?? payload)
+      broadcastDbChanged(payload.path, [type])
+      return result
+    })
+    v2('story.deletePlan', (api, id, payload) => api.get(`${recordPath(id, payload)}/delete-plan`))
+    v2('story.deleteRecord', async (api, id, payload) => {
+      const result = await api.del(recordPath(id, payload), payload.body ?? payload)
+      broadcastDbChanged(payload.path, [payload.type])
+      return result
+    })
+
+    const taskList = async (payload = {}) => {
+      const { api } = await ensureApiV2()
+      return api.get('/api/jobs', {
+        query: {
+          offset: payload.offset,
+          limit: payload.limit,
+          q: payload.q,
+          state: payload.state,
+        },
+      })
+    }
+    const taskDetail = async (payload = {}) => {
+      if (!payload.id) throw storyError('E_INVALID', '缺少任务 id')
+      const { api } = await ensureApiV2()
+      const result = await api.get(`/api/jobs/${encodeURIComponent(String(payload.id))}`)
+      return { job: result.job }
+    }
+    const taskLogs = async (payload = {}) => {
+      if (!payload.id) throw storyError('E_INVALID', '缺少任务 id')
+      const { api } = await ensureApiV2()
+      return api.get(`/api/jobs/${encodeURIComponent(String(payload.id))}/logs`, {
+        query: { tail: payload.tail ?? 200 },
+      })
+    }
+    const taskCancel = async (payload = {}) => {
+      if (!payload.id) throw storyError('E_INVALID', '缺少任务 id')
+      const { api } = await ensureApiV2()
+      return api.post(`/api/jobs/${encodeURIComponent(String(payload.id))}/cancel`, {})
+    }
+
+    handle('story.tasks.list', taskList)
+    handle('story.tasks.detail', taskDetail)
+    handle('story.tasks.logs', taskLogs)
+    handle('story.tasks.cancel', taskCancel)
+    handle('tasks.list', taskList)
+    handle('tasks.detail', taskDetail)
+    handle('tasks.logs', taskLogs)
+    handle('tasks.cancel', taskCancel)
 
     read('story.overview', (api, id) => api.get(`/api/projects/${id}/overview`))
     read('story.entities', (api, id, payload) =>
@@ -584,17 +836,21 @@ module.exports = {
 
     ctx.bus.onRequest('command.execute', async (payload = {}) => {
       try {
+        if (payload.commandId === 'story.openGraph') {
+          return await openGraphWindow(payload.args || {})
+        }
+        if (payload.commandId === 'story.openDetail') {
+          return await openDetailWindow(payload.args || {})
+        }
         if (payload.commandId === 'story.open') {
-          const id = await ctx.windows.open('story')
-          return { ok: true, windowId: id }
+          return await openGraphWindow(payload.args || {})
         }
         if (payload.commandId === 'story.settings') {
           const id = await ctx.windows.open('story-settings')
           return { ok: true, windowId: id }
         }
         if (payload.commandId === 'story.newProject') {
-          const id = await ctx.windows.open('story')
-          ctx.windows.send(id, 'story.command', { commandId: 'story.newProject' })
+          const id = await ctx.windows.open('story-settings')
           return { ok: true, windowId: id }
         }
         return { ok: false }
@@ -607,7 +863,7 @@ module.exports = {
 
     // 窗口起来后主动补一次快照（总线的就绪缓冲只有 10s、不持久化）。
     ctx.windows.onCreated((window) => {
-      if (window.typeId !== 'story') return
+      if (window.typeId !== 'story-graph') return
       flushProgress()
     })
 

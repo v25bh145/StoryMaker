@@ -6,6 +6,8 @@ import {
   type ExternalDropPayload,
   type HostApi,
   type MessageOptions,
+  type QuitRequest,
+  type QuitResponse,
   type SavedImage,
   type StatResult,
 } from '../shared/protocol'
@@ -93,6 +95,8 @@ const api: HostApi = {
   },
   trash: (targetPath: string) => ipcRenderer.invoke(CHANNELS.fsTrash, targetPath) as Promise<void>,
   quit: () => ipcRenderer.send(CHANNELS.quit),
+  onQuitRequest: (listener: (payload: QuitRequest) => void) => subscribe<QuitRequest>(CHANNELS.quitRequest, listener),
+  quitResponse: (payload: QuitResponse) => ipcRenderer.send(CHANNELS.quitResponse, payload),
   onBeforeQuit: (listener) => subscribe<void>(CHANNELS.flush, listener),
   beforeQuitDone: () => ipcRenderer.send(CHANNELS.flushDone),
   updateWindows: (windows: WindowInfo[]) => ipcRenderer.send(CHANNELS.windowsUpdate, windows),

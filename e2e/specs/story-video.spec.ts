@@ -55,9 +55,7 @@ test.describe('story 视频链路', () => {
       },
     })
     try {
-      await sm.command('story.open')
-      const window = (await sm.windows({ typeId: 'story' }))[0]
-      await expect(sm.frame(window.id).locator('.ready')).toContainText('已就绪', { timeout: 30_000 })
+      await sm.request('plugin:story', 'story.service.ensure')
 
       const failure = await sm
         .request('plugin:story', 'story.video.start', { kind: 'build_video', dbPath, source: video })
@@ -99,13 +97,7 @@ test.describe('story 视频链路', () => {
     try {
       // 密钥走设置页（用户的正常路径）：设置一变，守护进程会用新 env 重起。
       await sm.request('plugin:story', 'story.settings.set', { glmKey: 'e2e-fake-glm-key' })
-      await sm.command('story.open')
-      const window = (await sm.windows({ typeId: 'story' }))[0]
-      const frame = sm.frame(window.id)
-      await expect(frame.locator('.ready')).toContainText('已就绪', { timeout: 30_000 })
-      await expect(frame.locator('.muted.small').filter({ hasText: 'ffmpeg' })).toContainText('✓', { timeout: 20_000 })
-      await frame.locator('.rail-item').first().click()
-      await expect(frame.locator('.stat').first()).toBeVisible({ timeout: 30_000 })
+      await sm.request('plugin:story', 'story.service.ensure')
 
       const created = (await sm.request('plugin:story', 'story.video.start', {
         kind: 'build_video',
@@ -131,13 +123,6 @@ test.describe('story 视频链路', () => {
       const phases = new Set(lines.filter((line) => line.type === 'phase').map((line) => line.stage))
       for (const phase of PHASES) expect(phases.has(phase), `缺少阶段 ${phase}`).toBe(true)
 
-      const taskTab = frame.locator('.tab', { hasText: '任务' })
-      await taskTab.click()
-      const row = frame.locator(`#job-${jobId}`)
-      await expect(row).toBeVisible({ timeout: 20_000 })
-      await expect(row.locator('.job-result')).toContainText('场景 12', { timeout: 20_000 })
-      await expect(row.locator('.job-result')).toContainText('镜头 48')
-
       const added = (await sm.request('plugin:story', 'story.video.start', {
         kind: 'video_add_episode',
         dbPath,
@@ -149,9 +134,6 @@ test.describe('story 视频链路', () => {
       expect(addedJob.state).toBe('succeeded')
       const applied = ((addedJob.result ?? {}) as { applied?: Record<string, number> }).applied ?? {}
       expect(applied.T3_2_scene).toBe(12)
-      await expect(frame.locator(`#job-${added.job?.id}`).locator('.job-result')).toContainText('T3_2_scene 12', {
-        timeout: 20_000,
-      })
     } finally {
       await sm.close()
     }

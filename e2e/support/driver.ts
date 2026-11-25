@@ -244,6 +244,12 @@ export class StoryMakerApp {
     this.#page = null
     if (!app) return
     try {
+      // 退出守卫会让 app.close() 走原生确认框；测试收尾直接退出，不等守卫。
+      await app.evaluate(({ app: electronApp }) => electronApp.exit(0))
+    } catch {
+      // 应用可能已经关了。
+    }
+    try {
       await app.close()
     } catch {
       // 应用可能已经被用例 quit 掉了；关闭失败不应该盖住真正的断言失败。

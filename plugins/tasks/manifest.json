@@ -1,0 +1,31 @@
+{
+  "id": "tasks",
+  "name": "任务管理",
+  "version": "1.0.0",
+  "description": "跨插件的后台任务管理：列表、进度、详情、日志与取消。",
+  "engines": { "framework": "^0.1.0" },
+  "main": "main.js",
+  "capabilities": [],
+  "windowTypes": [
+    {
+      "id": "tasks",
+      "title": "任务管理",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "launchable": true,
+      "defaultSize": { "width": 1000, "height": 700 },
+      "minSize": { "width": 760, "height": 520 }
+    }
+  ],
+  "commands": [
+    { "id": "tasks.open", "title": "任务管理", "target": "plugin" }
+  ],
+  "menus": {
+    "top": [
+      { "menu": "window", "command": "tasks.open", "group": "tasks", "order": 10 }
+    ]
+  },
+  "keybindings": [
+    { "command": "tasks.open", "accelerator": "CmdOrCtrl+Shift+T" }
+  ]
+}

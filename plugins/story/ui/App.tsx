@@ -1,7 +1,22 @@
+import { useEffect, useState } from 'react'
 import { sdk } from './api'
 import { SettingsApp } from './SettingsApp'
-import { StoryApp } from './StoryApp'
+import { GraphWindow } from './graph/Window'
+import { DetailApp } from './detail/App'
 
 export function App() {
-  return sdk.typeId === 'story-settings' ? <SettingsApp /> : <StoryApp />
+  if (sdk.typeId === 'story-settings') return <SettingsApp />
+  if (sdk.typeId === 'story-graph') return <GraphWindowHost />
+  if (sdk.typeId === 'story-detail') return <DetailApp />
+  return <div style={{ padding: 24, fontSize: 12 }}>未知的故事窗口类型：{sdk.typeId}</div>
+}
+
+function GraphWindowHost() {
+  const [state, setState] = useState<{ dbPath?: string; title?: string } | null>(null)
+  useEffect(() => {
+    void sdk.whenReady.then((init) => setState((init.state ?? {}) as { dbPath?: string; title?: string }))
+  }, [])
+  if (!state) return <div style={{ padding: 24, fontSize: 12 }}>正在读取…</div>
+  if (!state.dbPath) return <div style={{ padding: 24, fontSize: 12 }}>这个窗口没有指定故事库。</div>
+  return <GraphWindow dbPath={state.dbPath} initialTitle={state.title} />
 }

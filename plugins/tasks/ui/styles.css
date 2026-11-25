@@ -1,0 +1,94 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  color: #1f2328;
+  background: #f6f7f9;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .45; }
+
+.tasks-app { height: 100vh; display: flex; flex-direction: column; background: #f6f7f9; }
+.tasks-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 12px; }
+.tasks-head h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
+.tasks-head p { margin: 3px 0 0; color: #6b7280; font-size: 12px; }
+.notify-toggle { display: flex; gap: 6px; align-items: center; color: #4b5563; font-size: 12px; user-select: none; }
+.notify-toggle input { accent-color: #2563eb; }
+
+.tasks-toolbar { display: flex; gap: 8px; align-items: center; padding: 0 22px 12px; }
+.tasks-toolbar input[type="text"], .tasks-toolbar input:not([type]) {
+  flex: 0 1 280px; min-width: 160px; height: 30px; padding: 0 10px;
+  border: 1px solid #d7dbe0; border-radius: 7px; background: #fff; outline: none;
+}
+.tasks-toolbar input:focus { border-color: #93b4f8; box-shadow: 0 0 0 3px rgba(37,99,235,.1); }
+.tasks-toolbar select { height: 30px; padding: 0 8px; border: 1px solid #d7dbe0; border-radius: 7px; background: #fff; }
+.spacer { flex: 1; }
+.muted { color: #6b7280; font-size: 12px; }
+
+.provider-errors { margin: 0 22px 10px; padding: 8px 10px; border: 1px solid #f2c6c6; background: #fff5f5; color: #9f3030; border-radius: 7px; font-size: 12px; }
+.tasks-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 1fr) minmax(340px, 1.05fr); gap: 0; border-top: 1px solid #e3e6ea; }
+.task-list { min-height: 0; overflow: auto; padding: 10px 12px; }
+.task-row { width: 100%; display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px 9px; border: 0; border-radius: 8px; background: transparent; color: inherit; }
+.task-row:hover { background: #eef1f5; }
+.task-row.active { background: #e7eefc; }
+.state-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; background: #9ca3af; }
+.state-dot.queued { background: #9ca3af; }
+.state-dot.running { background: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+.state-dot.succeeded { background: #16a34a; }
+.state-dot.failed { background: #dc2626; }
+.state-dot.cancelled { background: #a16207; }
+.task-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.task-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-sub { color: #6b7280; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-progress { display: block; height: 3px; border-radius: 999px; background: #e5e7eb; overflow: hidden; margin-top: 2px; }
+.task-progress i { display: block; height: 100%; background: #2563eb; border-radius: inherit; transition: width .3s ease; }
+.task-state { flex: none; text-align: right; display: flex; flex-direction: column; gap: 2px; }
+.task-state b { font-size: 11px; font-weight: 600; }
+.task-state small { color: #6b7280; font-size: 10px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 12px; color: #6b7280; padding: 12px 0 20px; font-size: 12px; }
+.pager button { border: 1px solid #d7dbe0; background: #fff; border-radius: 6px; padding: 4px 10px; }
+
+.empty { height: 100%; min-height: 170px; display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; color: #6b7280; }
+.empty strong { color: #374151; font-size: 14px; }
+.empty span { font-size: 12px; }
+
+.task-detail { min-height: 0; overflow: auto; background: #fff; border-left: 1px solid #e3e6ea; padding: 16px 18px 22px; }
+.detail-empty { min-height: 100%; }
+.detail-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.detail-head h2 { margin: 0; font-size: 15px; }
+.detail-head p { margin: 4px 0 0; color: #6b7280; font-size: 11px; word-break: break-all; }
+.pill { flex: none; font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #f3f4f6; color: #4b5563; }
+.pill.running { background: #e8f0fe; color: #1d4ed8; }
+.pill.succeeded { background: #e9f7ee; color: #15803d; }
+.pill.failed { background: #fdecec; color: #b91c1c; }
+.detail-actions { display: flex; gap: 8px; margin: 12px 0; }
+.detail-actions button, .logs-head button { border: 1px solid #d7dbe0; background: #fff; border-radius: 6px; padding: 4px 10px; }
+.detail-actions .danger { color: #b91c1c; border-color: #f0c6c6; background: #fff7f7; }
+.facts { display: grid; grid-template-columns: 44px 1fr; gap: 4px 8px; margin: 4px 0 12px; font-size: 11px; }
+.facts dt { color: #6b7280; }
+.facts dd { margin: 0; word-break: break-all; }
+details { border-top: 1px solid #eef0f3; padding: 8px 0; }
+details summary { cursor: pointer; color: #374151; font-size: 12px; font-weight: 600; }
+pre { margin: 7px 0 0; padding: 9px 10px; border-radius: 7px; background: #f7f8fa; color: #374151; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }
+.error-box { background: #fff5f5; color: #9f3030; }
+.logs-head { display: flex; align-items: center; gap: 8px; margin-top: 12px; border-top: 1px solid #eef0f3; padding-top: 10px; }
+.logs-head strong { font-size: 12px; }
+.logs-head span { color: #6b7280; font-size: 11px; flex: 1; }
+.logs { max-height: 220px; }
+.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #1f2937; color: #fff; border-radius: 8px; padding: 8px 14px; font-size: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+@media (prefers-color-scheme: dark) {
+  :root { color: #e5e7eb; background: #17191d; }
+  .tasks-app { background: #17191d; }
+  .tasks-head p, .muted, .task-sub, .task-state small, .detail-head p, .facts dt, .logs-head span { color: #9ca3af; }
+  .tasks-toolbar input, .tasks-toolbar select, .pager button, .detail-actions button, .logs-head button { background: #202329; border-color: #343841; color: #e5e7eb; }
+  .task-row:hover { background: #22262d; }
+  .task-row.active { background: #1e2b45; }
+  .tasks-body, .task-detail, details, .logs-head { border-color: #2b2f36; }
+  .task-detail { background: #1b1e23; }
+  .task-progress { background: #343841; }
+  pre { background: #14171b; color: #d1d5db; }
+  .provider-errors { background: #2a1c1c; border-color: #5b2b2b; color: #fca5a5; }
+}

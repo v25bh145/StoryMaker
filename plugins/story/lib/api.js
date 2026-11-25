@@ -88,7 +88,7 @@ function createClient(options = {}) {
     get: (route, requestOptions) => request('GET', route, undefined, requestOptions),
     post: (route, body, requestOptions) => request('POST', route, body ?? {}, requestOptions),
     patch: (route, body, requestOptions) => request('PATCH', route, body ?? {}, requestOptions),
-    del: (route, requestOptions) => request('DELETE', route, undefined, requestOptions),
+    del: (route, body, requestOptions) => request('DELETE', route, body, requestOptions),
     health: () => request('GET', '/api/health', undefined, { timeoutMs: HEALTH_TIMEOUT_MS }),
     shutdown: () => request('POST', '/api/shutdown', {}, { timeoutMs: 800 }),
   }

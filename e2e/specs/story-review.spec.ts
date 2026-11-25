@@ -48,31 +48,46 @@ test.describe('story 审阅编辑', () => {
       },
     })
     try {
-      await sm.command('story.open')
-      const window = (await sm.windows({ typeId: 'story' }))[0]
-      const frame = sm.frame(window.id)
-      await expect(frame.locator('.ready')).toContainText('已就绪', { timeout: 30_000 })
-      await frame.locator('.rail-item').first().click()
-      await expect(frame.locator('.stat', { hasText: '实体' }).first().locator('.stat-value')).toHaveText(/^\d+$/, {
-        timeout: 20_000,
-      })
-      await frame.locator('.tab', { hasText: '审阅' }).click()
+      await sm.request('plugin:story', 'story.openGraph', { path: dbCopy })
+      const deadline = Date.now() + 20_000
+      let frame
+      while (Date.now() < deadline) {
+        const groups = await sm.windows({ typeId: 'story-graph' })
+        for (const group of groups) {
+          for (const tab of group.tabs.filter((item) => item.typeId === 'story-graph')) {
+            const candidate = sm.page.frames().find((item) => item.url().includes(`windowId=${tab.id}`))
+            if (!candidate) continue
+            if (await candidate.locator('.graph-canvas').count()) {
+              await sm.command(`window.focus-tab:${tab.id}`)
+              frame = candidate
+              break
+            }
+          }
+          if (frame) break
+        }
+        if (frame) break
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
+      expect(frame).toBeTruthy()
+      const pageFrame = frame!
+      await expect(pageFrame.locator('.graph-canvas')).toBeVisible({ timeout: 30_000 })
+      await pageFrame.locator('button', { hasText: '审阅' }).click()
 
       // ---- suspicious_kind：改成地点，改完这一行就从队列里消失
-      const kindRow = frame.locator('.review-row', { hasText: 'suspicious_kind' }).first()
+      const kindRow = pageFrame.locator('.review-row', { hasText: 'suspicious_kind' }).first()
       await expect(kindRow).toBeVisible({ timeout: 20_000 })
       const kindText = (await kindRow.locator('.row-main').innerText()).trim()
-      const beforeRows = await frame.locator('.review-row').count()
+      const beforeRows = await pageFrame.locator('.review-row').count()
       await kindRow.locator('button.link', { hasText: '修改' }).click()
       const kindEditor = kindRow.locator('.review-editor')
       await kindEditor.locator('select').selectOption('location')
       await kindEditor.locator('button.primary').click()
       // 队列里可能还有同 issue 的其他行，所以按这条的 detail 文本断言它消失，并看总数 -1。
-      await expect(frame.locator('.review-row', { hasText: kindText })).toHaveCount(0, { timeout: 20_000 })
-      await expect(frame.locator('.review-row')).toHaveCount(beforeRows - 1, { timeout: 20_000 })
+      await expect(pageFrame.locator('.review-row', { hasText: kindText })).toHaveCount(0, { timeout: 20_000 })
+      await expect(pageFrame.locator('.review-row')).toHaveCount(beforeRows - 1, { timeout: 20_000 })
 
       // ---- open_relation：选一个结束 beat 保存后，这一行从队列里消失
-      const relationRow = frame.locator('.review-row', { hasText: 'open_relation' }).first()
+      const relationRow = pageFrame.locator('.review-row', { hasText: 'open_relation' }).first()
       await relationRow.locator('button.link', { hasText: '修改' }).click()
       const relationEditor = relationRow.locator('.review-editor')
       const beatSelect = relationEditor.locator('select').first()
@@ -82,20 +97,20 @@ test.describe('story 审阅编辑', () => {
       )
       await beatSelect.selectOption(optionValues[optionValues.length - 1])
       const relationText = (await relationRow.locator('.row-main').innerText()).trim()
-      const relationRows = await frame.locator('.review-row').count()
+      const relationRows = await pageFrame.locator('.review-row').count()
       await relationEditor.locator('button.primary').click()
-      await expect(frame.locator('.review-row', { hasText: relationText })).toHaveCount(0, { timeout: 20_000 })
-      await expect(frame.locator('.review-row')).toHaveCount(relationRows - 1, { timeout: 20_000 })
+      await expect(pageFrame.locator('.review-row', { hasText: relationText })).toHaveCount(0, { timeout: 20_000 })
+      await expect(pageFrame.locator('.review-row')).toHaveCount(relationRows - 1, { timeout: 20_000 })
 
       // ---- 只读类：没有「修改」，但有「在库里定位」
-      const readOnly = frame.locator('.review-row', { hasText: 'missing_field' }).first()
+      const readOnly = pageFrame.locator('.review-row', { hasText: 'missing_field' }).first()
       if ((await readOnly.count()) > 0) {
         await expect(readOnly.locator('button.link', { hasText: '修改' })).toHaveCount(0)
         await expect(readOnly.locator('button.link', { hasText: '在库里定位' })).toHaveCount(1)
       }
 
       // ---- 整次重建入口在，文案写明缓存语义（点它会开原生文件框，e2e 不点）
-      const rebuild = frame.locator('button.chip.rebuild')
+      const rebuild = pageFrame.locator('button.chip.rebuild')
       await expect(rebuild).toHaveCount(1)
       await expect(rebuild).toHaveAttribute('title', /缓存/)
 

@@ -15,6 +15,7 @@ interface Entry {
   size?: number
   mtimeMs?: number
   text?: boolean
+  storyDb?: boolean
 }
 
 interface PersistedState {
@@ -88,6 +89,27 @@ export function App(): ReactElement {
   }, [])
 
   // 一次只读一层；单层超过一页（PAGE_SIZE）时由「加载更多」继续取下一页。
+
+  const probeStoryDb = useCallback(async (dir: string, entries: Entry[]) => {
+    const chunks: Entry[][] = []
+    for (let index = 0; index < entries.length; index += 20) chunks.push(entries.slice(index, index + 20))
+    for (let index = 0; index < chunks.length; index += 4) {
+      await Promise.all(chunks.slice(index, index + 4).map(async (chunk) => {
+        try {
+          const payload = await sdk.request<{ results: Array<{ path: string; kind?: string }> }>('plugin:story', 'story.probePaths', { paths: chunk.map((entry) => entry.path) }, { timeoutMs: 20_000 })
+          const byPath = new Map((payload.results ?? []).map((item) => [item.path, item.kind]))
+          setChildren((current) => {
+            const rows = current[dir]
+            if (!rows) return current
+            return { ...current, [dir]: rows.map((entry) => byPath.has(entry.path) ? { ...entry, storyDb: byPath.get(entry.path) === 'story' } : entry) }
+          })
+        } catch {
+          // story 插件不可用时保持普通二进制显示。
+        }
+      }))
+    }
+  }, [])
+
   const load = useCallback(async (dir: string, append = false, quiet = false) => {
     const offset = append ? stateRef.current.children[dir]?.length ?? 0 : 0
     setLoading((current) => ({ ...current, [dir]: true }))
@@ -103,6 +125,8 @@ export function App(): ReactElement {
         [dir]: append ? [...(current[dir] ?? []), ...result] : result,
       }))
       setHasMore((current) => ({ ...current, [dir]: result.length === PAGE_SIZE }))
+      const dbEntries = result.filter((entry) => entry.kind === 'file' && /\.db$/i.test(entry.name))
+      if (dbEntries.length > 0) void probeStoryDb(dir, dbEntries)
     } catch (error) {
       if (!quiet) showToast(`读取失败：${errorMessage(error)}`)
     } finally {
@@ -131,6 +155,14 @@ export function App(): ReactElement {
 
   const openFile = useCallback(async (entry: Entry) => {
     if (entry.kind !== 'file') return
+    if (entry.storyDb) {
+      try {
+        await sdk.request('plugin:story', 'story.openGraph', { path: entry.path })
+      } catch (error) {
+        showToast(`打开故事库失败：${errorMessage(error)}`)
+      }
+      return
+    }
     if (!entry.text) {
       showToast('这个文件不是文本格式，暂不支持编辑')
       return
@@ -620,7 +652,7 @@ export function App(): ReactElement {
           ) : (
             <span className="entry-name">{entry.name}</span>
           )}
-          {entry.kind === 'file' && entry.text === false ? <span className="entry-tag">二进制</span> : null}
+          {entry.storyDb ? <span className="entry-tag story">故事库</span> : entry.kind === 'file' && entry.text === false ? <span className="entry-tag">二进制</span> : null}
         </div>
       )
       return isOpen ? [row, ...renderEntries(entry.path, depth + 1)] : [row]

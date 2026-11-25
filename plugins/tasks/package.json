@@ -1,0 +1,7 @@
+{
+  "name": "@storymaker/plugin-tasks",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "内置：全局任务管理窗口（聚合各插件的后台任务）"
+}

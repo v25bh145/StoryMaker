@@ -25,7 +25,6 @@ import {
   type SnapResult,
 } from '@storymaker/framework'
 import {
-  BEFORE_CLOSE_TIMEOUT_MS,
   USER_INTERACTION_TIMEOUT_MS,
   MIN_WINDOW_SIZE,
   busError,
@@ -322,6 +321,7 @@ export class ShellRuntime {
   #hitPending: { x: number; y: number } | null = null
   #hitInFlight = false
   #hitSeq = 0
+  #quitInFlight = false
   /** 松手后每次落点执行一个序号，过期的结果直接丢掉。 */
   #dropSeq = 0
   /** 上一次问过的标签：离开它时要发 window.drop.leave 收回高亮。 */
@@ -568,8 +568,8 @@ export class ShellRuntime {
     window.host.onMenuCommand((commandId) => {
       void this.dispatchCommand(commandId).catch((error) => this.toast('error', messageOf(error)))
     })
-    window.host.onBeforeQuit(() => {
-      void this.flush()
+    window.host.onQuitRequest(({ requestId }) => {
+      void this.#handleQuit(requestId)
     })
   }
 
@@ -916,9 +916,17 @@ export class ShellRuntime {
       ).map((item) => [item.id, item.rect]),
     )
     let restored = 0
+    let skippedLegacyStory = false
     for (const persisted of sorted) {
       const tabs: TabView[] = []
       for (const persistedTab of persisted.tabs) {
+        if (persistedTab.typeId === 'story') {
+          if (!skippedLegacyStory) {
+            this.toast('info', '旧故事窗口已升级为故事图谱，请从「窗口 → 故事图谱」重新打开。')
+            skippedLegacyStory = true
+          }
+          continue
+        }
         const type = this.#typeMap.get(persistedTab.typeId)
         if (!type || type.pluginId !== persistedTab.pluginId) {
           this.toast('info', `跳过未安装的窗口：${persistedTab.typeId}`)
@@ -3546,6 +3554,67 @@ export class ShellRuntime {
       await this.saveNow()
     } finally {
       window.host.beforeQuitDone()
+    }
+  }
+
+  async #handleQuit(requestId: string): Promise<void> {
+    if (this.#quitInFlight) return
+    this.#quitInFlight = true
+    try {
+      const state = this.store.getState()
+      const dirty = Object.values(state.tabs).filter(
+        (tab) => tab.context['focus.dirty'] === true && Boolean(state.groups[tab.groupId]),
+      )
+      const respond = (payload: { ok: boolean; reason?: 'cancel' | 'save-failed'; tab?: string }): void => {
+        window.host.quitResponse({ requestId, ...payload })
+      }
+      if (dirty.length === 0) {
+        await this.saveNow()
+        respond({ ok: true })
+        return
+      }
+
+      const savable = await this.canSaveAll(dirty)
+      const buttons = savable ? ['取消', '保存全部并退出', '不保存退出'] : ['取消', '不保存退出']
+      const choice = await window.host.confirm({
+        title: '退出应用',
+        message: `还有 ${dirty.length} 个窗口未保存`,
+        detail: dirty.map((tab) => tab.title).join('\n'),
+        buttons,
+        cancelId: 0,
+        defaultId: savable ? 1 : 1,
+      })
+      if (choice === 0) {
+        respond({ ok: false, reason: 'cancel' })
+        return
+      }
+
+      const discardIndex = savable ? 2 : 1
+      if (savable && choice === 1) {
+        for (const tab of dirty) {
+          try {
+            const result = await this.hub.request<{ saved?: boolean }>(
+              'main',
+              `win:${tab.id}`,
+              'window.save',
+              {},
+              { timeoutMs: USER_INTERACTION_TIMEOUT_MS },
+            )
+            if (result?.saved === false) throw new Error('保存失败')
+          } catch {
+            respond({ ok: false, reason: 'save-failed', tab: tab.title })
+            return
+          }
+        }
+      } else if (choice !== discardIndex) {
+        respond({ ok: false, reason: 'cancel' })
+        return
+      }
+
+      await this.saveNow()
+      respond({ ok: true })
+    } finally {
+      this.#quitInFlight = false
     }
   }
 
