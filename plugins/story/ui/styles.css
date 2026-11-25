@@ -1,6 +1,6 @@
 :root {
-  color-scheme: light dark;
-  --bg: #fbfaf7;
+  color-scheme: light;
+  --bg: #f6f7fa;
   --fg: #1c1b19;
   --muted: #6b6660;
   --line: #e3ded4;
@@ -8,19 +8,6 @@
   --accent: #7a5c2e;
   --danger: #a3322b;
   --danger-bg: #fdf1ef;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1b1a18;
-    --fg: #eae6de;
-    --muted: #a09a90;
-    --line: #33302b;
-    --card: #232120;
-    --accent: #d8b278;
-    --danger: #ef8a7e;
-    --danger-bg: #2e211f;
-  }
 }
 
 * {

@@ -155,8 +155,8 @@ export class CanvasGraphRenderer implements GraphRenderer {
     if (!ctx || !this.canvas) return
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     ctx.clearRect(0, 0, this.width, this.height)
-    const dark = window.matchMedia?.('(prefers-color-scheme: dark)').matches
-    ctx.fillStyle = dark ? '#17181b' : '#f7f5ef'
+    const dark = false
+    ctx.fillStyle = '#f6f7fa'
     ctx.fillRect(0, 0, this.width, this.height)
     this.drawGrid(ctx, dark)
 
@@ -174,7 +174,7 @@ export class CanvasGraphRenderer implements GraphRenderer {
   private drawGrid(ctx: CanvasRenderingContext2D, dark: boolean): void {
     const step = 48 * this.viewport.k
     if (step < 14) return
-    ctx.fillStyle = dark ? 'rgba(255,255,255,.055)' : 'rgba(70,62,45,.075)'
+    ctx.fillStyle = 'rgba(28,35,51,.08)'
     const offX = ((this.viewport.x % step) + step) % step
     const offY = ((this.viewport.y % step) + step) % step
     for (let x = offX; x < this.width; x += step) {
@@ -225,7 +225,7 @@ export class CanvasGraphRenderer implements GraphRenderer {
       if (!from || !to) continue
       const active = selected.has(edge.source) || selected.has(edge.target) || focus.has(edge.source) || focus.has(edge.target) || search.has(edge.source) || search.has(edge.target)
       const style = EDGE_STYLE[edge.type] ?? { width: 1.1, dash: [] }
-      ctx.strokeStyle = edge.flags?.missing ? (dark ? '#c96b63' : '#b44b43') : EDGE_COLORS[edge.type] ?? (dark ? '#555b66' : '#b7b0a2')
+      ctx.strokeStyle = edge.flags?.missing ? (dark ? '#c96b63' : '#b44b43') : EDGE_COLORS[edge.type] ?? '#c2c9d6'
       ctx.globalAlpha = active ? 0.95 : dark ? 0.48 : 0.55
       ctx.lineWidth = (style.width + (active ? 0.5 : 0)) / Math.max(0.55, this.viewport.k)
       ctx.setLineDash(edge.flags?.missing ? [6, 5] : style.dash)
@@ -254,7 +254,7 @@ export class CanvasGraphRenderer implements GraphRenderer {
         const mx = (from.x + to.x) / 2
         const my = (from.y + to.y) / 2
         ctx.font = `${10 / this.viewport.k}px -apple-system, "PingFang SC", sans-serif`
-        ctx.fillStyle = dark ? '#a7a39a' : '#7c7668'
+        ctx.fillStyle = '#6b7488'
         ctx.textAlign = 'center'
         ctx.fillText(edge.label, mx, my - 3 / this.viewport.k)
       }
@@ -292,7 +292,7 @@ export class CanvasGraphRenderer implements GraphRenderer {
       ctx.fillStyle = color
       ctx.fill()
       ctx.lineWidth = (isSelected ? 2.4 : isFocus ? 2 : isSearch ? 1.8 : 1) / Math.max(0.7, this.viewport.k)
-      ctx.strokeStyle = isSelected ? (dark ? '#e8e4da' : '#2b2a26') : isFocus ? '#d2a33e' : isSearch ? '#3f9b6f' : dark ? 'rgba(255,255,255,.35)' : 'rgba(40,38,32,.3)'
+      ctx.strokeStyle = isSelected ? '#1c2333' : isFocus ? '#d2a33e' : isSearch ? '#3f9b6f' : 'rgba(28,35,51,.3)'
       ctx.stroke()
 
       if (showLabels || isSelected || isFocus || isSearch) {
@@ -300,7 +300,7 @@ export class CanvasGraphRenderer implements GraphRenderer {
         ctx.font = `${isSelected ? 600 : 500} ${10.5 / Math.max(0.75, this.viewport.k)}px -apple-system, "PingFang SC", sans-serif`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'top'
-        ctx.fillStyle = dark ? '#d8d3c8' : '#3a3731'
+        ctx.fillStyle = '#1c2333'
         ctx.fillText(label, position.x, position.y + radius + 4 / this.viewport.k)
       }
 
@@ -310,12 +310,12 @@ export class CanvasGraphRenderer implements GraphRenderer {
         const by = position.y - radius * 0.82
         ctx.beginPath()
         ctx.arc(bx, by, 6.4, 0, Math.PI * 2)
-        ctx.fillStyle = dark ? '#2a2d33' : '#fffdf8'
+        ctx.fillStyle = '#ffffff'
         ctx.fill()
         ctx.strokeStyle = color
         ctx.lineWidth = 1
         ctx.stroke()
-        ctx.fillStyle = dark ? '#d8d3c8' : '#3a3731'
+        ctx.fillStyle = '#1c2333'
         ctx.font = '600 8px -apple-system, sans-serif'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
@@ -327,7 +327,7 @@ export class CanvasGraphRenderer implements GraphRenderer {
   private drawLegend(ctx: CanvasRenderingContext2D, dark: boolean): void {
     ctx.save()
     ctx.font = '10px -apple-system, "PingFang SC", sans-serif'
-    ctx.fillStyle = dark ? '#8d897f' : '#8b877d'
+    ctx.fillStyle = '#6b7488'
     ctx.textAlign = 'right'
     ctx.textBaseline = 'bottom'
     ctx.fillText(`缩放 ${Math.round(this.viewport.k * 100)}% · 滚轮缩放 / 拖拽平移 / 双击编排节点折叠`, this.width - 16, this.height - 12)

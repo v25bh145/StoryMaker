@@ -281,7 +281,7 @@ function Spark({ value, max, kind }: { value: number; max: number; kind: 'emotio
   const zero = kind === 'emotion' ? width / 2 : 2
   const x = kind === 'emotion' ? zero + (value / max) * (width / 2 - 2) : zero + (value / max) * (width - 4)
   const color = kind === 'tension' ? `hsl(${18 + (value / max) * 30} 70% 48%)` : value < 0 ? '#3f6fa8' : '#b4553f'
-  return <svg className="spark" width={width} height={height}><line x1={zero} y1={2} x2={zero} y2={height - 2} stroke="#d8d0bf" /><line x1={x} y1={center - 5} x2={x} y2={center + 5} stroke={color} strokeWidth={2} /></svg>
+  return <svg className="spark" width={width} height={height}><line x1={zero} y1={2} x2={zero} y2={height - 2} stroke="#d8dde8" /><line x1={x} y1={center - 5} x2={x} y2={center + 5} stroke={color} strokeWidth={2} /></svg>
 }
 
 function ArrangePage({ dbPath, rows, focused }: { dbPath: string; rows: Record<string, Row[]>; focused: Set<string> }) {

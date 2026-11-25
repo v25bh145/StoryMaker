@@ -230,6 +230,7 @@ test('图谱过滤、搜索与新增入口', async () => {
     const before = await countTabs(sm, 'story-detail')
     await frame.locator('.graph-add-menu button', { hasText: '实体' }).click()
     await expect.poll(async () => countTabs(sm, 'story-detail')).toBe(before + 1)
+    await sm.command(`window.focus-tab:${group!.tabs[0]!.id}`)
 
     const kindSelect = frame.locator('.toolbar-select[title="实体类型"]')
     await kindSelect.selectOption('character')

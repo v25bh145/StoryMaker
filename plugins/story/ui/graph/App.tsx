@@ -264,9 +264,11 @@ export function GraphApp(): React.ReactElement {
       const current = visibleRef.current
       if (renderer) {
         renderer.setData({ nodes: current.nodes, edges: current.edges, positions: next, badges: current.badges })
-        if (fitPending.current) {
-          renderer.fit()
+        const canvas = canvasRef.current
+        if (fitPending.current && canvas && canvas.clientWidth > 100 && canvas.clientHeight > 100) {
           fitPending.current = false
+          renderer.resize()
+          renderer.fit()
           applyViewport(renderer.getViewport())
         }
         const focus = new Set(focusedRef.current)
@@ -289,6 +291,11 @@ export function GraphApp(): React.ReactElement {
     rendererRef.current = renderer
     const observer = new ResizeObserver(() => {
       renderer.resize()
+      if (fitPending.current && canvas.clientWidth > 100 && canvas.clientHeight > 100) {
+        fitPending.current = false
+        renderer.fit()
+        applyViewport(renderer.getViewport())
+      }
       renderer.render()
     })
     observer.observe(canvas)
