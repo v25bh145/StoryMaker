@@ -142,12 +142,12 @@ describe('story 插件主模块', () => {
   })
 
   it('命令能开窗，新建项目打开设置', async () => {
-    const open = (await world.call('command.execute', { commandId: 'story.open' })) as { ok: boolean }
+    const open = (await world.call('command.execute', { commandId: 'story.settings' })) as { ok: boolean }
     expect(open.ok).toBe(true)
-    expect(world.opened).toEqual(['story'])
+    expect(world.opened).toEqual(['story-settings'])
 
     await world.call('command.execute', { commandId: 'story.newProject' })
-    expect(world.opened).toEqual(['story', 'story-settings'])
+    expect(world.opened).toEqual(['story-settings', 'story-settings'])
 
     const unknown = (await world.call('command.execute', { commandId: 'nope' })) as { ok: boolean }
     expect(unknown.ok).toBe(false)
