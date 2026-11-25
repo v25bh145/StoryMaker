@@ -2,7 +2,7 @@
 
 > 状态：待实现 · 2026-11-25
 > 取代：`docs/specs/storydb-integration.md` 中旧「故事窗口」的浏览与发起部分（服务层、agent 注入、打包仍沿用）
-> 关联：ADR-0016（storyDB 服务与双入口）、`docs/CONTEXT.md`（窗口/标签/组/dedupeKey）、storyDB schema v23
+> 关联：ADR-0016（storyDB 服务与双入口）、`docs/CONTEXT.md`（窗口/标签/组/dedupeKey）、storyDB schema v24
 > 跨仓：`../storyDB` 新增 serve API v2；本仓新增 core `tasks` 插件、`story-graph` / `story-detail` 窗口
 
 ## 0. 摘要
@@ -348,7 +348,7 @@ type FilterRow = {
 | 所属时间线 | 时间线多选 | in/not_in | `beat.timeline_id` |
 | 所属情节线 | 情节线多选 | in/not_in | `beat_plotline` |
 | 所属伏笔 | 伏笔多选 | in/not_in | `foreshadow_beat` |
-| 所属草稿 | 草稿多选 | in/not_in | `scene_beat → scene.draft_id`（可多本） |
+| 所属草稿 | 草稿多选 | in/not_in | `scene_beat → scene.episode_id → episode.draft_id`（可多本） |
 | 标题 | 文本 | contains/starts_with | — |
 | 功能标签 function_tag | 文本 | contains/eq | — |
 | 价值转变 | 文本 | contains | value_from/value_to |
@@ -527,7 +527,7 @@ type FilterRow = {
 - 新增行：按 schema 生成表单；必填、默认值、枚举、FK 校验；自动列禁用。
 - 删除行：走删除计划确认（§4.8），不直接 `DELETE`。
 - 只读列：`id`、`created_at`、`updated_at`、`word_count`、`duration_sec`、`time_ms` 以及任何触发器维护列；`T0_1_meta.id` 固定 1。
-- 只读表：视图、`T0_3_embedding`；`T0_1_meta` 固定 id=1，不允许新增/删除，只允许改可编辑列；新增/删除按钮禁用并说明。
+- 只读表：视图；`T0_1_meta` 固定 id=1，不允许新增/删除，只允许改可编辑列；新增/删除按钮禁用并说明。
 - 批量：选中多行删除；复制单元格；Tab/Enter 移动；Esc 取消当前单元格。
 - 未保存：黄条「N 处未保存」+ 保存/放弃；Ctrl/Cmd+S 保存；切表、切侧边栏、关窗、退出都二次确认。
 - 保存：一次事务提交所有 update/insert/delete；行级乐观锁（原值 WHERE + `changes()`）；0 行 → 冲突，列出冲突行，只给「重新加载 / 取消」，不做逐行重试或覆盖。
@@ -577,13 +577,13 @@ type FilterRow = {
 | 世界观 world_rule | name*、kind*、statement*、cost、limits、exceptions、enforcement、description | 无 |
 | 伏笔 foreshadow | subject*、kind*、importance*、description | foreshadow_beat 事件 |
 | 镜头 shot | scene_id*、ordinal*、start_ms*、end_ms*、time_ms*†、shot_size、camera_pos、camera_mov、camera_zoom、camera_angle、effect、description | 无 |
-| 场景 scene | episode_id*、draft_id*、ordinal*、slugline、int_ext、location_entity_id、time_of_day、story_time_text、summary、duration_sec†、word_count*†、pov_entity_id、bgm | 场拍映射；镜头列表 |
+| 场景 scene | episode_id*、ordinal*、slugline、int_ext、location_entity_id、time_of_day、story_time_text、summary、duration_sec†、word_count*†、pov_entity_id、bgm | 场拍映射；镜头列表 |
 | 章节 episode | draft_id*、no*、title、logline、hook、cliffhanger、reversal、duration_sec†、word_count*† | 场列表 |
 | 草稿 draft | title、logline、premise、theme_line、form*、word_count*†、duration_sec†、parent_draft_id | 章节列表；父/子稿 |
 
 实现注意：
 
-- `scene.draft_id` 必须等于 `episode.draft_id`（触发器校验）；详情里改 episode 时同步 draft_id，或让服务端按 episode 推导。
+- `scene` 不存 `draft_id`，所属草稿由 `episode.draft_id` 推导。
 - `shot.time_ms` 由 start/end 计算；详情只让改 start/end，服务端写 time_ms；不满足 `end>start` 拒绝。
 - `draft.title` 可空；列表显示 `form` 兜底。
 - `episode.no` 在 draft 内唯一；`scene.ordinal` 在 episode 内唯一；`shot.ordinal` 在 scene 内唯一；冲突给字段级错误。
@@ -603,7 +603,7 @@ type FilterRow = {
 - `state_change`：entity、beat、field、old/new、cause；field 枚举。
 - `alias_beat`：status、beat、description。
 - `beat_plotline`：plotline、description。
-- `scene_beat`：beat；draft_id 自动按 scene 填；重复给错误。
+- `scene_beat`：beat；不存 draft_id，所属草稿由 scene→episode 推导；重复给错误。
 - `relation_beat` / `alias_beat` / `foreshadow_beat` 的 beat 选择器显示拍序号 + 标题。
 - 关联表删除若影响触发器终态（如删掉唯一的 planted），服务端允许但审阅会报 unplanted；UI 提示。
 
@@ -743,7 +743,7 @@ type TaskDetail = TaskSummary & {
   "version": "0.x.y",
   "apiVersion": 2,
   "features": ["schema","rows","records","graph","search","probe","deletePlan","jobLogs","stats"],
-  "schemaVersion": 23
+  "schemaVersion": 24
 }
 ```
 
@@ -756,7 +756,7 @@ type TaskDetail = TaskSummary & {
 
 ```json
 {
-  "schemaVersion": 23,
+  "schemaVersion": 24,
   "tables": [{
     "name": "T1_2_entity", "kind": "table", "readonly": false,
     "columns": [{
@@ -857,7 +857,7 @@ type TaskDetail = TaskSummary & {
 
 ```json
 {"paths":["/a.db","/b.db"]}
-→ {"results":[{"path":"/a.db","kind":"story","schemaVersion":23,"title":"...","needsMigration":false}]}
+→ {"results":[{"path":"/a.db","kind":"story","schemaVersion":24,"title":"...","needsMigration":false}]}
 ```
 
 - 只读 URI；检查 `user_version`、`T0_1_meta`、`T1_2_entity`、`T2_1_beat` 等关键表；非 SQLite → `sqlite`/`error`。
@@ -868,7 +868,7 @@ type TaskDetail = TaskSummary & {
 
 ```json
 {
-  "meta": {"title":"...","kind":"...","language":"...","targetForm":"...","schemaVersion":23},
+  "meta": {"title":"...","kind":"...","language":"...","targetForm":"...","schemaVersion":24},
   "times": {"recordCreated":"...","recordUpdated":"...","fileMtime":"..."},
   "counts": {"entities":52,"beats":20,"relations":15,"aliases":25,"facts":41,"knowledge":39,"stateChanges":13,"foreshadows":25,"openForeshadows":8,"timelines":2,"plotlines":13,"themes":9,"worldRules":10,"drafts":2,"episodes":8,"scenes":51,"shots":345,"edges":2103},
   "byKind": {"entity": {"character":20,...}},

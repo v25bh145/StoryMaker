@@ -127,8 +127,8 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 - 一个窗口三栏 + 底部任务条：左项目（+打开书稿/打开库），中 `概览/人物/情节/拍/草稿/审阅/任务` 标签页，右详情。
 - 列表键集分页（游标 `ordinal`/`id`），一次 100 行；不做 offset。
-- 概览直接读 `v_overview`（14 列），审阅读 `v_review_queue`（7 列）；列名按 schema v23，v20 库实测 8 个视图全同列（调研附录 B-7）。
-- `user_version < 23` 时顶部一条提示："这本库是 v20，可升级"；动作 = `POST /api/projects/{id}/migrate`，**不自动迁**。
+- 概览直接读 `v_overview`（14 列），审阅读 `v_review_queue`（7 列）；列名按 schema v24，v20 库实测 8 个视图全同列（调研附录 B-7）。
+- `user_version < 24` 时顶部一条提示："这本库是 v20，可升级"；动作 = `POST /api/projects/{id}/migrate`，**不自动迁**。
 - 任务条常驻，显示当前 job：kind、phase、`done/total`、调用数、耗时、取消按钮；多个作业时折叠成"N 个作业"。
 - 打开渲染产物：`ctx.windows.open('markdown', { state: { filePath } })`；要复用同一个标签就自己带 `dedupeKey: 'md:' + realpath`（`CONTEXT.md:102`），否则每次新开。
 
@@ -166,7 +166,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 | `E_STORY_SERVE_DOWN` | 请求时连不上（已 crash） | 插件 |
 | `E_JOB_BUSY` | 同库已有写作业 | 服务层 |
 | `E_CANCELLED` | 作业被取消 | 服务层 |
-| `E_SCHEMA_OLD` | `user_version < 23` 且调了需要新列的接口 | 服务层 |
+| `E_SCHEMA_OLD` | `user_version < 24` 且调了需要新列的接口 | 服务层 |
 | `E_VLM_KEY` | 缺 `GLM_API_KEY`，视频作业在建作业前被拒 | 服务层 preflight |
 | `E_LLM_REQUEST` | 密钥缺失/请求失败（透传 storyDB 的 `LLMRequestError` + `details`） | storyDB |
 | `E_INVALID` | 参数/白名单校验失败 | 服务层 |
@@ -175,7 +175,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 - `STORYMAKER_TEST_STORY_PYTHON`：指到测试用解释器（CI 里可用系统 python + 已装依赖）。
 - `STORYMAKER_TEST_STORY_FAKE=1`：服务层跑假 worker（不调模型，按脚本先发 `phase` 再发 `call` 再成功/失败/超时），e2e 因此不依赖密钥与网络。**假 worker 必须同时发 phase 与 call 两类**，只发 phase 会掩盖 sink 装错。
-- `STORYMAKER_TEST_STORY_DB=<path>`：故事窗口打开时直接载入这个库。默认用 `../storyDB/example/ai短剧-示例/*.db`（v23，实测 entities=52）的临时副本；版本提示条另用 v20 库（如 `../storyDB/tests/fixtures/秒速五厘米_v20.db`）。示例库不在本仓，测试前由脚本复制。
+- `STORYMAKER_TEST_STORY_DB=<path>`：故事窗口打开时直接载入这个库。默认用 `../storyDB/example/ai短剧-示例/*.db`（v24，实测 entities=52）的临时副本；版本提示条另用 v20 库（如 `../storyDB/tests/fixtures/秒速五厘米_v20.db`）。示例库不在本仓，测试前由脚本复制。
 - 审阅编辑的 e2e 用临时副本库，绝不写仓库外的示例库原件。
 
 ### 测试决策

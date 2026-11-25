@@ -275,7 +275,7 @@ export function StoryApp() {
       setProjectStates((states) => ({ ...states, [current.path]: { schema: 23, needsMigration: false } }))
       const payload = await call<Record<string, unknown>>('story.overview', { path: current.path, projectId: current.projectId }, 15_000)
       setOverview(payload as Record<string, number | string>)
-      setNotice('已升级到 schema v23。')
+      setNotice('已升级到 schema v24。')
     } catch (caught) {
       setNotice(`${codeOf(caught)}：${messageOf(caught)}`)
     } finally {
@@ -341,7 +341,7 @@ export function StoryApp() {
   const pythonError = status?.python?.ok === false ? status.python.error : null
   const serviceError = status?.status.error ?? null
   const schema = current ? projectStates[current.path]?.schema : undefined
-  const stale = typeof schema === 'number' && schema < 23
+  const stale = typeof schema === 'number' && schema < 24
 
   return (
     <div className="app">
@@ -365,7 +365,7 @@ export function StoryApp() {
       {stale ? (
         <div className="banner">
           <span>
-            这本库是 v{schema}，低于当前 schema v23：拍/场/草稿详情等面板可能读不出来。
+            这本库是 v{schema}，低于当前 schema v24：拍/场/草稿详情等面板可能读不出来。
           </span>
           <button type="button" onClick={() => setConfirmMigrate(true)}>
             升级到 v23…

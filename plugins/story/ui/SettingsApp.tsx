@@ -226,7 +226,7 @@ export function SettingsApp() {
 
         <div className="card">
           <p className="eyebrow">关于</p>
-          <p className="muted">StoryMaker 故事图谱 · storyDB serve v2 · 支持 schema 23。迁移前会自动提示备份。</p>
+          <p className="muted">StoryMaker 故事图谱 · storyDB serve v2 · 支持 schema 24。迁移前会自动提示备份。</p>
           {health && (
             <p className="muted">
               服务 apiVersion {health.apiVersion ?? '?'} · serviceVersion {health.serviceVersion ?? '?'} · schemaVersion {health.schemaVersion ?? '?'}

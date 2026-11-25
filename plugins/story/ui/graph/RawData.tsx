@@ -65,7 +65,7 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
     if (!schema) return null
     return [...schema.tables, ...schema.views].find((item) => item.name === table) ?? null
   }, [schema, table])
-  const oldSchema = Number(schema?.schemaVersion ?? 23) < 23
+  const oldSchema = Number(schema?.schemaVersion ?? 24) < 24
   const readonly = oldSchema || !meta || meta.readonly || !schema?.tables.some((item) => item.name === table)
   const dirty = edits.size > 0 || inserts.length > 0 || deletes.size > 0
   const dirtyCount = edits.size + inserts.length + deletes.size
@@ -264,7 +264,7 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
       </header>
       {error && <div className="banner error">{error}</div>}
       {jobBusy && <div className="banner warn">这个库上有后台作业正在写入，保存已暂时禁用；作业结束后刷新即可。</div>}
-      {oldSchema && <div className="banner warn">这个库的 schema 低于 23，请先在故事设置里迁移；当前只能查看。</div>}
+      {oldSchema && <div className="banner warn">这个库的 schema 低于 24，请先在故事设置里迁移；当前只能查看。</div>}
       {conflict && (
         <div className="banner warn">
           数据已被外部修改，保存被拒绝。

@@ -92,7 +92,7 @@ test.describe('故事图谱/详情窗口底座', () => {
         { paths: [V23, V20, plain] },
       )
       expect(result.results.map((item) => item.kind)).toEqual(['story', 'story', 'sqlite'])
-      expect(result.results[0].schemaVersion).toBe(23)
+      expect(result.results[0].schemaVersion).toBe(24)
       expect(result.results[1].needsMigration).toBe(true)
       expect(result.results[0].title).toContain('重生归来')
     } finally {
@@ -138,7 +138,7 @@ test('story v2 代理：schema/rows/record 与 serve 一致', async () => {
       { path: V23 },
     )
     expect(schema.apiVersion).toBe(2)
-    expect(schema.tables.length).toBe(28)
+    expect(schema.tables.length).toBe(27)
     expect(schema.views.length).toBe(8)
     const rows = await sm.request<{ rows: Array<Record<string, unknown>>; total: number }>(
       'plugin:story',
@@ -586,7 +586,7 @@ test('设置：从最近库迁移旧 schema', async () => {
     await expect.poll(async () => {
       const schema = await sm.request<{ schemaVersion: number }>('plugin:story', 'story.schema', { path: db })
       return schema.schemaVersion
-    }, { timeout: 60_000 }).toBe(23)
+    }, { timeout: 60_000 }).toBe(24)
   } finally {
     await sm.dispose()
   }

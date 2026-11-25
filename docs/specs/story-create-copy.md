@@ -160,7 +160,7 @@
 
 ## 13. 场景 scene
 
-**必填**：episode、ordinal；`draft_id` 从 episode 自动带出。
+**必填**：episode、ordinal；所属草稿由 episode 推导，不再填写 `draft_id`。
 
 | # | 问题 | 说明 |
 |---|---|---|

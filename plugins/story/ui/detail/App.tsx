@@ -102,7 +102,7 @@ export function DetailApp(): React.ReactElement {
     return schema.tables.find((item) => item.name === name) ?? null
   }, [schema, state.type])
 
-  const oldSchema = Number(schema?.schemaVersion ?? 23) < 23
+  const oldSchema = Number(schema?.schemaVersion ?? 24) < 24
 
   const editableColumns = useMemo(
     () => (table?.columns ?? []).filter((column) => !column.primaryKey && !column.readonly && !['created_at', 'updated_at'].includes(column.name)),
@@ -340,7 +340,7 @@ export function DetailApp(): React.ReactElement {
       {error && <div className="banner error">{error}{conflict && <><button onClick={() => { setConflict(false); void load(state) }}>重新加载</button><button onClick={() => void overwrite()}>覆盖我的修改</button></>}</div>}
       {schema?.schemaVersion != null && <div className="detail-subbar">schema v{schema.schemaVersion} · {table?.name} · 手动保存 Ctrl/Cmd+S</div>}
       {jobBusy && <div className="banner warn">这个库上有后台作业正在写入，保存已暂时禁用；作业结束后刷新即可。</div>}
-      {oldSchema && <div className="banner warn">这个库的 schema 低于 23，请先在故事设置里迁移；当前只能查看。</div>}
+      {oldSchema && <div className="banner warn">这个库的 schema 低于 24，请先在故事设置里迁移；当前只能查看。</div>}
 
       <main className="detail-body">
         {loading ? <p className="muted">正在读取…</p> : (

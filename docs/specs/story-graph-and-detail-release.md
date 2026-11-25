@@ -7,7 +7,7 @@
 - 新增 `story-graph`（故事图谱）与 `story-detail`（故事详情）窗口；均可多开，按库/节点去重。
 - 故事图谱：概览、完整图谱、拍/编排/世界观/审阅/任务列表、原始数据；过滤、搜索、聚焦、删除、连线、边检查器、视图与拖拽固定。
 - 故事详情：15 类节点字段编辑、关联表编辑、create 问题式引导、冲突覆盖、kind 改档、FK 引用动作、Ctrl+S 与关闭守卫。
-- storyDB serve v2：schema/rows/mutate/records/delete-plan/graph/search/stats/probe/job logs；版本 `0.4.0`。
+- storyDB serve v2：schema/rows/mutate/records/delete-plan/graph/search/stats/probe/job logs；版本 `0.5.0`，schema v24（删除 FTS 表、embedding 表、`scene.draft_id`、`scene_beat.draft_id`）。
 - core `tasks` 插件 + `task-provider` capability；story 为第一个 provider；系统通知/未读点。
 - 设置：最近库、打开已有库、迁移、新建故事库、关于、服务信息。
 - folder：`.db` 批量异步探测，故事库/二进制角标，故事库双击开图谱。
@@ -20,12 +20,12 @@
 - 单元：221 passed。
 - story e2e：25 passed。
 - 全量 e2e：157 passed（2.8m，2026-11-25 最终轮）。
-- storyDB pytest：257 passed。
-- storyDB wheel `0.4.0` 在干净 venv 安装成功。
+- storyDB pytest：258 passed。
+- storyDB wheel `0.5.0` 构建并装入内置运行时。
 
 ## 运行时要求
 
-- 内置 Python 运行时必须包含 storyDB `>= 0.4.0`（serve v2）。升级代码后若仍报 `E_STORY_HTTP_404 ... /stats`，说明应用还在用旧的 `resources/python`，重新执行 `pnpm run prepare:python` 或把新 wheel 装进该运行时，然后完全退出并重启应用。
+- 内置 Python 运行时必须包含 storyDB `>= 0.5.0`（serve v2）。升级代码后若仍报 `E_STORY_HTTP_404 ... /stats`，说明应用还在用旧的 `resources/python`，重新执行 `pnpm run prepare:python` 或把新 wheel 装进该运行时，然后完全退出并重启应用。
 
 ## 已知限制
 
