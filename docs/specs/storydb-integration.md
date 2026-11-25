@@ -175,7 +175,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 - `STORYMAKER_TEST_STORY_PYTHON`：指到测试用解释器（CI 里可用系统 python + 已装依赖）。
 - `STORYMAKER_TEST_STORY_FAKE=1`：服务层跑假 worker（不调模型，按脚本先发 `phase` 再发 `call` 再成功/失败/超时），e2e 因此不依赖密钥与网络。**假 worker 必须同时发 phase 与 call 两类**，只发 phase 会掩盖 sink 装错。
-- `STORYMAKER_TEST_STORY_DB=<path>`：故事窗口打开时直接载入这个库。默认用 `../storyDB/example/ai短剧-示例/*.db`（v23，实测 entities=52）的临时副本；版本提示条另用 v20 库（如 `../storyDB/example/秒速五厘米/*.db`）。示例库不在本仓，测试前由脚本复制。
+- `STORYMAKER_TEST_STORY_DB=<path>`：故事窗口打开时直接载入这个库。默认用 `../storyDB/example/ai短剧-示例/*.db`（v23，实测 entities=52）的临时副本；版本提示条另用 v20 库（如 `../storyDB/tests/fixtures/秒速五厘米_v20.db`）。示例库不在本仓，测试前由脚本复制。
 - 审阅编辑的 e2e 用临时副本库，绝不写仓库外的示例库原件。
 
 ### 测试决策

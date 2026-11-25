@@ -5,7 +5,7 @@ import { expect, folderWorkspace, test, StoryMakerApp } from '../support/fixture
 
 const PYTHON = process.env.STORYMAKER_TEST_STORY_PYTHON ?? '/Users/v25bh145/Documents/storyDB/.venv/bin/python'
 const V23 = '/Users/v25bh145/Documents/storyDB/example/ai短剧-示例/重生归来：嫁给煞神做靠山 1.db'
-const V20 = '/Users/v25bh145/Documents/storyDB/example/秒速五厘米/秒速五厘米.db'
+const V20 = '/Users/v25bh145/Documents/storyDB/tests/fixtures/秒速五厘米_v20.db'
 const hasFixtures = fs.existsSync(PYTHON) && fs.existsSync(V23) && fs.existsSync(V20)
 
 async function countTabs(sm: StoryMakerApp, typeId: string): Promise<number> {
@@ -138,7 +138,7 @@ test('story v2 代理：schema/rows/record 与 serve 一致', async () => {
       { path: V23 },
     )
     expect(schema.apiVersion).toBe(2)
-    expect(schema.tables.length).toBe(29)
+    expect(schema.tables.length).toBe(28)
     expect(schema.views.length).toBe(8)
     const rows = await sm.request<{ rows: Array<Record<string, unknown>>; total: number }>(
       'plugin:story',

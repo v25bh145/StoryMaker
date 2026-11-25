@@ -31,7 +31,7 @@
 | Q7 | 删除 | 硬删除 + 二次确认；确认框列出级联对象，可保留子行并置空/改挂 |
 | Q8 | 侧边栏 | 概览 / 图谱（完整图谱，无下拉）/ 列表（拍、编排、世界观、审阅、任务）/ 原始数据 |
 | Q9 | 世界观列表范围 | 只 `T1_8_world_rule` |
-| Q10 | 原始数据编辑 | 单元格 + 新增行 + 删除行；视图/FTS/embedding 只读 |
+| Q10 | 原始数据编辑 | 单元格 + 新增行 + 删除行；视图/embedding 只读 |
 | Q11 | 任务页职责 | 任务页只发起；新建库入口移到故事设置；新增任务管理窗口 |
 | Q12 | 任务管理窗口归属 | shell 级全局窗口；story 是第一个 provider，未来插件可注册 |
 | Q13 | 任务页作业类型 | 编排、渲染、追加一集、抽模板；构建移到设置 |
@@ -384,7 +384,7 @@ type FilterRow = {
 ### 4.6 搜索
 
 - 顶栏搜索框；默认「标题」范围（id + 各类型 label），可切「全表」；默认值与上次选择按库记住。
-- 服务端 `GET /search`（§11.6）；LIKE，转义 `%`/`_`；不依赖 `T0_2_search_fts`（当前没有填充逻辑）。
+- 服务端 `GET /search`（§11.6）；LIKE，转义 `%`/`_`；不建全文索引。
 - 结果列表：类型图标、label、类型、匹配字段摘要；最多 50 条，显示总数。
 - 点一条 = 聚焦该节点（手动聚焦）；Cmd/Ctrl+点击、hover 复选框、Shift 连选多选；「聚焦所选」批量。
 - **被过滤的节点**：结果行置灰、不可选中，tooltip 说明是哪条过滤；可在过滤面板里清掉对应条件。
@@ -527,7 +527,7 @@ type FilterRow = {
 - 新增行：按 schema 生成表单；必填、默认值、枚举、FK 校验；自动列禁用。
 - 删除行：走删除计划确认（§4.8），不直接 `DELETE`。
 - 只读列：`id`、`created_at`、`updated_at`、`word_count`、`duration_sec`、`time_ms` 以及任何触发器维护列；`T0_1_meta.id` 固定 1。
-- 只读表：视图、`T0_2_search_fts`、`T0_3_embedding`；`T0_1_meta` 固定 id=1，不允许新增/删除，只允许改可编辑列；新增/删除按钮禁用并说明。
+- 只读表：视图、`T0_3_embedding`；`T0_1_meta` 固定 id=1，不允许新增/删除，只允许改可编辑列；新增/删除按钮禁用并说明。
 - 批量：选中多行删除；复制单元格；Tab/Enter 移动；Esc 取消当前单元格。
 - 未保存：黄条「N 处未保存」+ 保存/放弃；Ctrl/Cmd+S 保存；切表、切侧边栏、关窗、退出都二次确认。
 - 保存：一次事务提交所有 update/insert/delete；行级乐观锁（原值 WHERE + `changes()`）；0 行 → 冲突，列出冲突行，只给「重新加载 / 取消」，不做逐行重试或覆盖。
@@ -772,7 +772,7 @@ type TaskDetail = TaskSummary & {
 ```
 
 - 只暴露白名单基表/视图；`sqlite_*` 不返回。
-- `readonly` 标记：视图、FTS、embedding、自动列。
+- `readonly` 标记：视图、embedding、自动列。
 - `enum` 从 schema 的 CHECK 解析或服务端常量表；v1 用常量表，测试对照 schema。
 - `onDelete` 从 `PRAGMA foreign_key_list` 取。
 
@@ -849,7 +849,7 @@ type TaskDetail = TaskSummary & {
 - `label`：id + 各类型 label 字段；`full`：白名单文本列（description/summary/statement/premise/alias/…）。
 - LIKE，`%`/`_` 转义；不区分大小写；limit ≤ 100。
 - 排序：完全匹配 > 前缀 > 包含；同分按类型/重要度。
-- 空 q 返回空；不调用 FTS。
+- 空 q 返回空。
 
 ### 11.7 probe 与 stats
 
@@ -1034,7 +1034,7 @@ type TaskDetail = TaskSummary & {
 5. **create**：`+` 新建拍，问题式文案、ordinal 默认下一个；Ctrl+S 前不落库；保存后图谱出现并聚焦；取消无行。
 6. **连线**：从实体拖到实体，选「关系」，一次事务建 relation + 两条边；详情里改 strength；图上箭头随 directed 变化。
 7. **删除**：删一个被知晓引用的拍，确认框列出 knowledge blocker；选「改挂」到另一拍；事务成功；选「一并删除」则 knowledge 消失；删草稿展示章节/场/镜头级联数。
-8. **原始数据**：改 `T1_2_entity.name`、新增 timeline、删一行；Ctrl+S；切侧边栏弹未保存；制造冲突（另一窗口改同一行）→ 冲突提示；按 name contains 过滤跨页命中；`T0_1_meta` 增删禁用；视图/FTS 只读。
+8. **原始数据**：改 `T1_2_entity.name`、新增 timeline、删一行；Ctrl+S；切侧边栏弹未保存；制造冲突（另一窗口改同一行）→ 冲突提示；按 name contains 过滤跨页命中；`T0_1_meta` 增删禁用；视图只读。
 9. **任务**：任务页提交 arrange；任务管理窗口出现 running/进度/日志；取消；设置里新建库 build_text 进度；完成后打开图谱；完成/失败弹应用内 + 系统通知，点击聚焦任务管理。
 10. **退出**：详情 + 原始数据都 dirty；⌘Q 弹汇总；保存全部成功退出；保存失败中止；取消不退出。
 11. **多开**：两本库两个图谱；同一本库从详情再开只聚焦；两个详情并排；任务管理单例。

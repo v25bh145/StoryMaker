@@ -273,7 +273,7 @@ export function RawData({ dbPath }: { dbPath: string }): React.ReactElement {
           <button onClick={() => { setConflict(false); setConflictRows([]) }}>取消</button>
         </div>
       )}
-      {readonly && <div className="banner">此表只读（视图或 FTS/embedding），不能编辑。</div>}
+      {readonly && <div className="banner">此表只读（视图或 embedding），不能编辑。</div>}
       {saved && <div className="banner ok">{saved}</div>}
 
       <div className="raw-layout">
