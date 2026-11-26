@@ -151,4 +151,32 @@ test.describe('标签拆出与迁移', () => {
       await sm.dispose()
     }
   })
+
+  test('落在本标签之后的原位时保持本标签激活', async ({ tmpDir }) => {
+    const { root, workspace } = seedFiles(tmpDir)
+    const sm = await StoryMakerApp.launch({
+      prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(workspace)),
+    })
+    try {
+      const editor = await launch(sm, 2, root)
+      const [first, second] = editor.tabs
+      const next = (await sm.page.locator(`.window-tab[data-tab-id="${second!.id}"]`).boundingBox())!
+      await sm.beginTabDrag(editor.id, first!.id)
+      await sm.moveWindowDrag(next.x + 4, next.y + next.height / 2)
+      await sm.page.waitForTimeout(650)
+      await sm.endWindowDrag()
+      const group = (await sm.windowById(editor.id))!
+      expect(group.tabs.map((tab) => tab.id)).toEqual([first!.id, second!.id])
+      expect(group.activeTabId).toBe(first!.id)
+      await sm.beginTabDrag(editor.id, first!.id)
+      await sm.moveWindowDrag(next.x + next.width - 4, next.y + next.height / 2)
+      await sm.endWindowDrag()
+      await sm.page.waitForTimeout(650)
+      const reordered = (await sm.windowById(editor.id))!
+      expect(reordered.tabs.map((tab) => tab.id)).toEqual([second!.id, first!.id])
+      expect(reordered.activeTabId).toBe(first!.id)
+    } finally {
+      await sm.dispose()
+    }
+  })
 })

@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
-import { nodeLabel } from '../copy'
+import { FIELD_LABELS, NODE_BY_TABLE, nodeLabel } from '../copy'
 import { GraphApp } from '../graph/App'
 import type { GraphPayload } from '../graph/model'
 import { RelatedPanel, relatedChanges, relatedDrafts, type Column, type TableMeta, type RelatedDrafts } from './Related'
 import { BeatSummary } from './Summary'
+import { SummaryInput, type SummaryReference } from './SummaryInput'
 import './detail.css'
 
-interface DetailState {
+export interface DetailState {
   dbPath?: string
   type?: string
   id?: number | null
   draft?: boolean
   initial?: Record<string, unknown>
+  position?: { beforeId?: number; afterId?: number }
+  track?: { episodeId: number; start: number; end: number }
+  sceneLink?: number
 }
 
 interface SchemaPayload {
@@ -27,33 +31,6 @@ interface RecordPayload {
   fields: Record<string, unknown>
   related: Record<string, Array<Record<string, unknown>>>
   meta: { type: string; table: string; label: string }
-}
-
-export const FIELD_LABELS: Record<string, string> = {
-  kind: '类型', name: '名称', description: '描述', importance: '重要度', original: '原创',
-  from_entity_id: '起点实体', to_entity_id: '终点实体', label: '标签', directed: '有向', strength: '强度',
-  target_entity_id: '目标实体', from: '起点', alias: '称谓', type: '类型',
-  title: '标题', summary: '摘要', function_tag: '功能', goal: '目标', obstacle: '阻碍', outcome: '结果',
-  value_from: '起始价值', value_to: '终了价值', emotion: '情绪', tension: '张力', timeline_id: '时间线',
-  location_entity_id: '地点', pov_entity_id: '视角', story_time_text: '故事时间', story_time_order: '时间顺序',
-  ordinal: '序号', statement: '陈述', truth: '真相', about_entity_id: '关于实体',
-  reader_reveal_beat_id: '读者揭示拍', subject: '主题', premise: '前提', motif: '母题', slugline: '场标题',
-  episode_id: '章节', draft_id: '草稿', location: '地点', time_of_day: '时段', int_ext: '内外景',
-  bgm: '配乐', word_count: '字数', duration_sec: '时长（秒）', parent_draft_id: '父草稿', form: '形式',
-  no: '章节号', target_form: '目标形式', language: '语言', created_at: '创建时间', updated_at: '修改时间',
-  entity_id: '实体', beat_id: '拍', from_beat_id: '发起拍', to_beat_id: '后续拍', fact_id: '事实',
-  since_beat_id: '从哪一拍开始', relation_id: '关系', alias_id: '称谓',
-  foreshadow_id: '伏笔', plotline_id: '情节线', scene_id: '场景', learned_from: '获知途径',
-  status: '事件', publicity: '公开程度', state: '知晓状态', field: '变化项目', old_value: '变化前', new_value: '变化后', cause: '变化原因',
-  role: '角色', appearance: '外观与服装', occupation: '职业', identity: '身份', true_identity: '真实身份',
-  want: '欲望', need: '需求', wound: '创伤', lie: '误信', arc_start: '弧光起点', arc_end: '弧光终点',
-  voice: '说话方式', verbal_tics: '口头禅', backstory: '前史', parent_id: '上级地点', geography: '地理特征', atmosphere: '氛围',
-  leader_entity_id: '领袖', territory_entity_id: '领地', ideology: '理念', resources: '资源', structure: '组织结构',
-  logline: '一句话故事', theme_line: '主题句', hook: '开场钩子', cliffhanger: '章末悬念', reversal: '反转',
-  start_ms: '起点（毫秒）', end_ms: '终点（毫秒）', shot_size: '景别', camera_pos: '机位', camera_mov: '运镜',
-  camera_zoom: '镜头变焦', camera_angle: '机位角度', effect: '画面效果', rules_text: '内部规矩',
-  type_before: '原类型', type_after: '新类型', duration_hint: '时长提示', names: '别名', author: '作者',
-
 }
 
 function text(value: unknown): string {
@@ -77,8 +54,13 @@ function initialValue(column: Column): unknown {
   return null
 }
 
-export function DetailApp(): React.ReactElement {
-  const [state, setState] = useState<DetailState>({})
+export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbeddedSave }: {
+  embedded?: DetailState
+  onEmbeddedDirty?: (dirty: boolean) => void
+  onEmbeddedSaved?: (id: number) => void
+  onEmbeddedSave?: (save: (() => Promise<boolean>) | null) => void
+} = {}): React.ReactElement {
+  const [state, setState] = useState<DetailState>(embedded ?? {})
   const [tab, setTab] = useState<'fields' | 'related' | 'graph'>('fields')
   const [record, setRecord] = useState<RecordPayload | null>(null)
   const [schema, setSchema] = useState<SchemaPayload | null>(null)
@@ -92,8 +74,11 @@ export function DetailApp(): React.ReactElement {
   const [savedAt, setSavedAt] = useState('')
   const [conflict, setConflict] = useState(false)
   const [jobBusy, setJobBusy] = useState(false)
+  const [nodes, setNodes] = useState<GraphPayload['nodes']>([])
+  const [summaryReferences, setSummaryReferences] = useState<SummaryReference[]>([])
+  const [beatPosition, setBeatPosition] = useState<string>()
   const dirtyRef = useRef(false)
-  const stateRef = useRef<DetailState>({})
+  const stateRef = useRef<DetailState>(embedded ?? {})
 
   const table = useMemo(() => {
     if (!schema || !state.type) return null
@@ -111,12 +96,14 @@ export function DetailApp(): React.ReactElement {
   )
 
   const relations = useMemo(() => relatedChanges(related, schema?.tables ?? []), [related, schema])
-  const dirty = Boolean(table && (relations.length || editableColumns.some((column) => values[column.name] !== original[column.name])))
+  const dirty = Boolean(table && (relations.length || beatPosition !== undefined
+    || editableColumns.some((column) => values[column.name] !== original[column.name])))
 
   useEffect(() => {
     dirtyRef.current = dirty
-    sdk.setContext({ 'focus.dirty': dirty })
-  }, [dirty])
+    if (embedded) onEmbeddedDirty?.(dirty && !loading)
+    else sdk.setContext({ 'focus.dirty': dirty })
+  }, [dirty, embedded, loading, onEmbeddedDirty])
 
   const loadSchema = useCallback(async (path: string) => {
     const payload = await call<SchemaPayload>('story.schema', { path }, 20_000)
@@ -142,8 +129,9 @@ export function DetailApp(): React.ReactElement {
         const name = schemaPayload.nodeTypes[next.type]?.table
         const meta = schemaPayload.tables.find((item) => item.name === name)
         const blank = Object.fromEntries((meta?.columns ?? []).filter((column) => !column.primaryKey && !column.readonly && !['created_at', 'updated_at'].includes(column.name)).map((column) => [column.name, initialValue(column)]))
-        setValues({ ...blank, ...(next.initial ?? {}) })
-        setOriginal({})
+        const initial = { ...blank, ...(next.initial ?? {}) }
+        setValues(initial)
+        setOriginal(initial)
         return
       }
       if (next.id == null) return
@@ -161,7 +149,8 @@ export function DetailApp(): React.ReactElement {
 
   useEffect(() => {
     let disposed = false
-    void sdk.whenReady.then((init) => {
+    if (embedded) void load(embedded)
+    else void sdk.whenReady.then((init) => {
       if (disposed) return
       const next = (init.state ?? {}) as DetailState
       stateRef.current = next
@@ -177,7 +166,20 @@ export function DetailApp(): React.ReactElement {
       disposed = true
       offEvent()
     }
-  }, [load])
+  }, [embedded, load])
+
+  useEffect(() => {
+    if (state.type !== 'beat' || !state.dbPath) return
+    let cancelled = false
+    const refresh = () => void call<GraphPayload>('story.graph', { path: state.dbPath }, 30_000)
+      .then((result) => { if (!cancelled) setNodes(result.nodes) })
+      .catch(() => undefined)
+    refresh()
+    const off = sdk.onEvent('story.dbChanged', (payload) => {
+      if ((payload as { dbPath?: string })?.dbPath === state.dbPath) refresh()
+    })
+    return () => { cancelled = true; off() }
+  }, [state.dbPath, state.type])
 
   const relatedGroups = Object.keys(related).join(',')
   useEffect(() => {
@@ -212,15 +214,23 @@ export function DetailApp(): React.ReactElement {
   const acceptRecord = useCallback(async (id: number) => {
     const previous = stateRef.current
     const next = { dbPath: previous.dbPath, type: previous.type, draft: false, id }
-    if (previous.draft && next.dbPath && next.type) {
+    if (!embedded && previous.draft && next.dbPath && next.type) {
       void sdk.request('main', 'window.retarget', { dedupeKey: `story-detail:${next.dbPath}:${next.type}:${id}` }, { timeoutMs: 4000 }).catch(() => undefined)
     }
     stateRef.current = next
     setState(next)
-    sdk.saveState(next)
+    setBeatPosition(undefined)
+    setSummaryReferences([])
+    if (!embedded) sdk.saveState(next)
     await load(next)
+    onEmbeddedSaved?.(id)
     setSavedAt(new Date().toLocaleTimeString())
-  }, [load])
+  }, [embedded, load, onEmbeddedSaved])
+
+  const position = state.draft && state.type === 'beat'
+    ? beatPosition === undefined || beatPosition === 'after' ? state.position ?? {}
+      : beatPosition === '' ? {} : { beforeId: Number(beatPosition) }
+    : state.position
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!state.dbPath || !state.type || !table || saving || oldSchema || jobBusy) return false
@@ -229,10 +239,15 @@ export function DetailApp(): React.ReactElement {
     setError('')
     try {
       if (state.draft) {
-        const result = await call<{ node?: { id?: number }; label?: string }>('story.createRecord', { path: state.dbPath, type: state.type, fields: values }, 30_000)
+        const fields = Object.fromEntries(Object.entries(values).filter(([, value]) => value != null))
+        if (state.type === 'beat') delete fields.ordinal
+        const related = state.sceneLink == null ? [] : [{ table: 'T3_3_scene_beat', row: { scene_id: state.sceneLink } }]
+        const result = await call<{ node?: { id?: number }; label?: string }>('story.createRecord', {
+          path: state.dbPath, type: state.type, fields, position, track: state.track, related,
+        }, 30_000)
         const id = result.node?.id
         setSavedAt(new Date().toLocaleTimeString())
-        sdk.setContext({ 'focus.dirty': false })
+        if (!embedded) sdk.setContext({ 'focus.dirty': false })
         if (id != null) await acceptRecord(id)
         return true
       }
@@ -252,7 +267,7 @@ export function DetailApp(): React.ReactElement {
     } finally {
       setSaving(false)
     }
-  }, [editableColumns, original, state, table, values, dirty, relations, load, saving, oldSchema, jobBusy, acceptRecord])
+  }, [editableColumns, original, state, table, values, dirty, relations, load, saving, oldSchema, jobBusy, acceptRecord, embedded, position])
 
 
   const overwrite = useCallback(async () => {
@@ -267,14 +282,18 @@ export function DetailApp(): React.ReactElement {
       setConflict(false)
       setError('')
       setSavedAt(new Date().toLocaleTimeString())
-      void sdk.setContext({ 'focus.dirty': false })
+      if (!embedded) void sdk.setContext({ 'focus.dirty': false })
     } catch (cause) {
       setError(`${codeOf(cause)}：${messageOf(cause)}`)
       if (codeOf(cause) === 'E_JOB_BUSY') setJobBusy(true)
     }
-  }, [editableColumns, state, table, values, load, original, related, schema])
+  }, [editableColumns, state, table, values, load, original, related, schema, embedded])
 
   useEffect(() => {
+    if (embedded) {
+      onEmbeddedSave?.(save)
+      return () => onEmbeddedSave?.(null)
+    }
     const offSave = sdk.onRequest('window.save', async (payload) => {
       if ((payload as { dryRun?: boolean } | null)?.dryRun === true) return { supported: true }
       const ok = await save()
@@ -296,34 +315,36 @@ export function DetailApp(): React.ReactElement {
       return true
     })
     return () => { offSave(); offClose() }
-  }, [save, state.type])
+  }, [save, state.type, embedded, onEmbeddedSave])
 
   const label = record?.meta?.label || text(values.name || values.title || values.statement || values.subject || values.alias || values.id)
 
   const filename = state.dbPath?.split(/[\\/]/).pop() || '故事详情'
   useEffect(() => {
+    if (embedded) return
     document.title = filename
     const node = state.draft ? `新建${nodeLabel(state.type)}` : label || nodeLabel(state.type)
     sdk.setTitle(`${node} · ${filename}${dirty ? ' •' : ''}`)
-  }, [filename, dirty, label, state.draft, state.type])
+  }, [filename, dirty, label, state.draft, state.type, embedded])
   const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null
 
   const summaryFields = Object.fromEntries(editableColumns
-    .filter((column) => column.name !== 'summary' && (state.draft ? values[column.name] != null : values[column.name] !== original[column.name]))
+    .filter((column) => !['summary', 'ordinal'].includes(column.name)
+      && (state.draft ? values[column.name] != null && (values[column.name] !== initialValue(column) || column.name in (state.initial ?? {})) : values[column.name] !== original[column.name]))
     .map((column) => [column.name, values[column.name]]))
-  const status = saving ? '保存中…' : dirty ? '未保存' : savedAt ? `已保存 ${savedAt}` : '已保存'
+  const status = saving ? '保存中…' : loading ? '正在读取…' : dirty ? '未保存' : savedAt ? `已保存 ${savedAt}` : state.draft ? '待保存' : '已保存'
 
   return (
-    <div className="detail-app">
+    <div className={`detail-app${embedded ? ' embedded-detail' : ''}`}>
       <header className="detail-top">
         <div>
-          <p className="detail-file" title={state.dbPath}>{filename}</p>
+          {!embedded && <p className="detail-file" title={state.dbPath}>{filename}</p>}
           <h1>{dirty && <span className="dirty-dot" title="未保存" />}{state.draft ? `新建${nodeLabel(state.type)}` : label || '读取中…'}</h1>
           <p className="detail-path">{center ? nodeLabel(state.type) : state.dbPath}</p>
         </div>
         <div className="detail-actions">
-          <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>在全图中查看</button>
-          <button className="primary" onClick={() => void save()} disabled={saving || oldSchema || jobBusy || (!dirty && !state.draft)}>保存</button>
+          {!embedded && <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>在全图中查看</button>}
+          <button className="primary" onClick={() => void save()} disabled={loading || !table || saving || oldSchema || jobBusy || (!dirty && !state.draft)}>保存</button>
         </div>
       </header>
 
@@ -357,7 +378,29 @@ export function DetailApp(): React.ReactElement {
             <section className="detail-card">
               <h2>基本信息</h2>
               <div className="field-grid">
-                {editableColumns.map((column) => (
+                {state.type === 'beat' && <label className="field"><span>{state.draft ? '插入位置' : '顺序'}</span>
+                  {state.draft ? <select aria-label="插入位置" value={beatPosition ?? state.position?.beforeId ?? (state.position?.afterId ? 'after' : '')}
+                    onChange={(event) => setBeatPosition(event.target.value)}>
+                    <option value="">放在末尾</option>
+                    {state.position?.afterId && <option value="after">在所选拍之后</option>}
+                    {nodes.filter((node) => node.type === 'beat').sort((a, b) => Number(a.attrs?.ordinal) - Number(b.attrs?.ordinal))
+                      .map((node) => <option key={node.id} value={node.id.split(':')[1]}>在「{node.label}」之前</option>)}
+                  </select> : <output>第 {text(values.ordinal)} 拍</output>}
+                </label>}
+                {editableColumns.filter((column) => state.type !== 'beat' || column.name !== 'ordinal').map((column) => (
+                  state.type === 'beat' && column.name === 'summary'
+                    ? <SummaryInput key={column.name} value={text(values.summary)} nodes={nodes} references={summaryReferences}
+                      onChange={(summary) => {
+                        setValues((previous) => ({ ...previous, summary }))
+                        setSummaryReferences((previous) => previous.filter(({ label }) => summary.includes(label)))
+                      }}
+                      onReference={(reference, summary) => {
+                        setValues((previous) => ({ ...previous, summary }))
+                        setSummaryReferences((previous) => [...previous.filter(({ type, id, label }) =>
+                          (type !== reference.type || id !== reference.id) && summary.includes(label)), reference])
+                      }}
+                      onRemove={(reference) => setSummaryReferences((previous) => previous.filter((item) => item !== reference))} />
+                    :
                   <Field
                     key={column.name}
                     column={column}
@@ -371,7 +414,10 @@ export function DetailApp(): React.ReactElement {
             </section>
 
             {state.type === 'beat' && state.dbPath && <BeatSummary dbPath={state.dbPath} id={state.id}
-              summary={text(values.summary)} fields={summaryFields} labels={FIELD_LABELS}
+              summary={text(values.summary)} fields={summaryFields} labels={FIELD_LABELS} nodes={nodes}
+              references={summaryReferences}
+              hasContext={['title', 'goal', 'obstacle', 'outcome', 'function_tag'].some((name) => text(values[name]).trim())}
+              tables={schema?.tables ?? []} nodeTypes={schema?.nodeTypes ?? {}} position={position} track={state.track} sceneLink={state.sceneLink}
               disabled={oldSchema || jobBusy || saving || relations.length > 0} draftRelations={relations.length > 0} onApplied={(id) => void acceptRecord(id)} />}
           </>
         )}
@@ -408,13 +454,6 @@ function DetailGraph({ dbPath, center }: { dbPath: string; center: string }) {
     {!error && !data && <p className="page-loading">正在读取关联图谱…</p>}
     {data && <GraphApp dbPath={dbPath} data={data} center={center} onChange={load} />}
   </section>
-}
-
-const NODE_BY_TABLE: Record<string, string> = {
-  T1_2_entity: 'entity', T1_7_relation: 'relation', T1_3_alias: 'alias', T1_1_timeline: 'timeline',
-  T1_8_world_rule: 'world_rule', T1_9_plotline: 'plotline', T1_10_theme: 'theme', T2_1_beat: 'beat',
-  T2_4_foreshadow: 'foreshadow', T2_7_state_change: 'state_change', T2_5_fact: 'fact', T2_6_knowledge: 'knowledge', T3_5_draft: 'draft',
-  T3_1_episode: 'episode', T3_2_scene: 'scene', T3_4_shot: 'shot',
 }
 
 function referenceColumn(column: Column): Column {

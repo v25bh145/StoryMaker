@@ -41,9 +41,8 @@ function defaultFor(column: Column): unknown {
   return Number.isFinite(numeric) ? numeric : undefined
 }
 
-export function RawData({ dbPath, initialMatch, onDirty }: { dbPath: string; initialMatch?: RawMatch; onDirty: (dirty: boolean) => void }) {
+export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: string; table: string; initialMatch?: RawMatch; onDirty: (dirty: boolean) => void }) {
   const [schema, setSchema] = useState<Schema | null>(null)
-  const [table, setTable] = useState(initialMatch?.table ?? 'T1_2_entity')
   const [rows, setRows] = useState<Row[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
@@ -258,29 +257,10 @@ export function RawData({ dbPath, initialMatch, onDirty }: { dbPath: string; ini
     ...inserts.map((row, index) => ({ row: { ...row, __new: true, __index: index }, key: `new:${index}`, isNew: true, index })),
     ...rows.filter((row) => !deletes.has(keyOf(meta!, row))).map((row) => ({ row: (edits.get(keyOf(meta!, row))?.values ?? row) as Row, key: keyOf(meta!, row) })),
   ]
-  const tableGroups = ['T0', 'T1', 'T2', 'T3'].map((prefix) => ({ prefix, items: schema.tables.filter((item) => item.name.startsWith(prefix)) }))
-  tableGroups.push({ prefix: '视图', items: schema.views })
-  const changeTable = (name: string) => {
-    if (busy || name === table) return
-    if (dirty && !window.confirm(`有 ${dirtyCount} 处未保存，切换会丢弃。继续？`)) return
-    setRows([]); setTotal(0); setOffset(0); setOrder(''); setEdits(new Map()); setInserts([]); setDeletes(new Set()); setSelected(new Set())
-    setFilterColumn(''); setFilterOp('contains'); setFilterValue(''); setAppliedFilter([])
-    setSaved(''); setConflict(false); setConflictRows([])
-    setTable(name)
-  }
-
   return (
     <div className="raw-page">
       <header className="page-head">
-        <div className="raw-table-picker">
-          <h2>原始数据 <small>{total} 行</small></h2>
-          <select aria-label="数据表" value={table} disabled={busy}
-            onChange={(event) => changeTable(event.target.value)}>
-            {tableGroups.filter((group) => group.items.length).map((group) => <optgroup key={group.prefix} label={group.prefix}>
-              {group.items.map((item) => <option value={item.name} key={item.name}>{item.name}</option>)}
-            </optgroup>)}
-          </select>
-        </div>
+        <h2>{table} <small>{total} 行</small></h2>
         <div className="raw-actions">
           <button onClick={() => void load()} disabled={busy}>刷新</button>
           <button onClick={() => { setInserts((previous) => [...previous, Object.fromEntries(meta.columns.map((column) => [column.name, defaultFor(column)]))]) }} disabled={busy || readonly || table === 'T0_1_meta'}>新增行</button>

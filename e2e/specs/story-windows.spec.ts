@@ -381,7 +381,8 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     const sceneClip = frame.locator('.scene-track .track-clip').first()
     await sceneClip.click()
     await expect(sceneClip).toHaveAttribute('aria-pressed', 'true')
-    await expect(frame.locator('.track-selection dt', { hasText: '镜头数' })).toBeVisible()
+    await expect(frame.locator('.track-selection .embedded-detail h1')).toBeVisible()
+    await expect(frame.locator('.beat-track .track-clip').first()).toBeVisible()
     const inspector = (await frame.locator('.track-selection').boundingBox())!
     const dock = (await frame.getByRole('region', { name: '编排时间轨' }).boundingBox())!
     expect(dock.y).toBeGreaterThan(inspector.y)
@@ -390,6 +391,8 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await expect(clip).toHaveAttribute('aria-pressed', 'true')
     await expect(sceneClip).toHaveAttribute('aria-pressed', 'false')
     await expect(frame.locator('.track-selection')).toContainText('镜头')
+    await clip.dblclick()
+    await expect.poll(async () => countTabs(sm, 'story-detail')).toBe(3)
     await expect(frame.getByRole('slider', { name: '轨道缩放' })).toBeVisible()
 
 
@@ -454,11 +457,12 @@ test('原始数据：改单元格、新增行、删除行', async () => {
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
-    await frame.locator('.story-sidebar nav button', { hasText: '原始数据' }).click()
-    const tables = frame.getByLabel('数据表')
-    await tables.selectOption('T2_1_beat')
+    await frame.locator('.story-data-nav summary').click()
+    await expect(frame.locator('.graph-canvas')).toBeVisible()
+    const tables = frame.locator('.story-sidebar .raw-table-nav')
+    await tables.getByRole('button', { name: 'T2_1_beat', exact: true }).click()
     await expect(frame.locator('.raw-grid tbody tr')).toHaveCount(20, { timeout: 20_000 })
-    await tables.selectOption('T1_2_entity')
+    await tables.getByRole('button', { name: 'T1_2_entity', exact: true }).click()
     await expect(frame.locator('.raw-grid tbody tr')).toHaveCount(52, { timeout: 20_000 })
 
     const firstName = frame.locator('.raw-grid tbody tr').first().locator('td[data-column="name"] input')
@@ -557,7 +561,8 @@ test('原始数据：外部修改后保存显示冲突行', async () => {
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
-    await frame.locator('.story-sidebar nav button', { hasText: '原始数据' }).click()
+    await frame.locator('.story-data-nav summary').click()
+    await frame.locator('.raw-table-nav').getByRole('button', { name: 'T1_2_entity', exact: true }).click()
     await expect(frame.locator('.raw-grid tbody tr')).toHaveCount(52, { timeout: 20_000 })
 
     const rows = await sm.request<{ rows: Array<Record<string, unknown>> }>('plugin:story', 'story.rows', { path: db, table: 'T1_2_entity', limit: 1 })
@@ -723,7 +728,8 @@ test('原始数据：多选并批量删除', async () => {
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
-    await frame.locator('.story-sidebar nav button', { hasText: '原始数据' }).click()
+    await frame.locator('.story-data-nav summary').click()
+    await frame.locator('.raw-table-nav').getByRole('button', { name: 'T1_2_entity', exact: true }).click()
     await expect(frame.locator('.raw-grid tbody tr')).toHaveCount(52, { timeout: 20_000 })
     const checks = frame.locator('.raw-grid tbody tr td:first-child input')
     await checks.nth(0).check()
@@ -1047,6 +1053,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
   const name = '验收用送信人'
   const result = {
     beat: { title: '送来的信' },
+    summary: '[[entity:1|沈春草]]拆开了信。',
     nodes: [{ op: 'create', ref: '@person', entity: { name, kind: 'character' } }],
     related: [{ table: 'T2_2_beat_entity', create: [{ entity_id: '@person' }], update: [], delete: [] }],
   }
@@ -1057,6 +1064,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
         response.setHeader('Content-Type', 'application/json')
         response.end(JSON.stringify({
           choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result) } }],
+          usage: { prompt_tokens: 80, completion_tokens: 40, total_tokens: 120 },
         }))
       }, 2200)
     })
@@ -1078,19 +1086,207 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     })
     const frame = sm.frame(groupId)
     const analysis = frame.locator('.beat-summary')
-    await frame.locator('.field[data-field="summary"] textarea').fill(`${name}送来了一封信。`)
+    await frame.getByLabel('插入位置').selectOption({ index: 2 })
+    await frame.locator('.field[data-field="summary"] textarea').fill('/沈春草')
+    await frame.getByRole('group', { name: '引用故事节点' }).getByRole('button', { name: '沈春草 实体', exact: true }).click()
+    await expect(frame.locator('.field[data-field="summary"] textarea')).toHaveValue('沈春草')
+    await expect(frame.getByRole('group', { name: '已引用节点' })).toContainText('沈春草')
     await expect(analysis.getByText('技能', { exact: true })).toHaveCount(0)
     await analysis.getByRole('button', { name: '分析摘要' }).click()
     await expect(analysis.getByLabel('摘要分析进度')).toBeVisible()
     await expect(analysis.getByRole('status')).toContainText('分析摘要')
     const apply = analysis.getByRole('button', { name: '应用变更…' })
     await expect(apply).toBeVisible()
+    await analysis.getByLabel('修改标题', { exact: true }).fill('确认前改过的标题')
+    const involvement = analysis.locator('.summary-change').filter({ hasText: '新增出场与参与' })
+    await involvement.locator('summary').click()
+    await expect(involvement.getByLabel('修改实体').locator('option:checked')).toHaveText(name)
+    await involvement.getByLabel('修改实体').selectOption({ label: '沈春草' })
     const search = () => sm!.request<{ results: Array<{ label: string }> }>('plugin:story', 'story.search', { path: db, q: name })
     expect((await search()).results).toHaveLength(0)
     await apply.click()
     await expect.poll(async () => (await search()).results.map((node) => node.label)).toContain(name)
+    await expect(frame.locator('.field[data-field="summary"] textarea')).toHaveValue('沈春草拆开了信。')
+    const { rows } = await sm.request<{ rows: Array<{ id: number; title: string }> }>('plugin:story', 'story.rows', {
+      path: db, table: 'T2_1_beat', order: 'ordinal', limit: 4,
+    })
+    expect(rows[1]?.title).toBe('确认前改过的标题')
+    const beat = await sm.request<{ related: { T2_2_beat_entity: Array<{ entity_id: number }> } }>('plugin:story', 'story.record', {
+      path: db, type: 'beat', id: rows[1]?.id,
+    })
+    expect(beat.related.T2_2_beat_entity[0]?.entity_id).toBe(1)
+    await sm.command('tasks.open')
+    const [tasks] = await sm.windows({ typeId: 'tasks' })
+    const taskFrame = sm.frame(tasks!.id)
+    const task = taskFrame.locator('.task-row').filter({ hasText: 'beat_summary' })
+    await expect(task).toContainText('120 token')
+    await task.click()
+    await expect(taskFrame.locator('.facts')).toContainText('输入 80')
+    await expect(taskFrame.locator('.facts')).toContainText('输出 40')
   } finally {
     await sm?.dispose()
     await new Promise<void>((resolve, reject) => api.close((error) => error ? reject(error) : resolve()))
   }
+})
+
+test('轨道可拖动、保存并在丢弃修改前确认', async () => {
+  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-track-edit-'))
+  const db = path.join(userDataDir, 'track.db')
+  fs.copyFileSync(V23, db)
+  const sm = await StoryMakerApp.launch({
+    userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '0,1' },
+  })
+  try {
+    const { groupId, windowId } = await sm.request<{ groupId: string; windowId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    await frame.getByRole('button', { name: '轨道', exact: true }).click()
+    const shot = frame.locator('.shot-track .track-clip').first()
+    await expect(shot).toBeVisible()
+    await shot.click()
+    await expect(frame.getByLabel('内嵌节点详情').locator('h1')).toContainText('#')
+    const id = Number((await shot.getAttribute('data-id'))!.split(':')[1])
+    const fixedShot = frame.locator(`.shot-track .track-clip[data-id="shot:${id}"]`)
+    const record = () => sm.request<{ fields: { start_ms: number; end_ms: number; time_ms: number } }>(
+      'plugin:story', 'story.record', { path: db, type: 'shot', id },
+    )
+    const before = (await record()).fields
+    const drag = async (clip: typeof shot, dx: number) => {
+      await clip.scrollIntoViewIfNeeded()
+      const box = (await clip.boundingBox())!
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await sm.page.mouse.move(x, y)
+      await sm.page.mouse.down()
+      await sm.page.mouse.move(x + dx, y, { steps: 5 })
+      await sm.page.mouse.up()
+    }
+    await drag(fixedShot, 28)
+    const save = frame.getByRole('button', { name: '保存轨道' })
+    await expect(save).toBeEnabled()
+    expect((await record()).fields.start_ms).toBe(before.start_ms)
+    await save.click()
+    await expect.poll(async () => (await record()).fields.start_ms).toBeGreaterThan(before.start_ms)
+    expect((await record()).fields.time_ms).toBe(before.time_ms)
+    await expect(save).toBeDisabled()
+
+    const endGrip = fixedShot.locator('[data-edge="end"]')
+    await drag(endGrip, 22)
+    await expect(save).toBeEnabled()
+    await sm.request('main', 'window.close', { id: windowId })
+    expect(await sm.windowById(groupId)).toBeTruthy()
+    await sm.request('main', 'window.close', { id: windowId })
+    await expect.poll(async () => countTabs(sm, 'story-graph')).toBe(0)
+    expect((await record()).fields.time_ms).toBe(before.time_ms)
+  } finally { await sm.dispose() }
+})
+
+test('全图拖至同类节点时可选择关联或预览合并', async () => {
+  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-drag-merge-'))
+  const db = path.join(userDataDir, 'merge.db')
+  const { execFileSync } = await import('node:child_process')
+  execFileSync(PYTHON, ['-c', 'import sys; from storydb.serve.runners import run_init_story; run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})', db])
+  const sm = await StoryMakerApp.launch({
+    userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '1' },
+  })
+  try {
+    for (const name of ['来源人物', '对象人物']) await sm.request('plugin:story', 'story.createRecord', { path: db, type: 'entity', fields: { name, kind: 'character' } })
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    await expect(frame.locator('.graph-meta')).toContainText('3 / 3 节点')
+    await frame.locator('.graph-types button', { hasText: '实体' }).click()
+    const canvas = frame.getByLabel('节点图谱')
+    const nodeCenters = () => canvas.evaluate((element: HTMLCanvasElement) => {
+      const { width, height } = element
+      const colors = element.getContext('2d')!.getImageData(0, 0, width, height).data
+      const marks = new Set<number>()
+      for (let cell = 0; cell < width * height; cell++) {
+        const i = cell * 4
+        if (colors[i] === 63 && colors[i + 1] === 127 && colors[i + 2] === 111) marks.add(cell)
+      }
+      const centers: Array<{ x: number; y: number }> = []
+      while (marks.size) {
+        const start = marks.values().next().value!
+        const cluster = [start]
+        marks.delete(start)
+        let x = 0
+        let y = 0
+        for (const pixel of cluster) {
+          x += pixel % width
+          y += Math.floor(pixel / width)
+          for (const next of [pixel - 1, pixel + 1, pixel - width, pixel + width]) {
+            if (marks.delete(next)) cluster.push(next)
+          }
+        }
+        if (cluster.length > 10) centers.push({ x: x / cluster.length * element.clientWidth / width, y: y / cluster.length * element.clientHeight / height })
+      }
+      return centers
+    })
+    const drop = async () => {
+      await frame.getByRole('button', { name: '重新布局' }).click()
+      await expect(frame.locator('.graph-loading')).toHaveCount(0)
+      const points = await nodeCenters()
+      expect(points).toHaveLength(2)
+      const rect = (await canvas.boundingBox())!
+      const [a, b] = points
+      await sm.page.mouse.move(rect.x + a!.x, rect.y + a!.y)
+      await sm.page.mouse.down()
+      await sm.page.mouse.move(rect.x + b!.x, rect.y + b!.y, { steps: 8 })
+      await sm.page.mouse.up()
+    }
+    await drop()
+    const prompt = frame.getByRole('dialog', { name: '选择节点操作' })
+    await prompt.getByRole('button', { name: '建立关联' }).click()
+    await frame.getByRole('button', { name: '确认建立关联' }).click()
+    await expect(frame.locator('.graph-meta')).toContainText('2 / 4 节点')
+    await drop()
+    await prompt.getByRole('button', { name: '检查合并内容' }).click()
+    const preview = frame.getByRole('dialog', { name: '核对合并' })
+    await preview.getByLabel('名称').selectOption('custom')
+    await preview.getByLabel('修改名称').fill('合并后的角色')
+    await preview.getByRole('button', { name: '确认合并…' }).click()
+    await expect(frame.locator('.graph-meta')).toContainText('1 / 2 节点')
+    const { results } = await sm.request<{ results: Array<{ label: string }> }>('plugin:story', 'story.search', { path: db, q: '合并后的角色' })
+    expect(results[0]?.label).toBe('合并后的角色')
+  } finally { await sm.dispose() }
+})
+
+test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', async () => {
+  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-track-create-'))
+  const db = path.join(userDataDir, 'new.db')
+  const { execFileSync } = await import('node:child_process')
+  execFileSync(PYTHON, ['-c', 'import sys; from storydb.serve.runners import run_init_story; run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})', db])
+  const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
+  try {
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    await frame.getByRole('button', { name: '轨道', exact: true }).click()
+    const detail = frame.getByLabel('内嵌节点详情')
+    const create = async (type: string, label: string, field?: string) => {
+      await frame.getByLabel('新增记录类型').selectOption(type)
+      await frame.getByRole('button', { name: `新增${label}`, exact: true }).click()
+      if (field) await detail.locator(`.field[data-field="${field}"] input`).fill(`轨道${label}`)
+      await detail.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(detail.locator('.detail-foot')).toContainText('已保存')
+    }
+    await create('draft', '草稿', 'title')
+    await create('episode', '章节', 'title')
+    await expect(frame.getByLabel('轨道章节').locator('option:checked')).toHaveText(/轨道章节/)
+    await create('scene', '场景', 'slugline')
+    await frame.locator('.scene-track .track-clip').first().click()
+    await create('shot', '镜头')
+    await frame.locator('.scene-track .track-clip').first().click()
+    await create('beat', '拍', 'title')
+    await expect(frame.locator('.beat-track .track-clip')).toContainText('轨道拍')
+    const shot = frame.locator('.shot-track .track-clip').first()
+    await shot.click()
+    await frame.getByLabel('新增记录类型').selectOption('shot')
+    await frame.getByLabel('新增位置').selectOption('before')
+    await frame.getByRole('button', { name: '新增镜头', exact: true }).click()
+    await detail.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(frame.locator('.shot-track .track-clip')).toHaveCount(2)
+    expect(await countTabs(sm, 'story-detail')).toBe(0)
+  } finally { await sm.dispose() }
 })

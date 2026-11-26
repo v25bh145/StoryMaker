@@ -85,5 +85,13 @@
 .summary-diff span { grid-column:2; padding:3px 6px; border-radius:4px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .summary-diff .before { background:#f8e8e6; }
 .summary-diff .after { background:#e3f2ed; }
+.summary-input { grid-column: 1 / -1; position: relative; }
+.summary-references { position: absolute; inset: 100% auto auto 0; z-index: 5; width: min(100%, 380px); max-height: 260px; overflow: auto; display: grid; gap: 3px; padding: 6px; border: 1px solid #c9d9dd; border-radius: 6px; background: white; box-shadow: 0 8px 24px #28434e24; }
+.summary-references button { display: flex; justify-content: space-between; text-align: left; gap: 10px; }
+.summary-references button[data-active="true"] { background: #e0efed; }
+.summary-chips { display:flex; flex-wrap:wrap; gap:4px; }
+.summary-chips button { border-radius:14px; background:#e2efed; color:#275d55; font-size:11px; padding:2px 7px; }
+.summary-chips button span { margin-left:5px; }
+.summary-diff :is(input, select, textarea) { min-width: 0; width: 100%; border: 1px solid #cbdcd9; border-radius: 4px; padding: 4px 6px; font: inherit; }
 .detail-related-host { display:flex; min-height:0; flex:1; }
 .detail-related-host[hidden] { display:none; }

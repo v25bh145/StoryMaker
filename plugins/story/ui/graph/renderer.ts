@@ -79,13 +79,14 @@ export class CanvasGraphRenderer {
     }
   }
 
-  hitTest(screenX: number, screenY: number): GraphNode | null {
+  hitTest(screenX: number, screenY: number, exclude?: string): GraphNode | null {
     const point = this.toWorld(screenX, screenY)
     const pad = 5 / this.viewport.k
     let closest: GraphNode | null = null
     let distance = Number.POSITIVE_INFINITY
     for (let index = this.data.nodes.length - 1; index >= 0; index -= 1) {
       const node = this.data.nodes[index]!
+      if (node.id === exclude) continue
       const position = this.data.positions[node.id]
       if (!position) continue
       const radius = nodeRadius(node) + pad

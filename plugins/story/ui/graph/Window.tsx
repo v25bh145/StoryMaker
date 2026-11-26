@@ -42,12 +42,13 @@ const ROW_SOURCE = [
   ['beat', 'T2_1_beat', 'ordinal'], ['timeline', 'T1_1_timeline', 'id'], ['plotline', 'T1_9_plotline', 'id'],
   ['beatPlotline', 'T2_11_beat_plotline', 'beat_id'], ['beatEntity', 'T2_2_beat_entity', 'beat_id'],
   ['world', 'T1_8_world_rule', 'id'], ['shot', 'T3_4_shot', 'ordinal'],
+  ['sceneBeat', 'T3_3_scene_beat', 'scene_id'],
 ] as const
 
 const PAGE_ROWS: Partial<Record<Page, readonly string[]>> = {
   beat: ['beat', 'timeline', 'plotline', 'beatPlotline', 'beatEntity'],
   arrange: ['draft', 'episode', 'scene', 'shot'],
-  tracks: ['draft', 'episode', 'scene', 'shot'],
+  tracks: ['draft', 'episode', 'scene', 'shot', 'beat', 'sceneBeat'],
   world_rule: ['world'],
   tasks: ['draft'],
 }
@@ -86,6 +87,9 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
   const dirtyRef = useRef(false)
   const requestRef = useRef(0)
   const [rawMatch, setRawMatch] = useState<RawMatch>()
+  const [rawTable, setRawTable] = useState('T1_2_entity')
+  const [rawTables, setRawTables] = useState<string[]>([])
+  const [rawExpanded, setRawExpanded] = useState(false)
   const filename = dbPath.split(/[\\/]/).pop() || dbPath
 
   const load = useCallback(async () => {
@@ -131,25 +135,43 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
     return () => { cancelled = true }
   }, [data, dbPath, page])
 
-  const canLeaveRaw = () => !dirtyRef.current || window.confirm('原始数据有未保存修改，切换会丢弃。继续？')
-  const navigate = (next: Page) => {
-    if (next !== 'raw' && !canLeaveRaw()) return
+  const canLeave = async () => !dirtyRef.current || await sdk.confirm({
+    title: '有未保存的修改', message: '要放弃修改并切换页面吗？',
+    buttons: ['留下', '放弃并切换'], cancelId: 0, defaultId: 0,
+  }) === 1
+  const openRaw = async (table: string, match?: RawMatch) => {
+    if (page === 'raw' && table === rawTable && !match) return
+    if (!await canLeave()) return
+    setRawExpanded(true)
+    setRawTable(table)
+    setRawMatch(match)
+    setPage('raw')
+  }
+  const navigate = async (next: Page) => {
+    if (next !== page && !await canLeave()) return
     if (next === 'raw') setRawMatch(undefined)
     setPage(next)
   }
-  const locate = (target: NodeTarget) => {
-    if (!canLeaveRaw()) return
+  const locate = async (target: NodeTarget) => {
+    if (!await canLeave()) return
     setPage('graph')
     setLocation(targetLocation(target))
   }
 
   useEffect(() => { void load() }, [load])
   useEffect(() => {
+    let cancelled = false
+    void call<{ tables: Array<{name: string}>; views: Array<{name: string}> }>('story.schema', { path: dbPath })
+      .then(({ tables, views }) => { if (!cancelled) setRawTables([...tables, ...views].map(({ name }) => name)) })
+      .catch((cause) => { if (!cancelled) setError(messageOf(cause)) })
+    return () => { cancelled = true }
+  }, [dbPath])
+  useEffect(() => {
     document.title = filename
     const offChanged = sdk.onEvent('story.dbChanged', (payload) => {
       if ((payload as { dbPath?: string })?.dbPath === dbPath) void load()
     })
-    const offFocus = sdk.onEvent('story.focus', (payload) => { if (payload) locate(payload as NodeTarget) })
+    const offFocus = sdk.onEvent('story.focus', (payload) => { if (payload) void locate(payload as NodeTarget) })
     const offRefresh = sdk.onEvent('story.refresh', () => { void load() })
     return () => { offChanged(); offFocus(); offRefresh() }
   }, [dbPath, filename, load])
@@ -160,6 +182,7 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
   }, [])
   useEffect(() => {
     sdk.setTitle(rawDirty ? `${filename} •` : filename)
+    sdk.setContext({ 'focus.dirty': rawDirty })
   }, [filename, rawDirty])
 
   const open = (target: NodeTarget) => {
@@ -190,7 +213,7 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
     }
   }
 
-  const navButton = (id: Page, label: string) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>
+  const navButton = (id: Page, label: string) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => void navigate(id)}>{label}</button>
   const listType = page.startsWith('records:') ? page.slice('records:'.length) : null
   return (
     <div className="story-window">
@@ -205,7 +228,16 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
               <summary>节点列表</summary>
               {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => type === 'arrange' ? navButton(type, '编排') : ['beat', 'world_rule'].includes(type) ? navButton(type as Page, nodeLabel(type)) : navButton(`records:${type}`, nodeLabel(type)))}</div>)}
             </details>
-            <div className="story-nav-group story-data-nav">{navButton('raw', '原始数据')}</div>
+            <details className="story-data-nav" open={rawExpanded}>
+              <summary onClick={(event) => {
+                event.preventDefault()
+                setRawExpanded(!rawExpanded)
+              }}>原始数据</summary>
+              <div className="raw-table-nav" aria-label="数据表">
+                {rawTables.map((table) => <button key={table} title={table} aria-current={page === 'raw' && rawTable === table ? 'page' : undefined}
+                  onClick={() => void openRaw(table)}>{table}</button>)}
+              </div>
+            </details>
             <div className="story-nav-group">
               <p className="nav-section">工作流</p>{navButton('review', '审阅')}{navButton('tasks', '任务')}
             </div>
@@ -216,17 +248,17 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
           {pageLoading && page !== 'overview' && <p className="page-loading" role="status">正在读取记录…</p>}
           {page === 'overview' && !pageError && <Overview stats={stats} onJump={navigate} />}
           <div className="graph-host" hidden={page !== 'graph'}>
-            <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => { setRawMatch(match); setPage('raw') }} />
+            <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => void openRaw(match.table, match)} />
           </div>
           {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('beat')} />}
-          {page === 'tracks' && !pageLoading && <Tracks rows={rows} onOpen={open} />}
+          {page === 'tracks' && <Tracks rows={rows} dbPath={dbPath} onDirty={onDirty} onReload={load} />}
           {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} />}
           {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('world_rule')} />}
           {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} />}
           {page === 'review' && reviewNotice && <p className="banner" role="status">{reviewNotice}</p>}
           {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => open({ type: row.source, id: row.target_id })} onRebuild={() => void rebuildFromSource()} />}
           {page === 'tasks' && <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} />}
-          {page === 'raw' && <RawData dbPath={dbPath} initialMatch={rawMatch} onDirty={onDirty} />}
+          {page === 'raw' && <RawData key={JSON.stringify([rawTable, rawMatch])} dbPath={dbPath} table={rawTable} initialMatch={rawMatch} onDirty={onDirty} />}
         </main>
       </div>
     </div>

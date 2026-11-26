@@ -15,12 +15,13 @@ interface Props {
   selection?: { id: string; content: ReactNode }
   onSelect: (node: GraphNode | null) => void
   onOpen: (node: GraphNode) => void
+  onDrop: (source: GraphNode, target: GraphNode) => void
   onMenu: (event: MouseEvent, node: GraphNode | null, edge: GraphEdge | null) => void
   onDelete: () => void
 }
 
 export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanvas({
-  layout, nodes, edges, active, selection, onSelect, onOpen, onMenu, onDelete,
+  layout, nodes, edges, active, selection, onSelect, onOpen, onDrop, onMenu, onDelete,
 }, ref) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const renderer = useRef<CanvasGraphRenderer | null>(null)
@@ -199,7 +200,10 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
     if (!current.moved && Math.hypot(dx, dy) < 3) return
     current.moved = true
     const { k } = view.getViewport()
-    if (current.node) positions.current[current.node.id] = { x: current.origin.x + dx / k, y: current.origin.y + dy / k }
+    if (current.node) {
+      positions.current[current.node.id] = { x: current.origin.x + dx / k, y: current.origin.y + dy / k }
+      view.setHovered(view.hitTest(x, y, current.node.id)?.id ?? null)
+    }
     else view.setViewport({ x: current.origin.x + dx, y: current.origin.y + dy, k })
     draw()
   }
@@ -212,9 +216,24 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
     <div className="graph-stage">
       <canvas ref={canvas} className="graph-canvas" tabIndex={0} aria-label="节点图谱"
         onPointerDown={pointerDown} onPointerMove={pointerMove}
-        onPointerUp={() => {
-          if (drag.current && !drag.current.moved) onSelect(drag.current.node)
+        onPointerUp={(event) => {
+          const current = drag.current
           drag.current = null
+          if (!current) return
+          if (!current.moved) {
+            onSelect(current.node)
+            return
+          }
+          if (!current.node) return
+          const { x, y } = point(event)
+          if (x < 0 || y < 0 || x > event.currentTarget.clientWidth || y > event.currentTarget.clientHeight) return
+          const target = renderer.current?.hitTest(x, y, current.node.id)
+          if (target) {
+            positions.current[current.node.id] = current.origin
+            renderer.current?.setHovered(null)
+            draw()
+            onDrop(current.node, target)
+          }
         }}
         onPointerLeave={() => { if (renderer.current?.setHovered(null)) draw() }}
         onLostPointerCapture={() => { drag.current = null }}

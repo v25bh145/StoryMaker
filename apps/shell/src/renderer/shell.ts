@@ -1605,6 +1605,7 @@ export class ShellRuntime {
   }
 
   setDrag(drag: DragState | null): void {
+    this.#clearTabHover()
     this.store.setState({ drag })
   }
 
@@ -1674,11 +1675,16 @@ export class ShellRuntime {
       }
       const dragMode = this.store.getState().drag?.mode
       if (inTabs && (dragMode === 'tab' || dragMode === 'move' || dragMode === 'entries')) {
-        // 插入位已经说明指针压在哪一个标签上了：指针在某标签左半边就插到它前面，
-        // 所以 index 就是那个标签；落在末尾时取最后一个。
-        const hovered = tabs.length > 0 ? tabs[Math.min(index, tabs.length - 1)] : undefined
+        const activeDrag = this.store.getState().drag
+        const sourceIndex = tabs.findIndex((tab) => tab.dataset.tabId === activeDrag?.tabId)
+        const unchanged = dragMode === 'tab' && group.id === sourceGroupId && sourceIndex >= 0
+          && (index === sourceIndex || index === sourceIndex + 1)
+        const hovered = unchanged ? undefined : tabs.find((tab) => {
+          const rect = tab.getBoundingClientRect()
+          return clientX >= rect.left && clientX < rect.right && clientY >= rect.top && clientY < rect.bottom
+        })
         this.#noteTabHover(hovered?.dataset.tabId ?? null)
-      }
+      } else this.#noteTabHover(null)
       return { groupId: group.id, index }
     }
     this.#noteTabHover(null)
@@ -1705,6 +1711,7 @@ export class ShellRuntime {
     this.#tabHoverTimer = window.setTimeout(() => {
       this.#tabHoverTimer = null
       this.#tabHoverCandidate = null
+      if (!this.store.getState().drag) return
       this.activateTab(candidate)
     }, TAB_HOVER_ACTIVATE_MS)
   }
@@ -1795,7 +1802,7 @@ export class ShellRuntime {
     if (tab.groupId === targetGroupId) {
       const current = target.tabIds.indexOf(tabId)
       if (index === current || index === current + 1) {
-        this.store.setState({ drag: null, guides: [] })
+        this.cancelDrag()
         return false
       }
     }

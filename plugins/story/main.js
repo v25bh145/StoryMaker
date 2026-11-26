@@ -646,8 +646,22 @@ module.exports = {
       return result
     })
     v2('story.applyBeatSummary', async (api, id, payload, target) => {
-      const result = await api.post(`/api/projects/${id}/beat-summary/apply`, { jobId: payload.jobId })
+      const result = await api.post(`/api/projects/${id}/beat-summary/apply`, { jobId: payload.jobId, edits: payload.edits })
       broadcastDbChanged(target, ['beat'])
+      return result
+    })
+    v2('story.mergeRecords', async (api, id, payload, target) => {
+      const type = String(payload.type || '')
+      if (!DETAIL_TYPES.has(type)) throw storyError('E_INVALID', '未知节点类型')
+      const result = await api.post(`/api/projects/${id}/merge-records/${type}`, payload.body)
+      if (!payload.body?.preview) broadcastDbChanged(target, [type])
+      return result
+    })
+    v2('story.timeline', (api, id, payload) =>
+      api.get(`/api/projects/${id}/timeline/${encodeURIComponent(String(payload.episodeId))}`))
+    v2('story.saveTimeline', async (api, id, payload, target) => {
+      const result = await api.post(`/api/projects/${id}/timeline/${encodeURIComponent(String(payload.episodeId))}`, { changes: payload.changes })
+      broadcastDbChanged(target, ['beat', 'scene', 'shot'])
       return result
     })
     v2('story.deletePlan', (api, id, payload) => api.get(`${recordPath(id, payload)}/delete-plan`))

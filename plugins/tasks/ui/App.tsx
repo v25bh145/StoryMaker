@@ -21,9 +21,17 @@ interface Job {
   result?: unknown
   args?: unknown
   warnings?: unknown[]
-  usage?: unknown
+  usage?: TokenUsage | null
   provider: string
   providerName?: string
+}
+interface TokenUsage { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+const tokens = new Intl.NumberFormat('zh-CN')
+function usageOf(job?: Job | null): TokenUsage | undefined {
+  const live = job?.usage
+  if (live?.total_tokens != null) return live
+  const result = job?.result as { usage?: TokenUsage } | undefined
+  return result?.usage ?? live ?? undefined
 }
 
 interface ProviderGroup {
@@ -158,6 +166,7 @@ export function App(): React.ReactElement {
   const current = jobs.find((job) => selected?.id === job.id && selected.provider === job.provider) ?? detail ?? selected
   const currentState = current?.state
   const selectedError = current?.error || detail?.error
+  const usage = usageOf(current) ?? usageOf(detail)
   useEffect(() => {
     if (!selected) return
     void loadDetail(selected.provider, selected.id)
@@ -285,6 +294,7 @@ export function App(): React.ReactElement {
             jobs.map((job) => {
               const rowState = stateOf(job)
               const progress = progressOf(job)
+              const totalTokens = usageOf(job)?.total_tokens
               const indeterminate = progress === null && rowState === 'running'
               return (
                 <button
@@ -308,6 +318,7 @@ export function App(): React.ReactElement {
                   <span className="task-state">
                     <b>{STATE_LABEL[rowState] || rowState}</b>
                     {progress !== null && <small>{progress}%</small>}
+                    {totalTokens != null && <small>{tokens.format(totalTokens)} token</small>}
                   </span>
                 </button>
               )
@@ -349,6 +360,9 @@ export function App(): React.ReactElement {
                 <dt>阶段</dt><dd>{[current.phase, current.progress?.note].filter(Boolean).join(' · ') || '—'}</dd>
                 <dt>开始</dt><dd>{timeText(current.startedAt)}</dd>
                 <dt>结束</dt><dd>{timeText(current.finishedAt)}</dd>
+                <dt>Token 用量</dt><dd>{usage?.total_tokens != null ? `${tokens.format(usage.total_tokens)} token` : '—'}
+                  {usage?.prompt_tokens != null && <small> · 输入 {tokens.format(usage.prompt_tokens)}</small>}
+                  {usage?.completion_tokens != null && <small> · 输出 {tokens.format(usage.completion_tokens)}</small>}</dd>
               </dl>
               {selectedError && <pre className="error-box">{errorText(selectedError)}</pre>}
               <details>

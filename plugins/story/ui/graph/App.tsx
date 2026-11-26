@@ -153,7 +153,6 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
         </form>
         {center && <select aria-label="关联范围" value={hops} onChange={(event) => setHops(Number(event.target.value))}><option value={1}>直接关联</option><option value={2}>两层关联</option></select>}
         {!center && <>
-          <button aria-pressed={actions.connectMode} onClick={actions.toggleConnect}>建立连线</button>
           <select aria-label="新增节点" value="" onChange={(event) => {
             void call('story.openDetail', { path: dbPath, type: event.target.value, draft: true }).catch((cause) => setError(messageOf(cause)))
           }}>
@@ -210,7 +209,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           </details>}
         </aside>
         <div className="graph-main">
-          <GraphCanvas ref={canvas} layout={layout} nodes={visible.nodes} edges={visible.edges} active={actions.connectFrom?.id ?? selected}
+          <GraphCanvas ref={canvas} layout={layout} nodes={visible.nodes} edges={visible.edges} active={selected}
             selection={selectedNode ? { id: selectedNode.id, content: <>
               <small>{nodeLabel(selectedNode.type)} · ID {selectedNode.id.split(':')[1]} · {connected} 条可见连线</small>
               <strong>{selectedNode.label}</strong>
@@ -218,7 +217,8 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
                 <span key={field}>{GRAPH_FIELDS[field]} · {String(value)}</span>)}
               <div><button onClick={() => locate(selectedNode.id)}>居中</button>{selectedNode.id !== center && <button onClick={() => open(selectedNode)}>打开详情</button>}</div>
             </> } : undefined}
-            onSelect={(node) => { setSelected(node?.id ?? null); if (node) actions.chooseNode(node) }}
+            onSelect={(node) => setSelected(node?.id ?? null)}
+            onDrop={actions.dropNode}
             onOpen={open} onDelete={() => { if (selectedNode && !center) void actions.deleteNode(selectedNode) }}
             onMenu={(event, node, edge) => setMenu({ x: Math.min(event.clientX, window.innerWidth - 165), y: Math.min(event.clientY, window.innerHeight - 142), node, edge })}
           />
@@ -236,7 +236,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           </aside>}
         </div>
       </div>
-      <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} 节点 · {visible.edges.length} 条连线</span><span>{actions.connectMode ? actions.connectFrom ? '选择连线终点' : '选择连线起点' : '拖动节点或画布 · 滚轮缩放 · 双击打开详情'}</span></footer>
+      <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} 节点 · {visible.edges.length} 条连线</span><span>拖到节点上可关联或合并 · 双击打开详情</span></footer>
       {menu && <div className="graph-menu" style={{ left: menu.x, top: menu.y }}>
         {menu.node && <>
           {menu.node.id !== center && <button onClick={() => open(menu.node!)}>打开详情</button>}

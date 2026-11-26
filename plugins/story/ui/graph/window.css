@@ -79,7 +79,8 @@
 .record-title { border: 0; background: transparent; text-align: left; color: inherit; font: inherit; font-weight: 600; padding: 0; cursor: pointer; }
 .record-title:hover { color: #196964; text-decoration: underline; }
 .record-pagination { padding: 12px 18px; }
-.tree .chevron { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #5b6474; border: 0; padding: 0; background: none; cursor: pointer; }
+.tree .chevron { width: 32px; height: 30px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #5b6474; border: 0; border-radius: 5px; padding: 0; background: none; cursor: pointer; }
+.tree button.chevron:hover { background: #cde2df; }
 .tree .chevron::before { content: ''; width: 0; height: 0; border-style: solid; border-width: 6px 0 6px 9px; border-color: transparent transparent transparent currentColor; }
 .tree .chevron.open::before { border-width: 7px 6px 0 6px; border-color: currentColor transparent transparent transparent; }
 .tree .chevron.leaf::before { display: none; }
@@ -87,7 +88,7 @@
 .tree-cell { display:flex; align-items:center; gap:7px; }
 .tree-cell .record-title { white-space:normal; overflow-wrap:anywhere; }
 .tree-summary { color:#536973; }
-.raw-table-picker { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-.raw-table-picker select { max-width:230px; padding:4px 6px; color:#27484b; border:1px solid #d5e2e6; border-radius:6px; background:white; }
+.raw-table-nav { max-height: 240px; overflow: auto; }
+.story-sidebar .raw-table-nav button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .task-current { display:grid; gap:6px; margin-top:12px; }
 .task-current progress { width:100%; height:8px; accent-color:#435baf; }
