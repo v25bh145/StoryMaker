@@ -261,7 +261,7 @@ export class StoryMakerApp {
     const dir = this.userDataDir
     const owned = this.#ownsUserData
     await this.close()
-    if (owned) fs.rmSync(dir, { recursive: true, force: true })
+    if (owned) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
   }
 
   /** 保存会话 → 关掉应用 → 用同一个 userData 重新拉起。 */

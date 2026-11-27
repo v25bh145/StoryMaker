@@ -7,30 +7,33 @@ export interface ListMenu extends NodeTarget { x: number; y: number }
 
 export function menuAt(event: MouseEvent, target: NodeTarget): ListMenu {
   event.preventDefault()
-  return { ...target, x: Math.min(event.clientX, window.innerWidth - 170), y: Math.min(event.clientY, window.innerHeight - 126) }
+  return { ...target, x: Math.min(event.clientX, window.innerWidth - 170), y: Math.min(event.clientY, window.innerHeight - 188) }
 }
 
-export function RecordMenu({ menu, onClose, onOpen, onLocate, onCreate }: {
+export function RecordMenu({ menu, onClose, onOpen, onLocate, onCreate, onDelete }: {
   menu: ListMenu
   onClose: () => void
   onOpen: (target: NodeTarget) => void
   onLocate: (target: NodeTarget) => void
   onCreate?: () => void
+  onDelete: (target: NodeTarget) => void
 }) {
   return <div className="list-menu" style={{ left: menu.x, top: menu.y }} onClick={onClose}>
     <button onClick={() => onOpen(menu)}>打开详情</button>
     <button onClick={() => onLocate(menu)}>在全图中查看</button>
     {onCreate && <button onClick={onCreate}>新增下级</button>}
     <button onClick={() => void navigator.clipboard.writeText(String(menu.id)).catch(() => undefined)}>复制 ID</button>
+    <button className="danger" onClick={() => onDelete(menu)}>删除节点…</button>
   </div>
 }
 
-export function RecordsPage({ type, nodes, onOpen, onLocate, onCreate }: {
+export function RecordsPage({ type, nodes, onOpen, onLocate, onCreate, onDelete }: {
   type: string
   nodes: GraphNode[]
   onOpen: (target: NodeTarget) => void
   onLocate: (target: NodeTarget) => void
   onCreate: () => void
+  onDelete: (target: NodeTarget) => void
 }) {
   const [query, setQuery] = useState('')
   const [menu, setMenu] = useState<ListMenu | null>(null)
@@ -65,6 +68,6 @@ export function RecordsPage({ type, nodes, onOpen, onLocate, onCreate }: {
       <span>{currentPage + 1} / {Math.ceil(rows.length / size)}</span>
       <button disabled={(currentPage + 1) * size >= rows.length} onClick={() => setPage(currentPage + 1)}>下一页</button>
     </div>}
-    {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} />}
+    {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} onDelete={onDelete} />}
   </div>
 }

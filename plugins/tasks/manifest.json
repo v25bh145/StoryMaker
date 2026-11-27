@@ -8,6 +8,15 @@
   "capabilities": [],
   "windowTypes": [
     {
+      "id": "tasks-settings",
+      "title": "任务通知",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "settingsPage": true,
+      "defaultSize": { "width": 640, "height": 480 },
+      "minSize": { "width": 420, "height": 280 }
+    },
+    {
       "id": "tasks",
       "title": "任务管理",
       "entry": "dist/index.html",
@@ -18,7 +27,8 @@
     }
   ],
   "commands": [
-    { "id": "tasks.open", "title": "任务管理", "target": "plugin" }
+    { "id": "tasks.open", "title": "任务管理", "target": "plugin" },
+    { "id": "tasks.search", "title": "搜索任务", "target": "focused-ui", "when": "focus.type == 'tasks'" }
   ],
   "menus": {
     "top": [
@@ -26,6 +36,7 @@
     ]
   },
   "keybindings": [
-    { "command": "tasks.open", "accelerator": "CmdOrCtrl+Shift+T" }
+    { "command": "tasks.open", "accelerator": "CmdOrCtrl+Shift+T" },
+    { "command": "tasks.search", "accelerator": "CmdOrCtrl+F", "when": "focus.type == 'tasks'" }
   ]
 }

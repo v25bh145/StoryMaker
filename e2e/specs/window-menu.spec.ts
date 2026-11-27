@@ -10,7 +10,7 @@ const windowMenu = (items: NativeMenuItem[]): NativeMenuItem[] => {
 }
 
 test.describe('窗口菜单', () => {
-  test('窗口清单按类型分段：单例带对勾、需要参数的类型置灰', async ({ tmpDir }) => {
+  test('窗口清单按类型分段：单例带对勾、需要参数的类型不出现', async ({ tmpDir }) => {
     const root = path.join(tmpDir, 'root')
     fs.mkdirSync(root, { recursive: true })
     const sm = await StoryMakerApp.launch({
@@ -26,9 +26,9 @@ test.describe('窗口菜单', () => {
       const items = windowMenu(await sm.menuTemplate())
       const folderItem = items.find((item) => item.id === 'window.show:folder')
       expect(folderItem).toMatchObject({ label: '文件夹', type: 'checkbox', checked: true })
-      // editor 打不开（需要 filePath），所以在列表里但置灰。
-      const editorItem = items.find((item) => item.id === 'window.new:editor')
-      expect(editorItem).toMatchObject({ label: '编辑器', enabled: false })
+      for (const type of ['editor', 'markdown', 'story-graph', 'story-detail']) {
+        expect(items.find((item) => item.id === `window.new:${type}`)).toBeUndefined()
+      }
       // 还没有实例化窗口，所以没有第二段。
       expect(items.some((item) => item.id?.startsWith('window.focus-tab:'))).toBe(false)
 
@@ -77,14 +77,14 @@ test.describe('窗口菜单', () => {
     const items = windowMenu(await sm.menuTemplate())
     const instanceIndex = items.findIndex((item) => item.id?.startsWith('window.focus-tab:'))
     expect(items[instanceIndex - 1]?.type).toBe('separator')
-    await sm.command('window.new:editor')
-    await expect.poll(async () => (await sm.windowById(editor.id))!.tabs.length).toBe(3)
+    await sm.command('window.show:folder')
+    await expect.poll(async () => (await sm.windowById(editor.id))!.focused).toBe(false)
 
     // 点实例项 = 激活那个标签并聚焦它所在的组。
     await sm.command(`window.focus-tab:${tabs[0]!.id}`)
-    await expect
-      .poll(async () => (await sm.windowById(editor.id))?.activeTabId)
-      .toBe(tabs[0]!.id)
-    expect((await sm.windowById(editor.id))!.focused).toBe(true)
+    await expect.poll(async () => {
+      const window = await sm.windowById(editor.id)
+      return { activeTabId: window?.activeTabId, focused: window?.focused }
+    }).toEqual({ activeTabId: tabs[0]!.id, focused: true })
   })
 })

@@ -149,13 +149,17 @@ export class CanvasGraphRenderer {
     return true
   }
 
+  private dark = false
+
   render(highlights: RenderHighlights = this.highlights): void {
     this.highlights = highlights
+    const override = document.documentElement.style.colorScheme
+    this.dark = override ? override === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
     const ctx = this.ctx
     if (!ctx || !this.canvas) return
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     ctx.clearRect(0, 0, this.width, this.height)
-    ctx.fillStyle = '#f3f6f7'
+    ctx.fillStyle = this.dark ? '#181f2a' : '#f3f6f7'
     ctx.fillRect(0, 0, this.width, this.height)
     this.drawGrid(ctx)
 
@@ -172,7 +176,7 @@ export class CanvasGraphRenderer {
   private drawGrid(ctx: CanvasRenderingContext2D): void {
     const step = 48 * this.viewport.k
     if (step < 14) return
-    ctx.fillStyle = 'rgba(28,35,51,.08)'
+    ctx.fillStyle = this.dark ? 'rgba(223,234,246,.16)' : 'rgba(28,35,51,.08)'
     const offX = ((this.viewport.x % step) + step) % step
     const offY = ((this.viewport.y % step) + step) % step
     for (let x = offX; x < this.width; x += step) {
@@ -248,7 +252,7 @@ export class CanvasGraphRenderer {
       ctx.fillStyle = color
       ctx.fill()
       ctx.lineWidth = (isSelected ? 2.4 : isFocus ? 2 : 1) / Math.max(0.7, this.viewport.k)
-      ctx.strokeStyle = isSelected ? '#1c2333' : isFocus ? '#d2a33e' : 'rgba(28,35,51,.3)'
+      ctx.strokeStyle = isSelected ? (this.dark ? '#e7edf4' : '#1c2333') : isFocus ? '#d2a33e' : 'rgba(28,35,51,.3)'
       ctx.stroke()
 
     }
@@ -270,8 +274,8 @@ export class CanvasGraphRenderer {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'top'
     ctx.lineWidth = 3
-    ctx.strokeStyle = '#f3f6f7'
-    ctx.fillStyle = '#192c32'
+    ctx.strokeStyle = this.dark ? '#181f2a' : '#f3f6f7'
+    ctx.fillStyle = this.dark ? '#e7edf4' : '#192c32'
     for (const node of [...important, ...regular]) {
       const point = this.data.positions[node.id]
       if (!point) continue

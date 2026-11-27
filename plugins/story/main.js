@@ -19,6 +19,7 @@ const { StoryService } = require('./lib/service')
 const { parseSseChunk, createAggregator } = require('./lib/events')
 const { createPublisher } = require('./lib/progress')
 const { firstMarkdown } = require('./lib/artifacts')
+const { jobOutputs } = require('./lib/job-outputs')
 const { addProject, removeProject, encodeProjectId } = require('./lib/projects')
 const { probePaths } = require('./lib/probe')
 const {
@@ -179,7 +180,8 @@ module.exports = {
         handledJobs.add(job.id)
         if (job.state !== 'succeeded') continue
         try {
-          if (['build_text', 'build_video', 'init_story'].includes(job.kind) && job.dbPath) {
+          if ((['build_text', 'build_video', 'init_story'].includes(job.kind) ||
+            (job.kind === 'template' && job.result?.db_path)) && job.dbPath) {
             projects = addProject(projects, job.dbPath)
             ctx.storage.set(PROJECTS_KEY, projects)
             notifyWindows('story.refresh', { reason: 'build', dbPath: job.dbPath })
@@ -375,7 +377,7 @@ module.exports = {
       return statusPayload()
     })
 
-    // agent 侧注入用：只报「此刻能不能用」，探测本身绝不拉起守护进程——否则一次
+    // 已有 storyDB MCP 客户端用：只报「此刻能不能用」，探测本身绝不拉起守护进程——否则一次
     // 对话开场就会把 400MB 的运行时拽起来。
     handle('story.mcp.endpoint', async () => {
       const info = service ? service.endpoint() : null
@@ -410,8 +412,10 @@ module.exports = {
     handle('story.settings.get', async () => statusPayload())
 
     handle('story.settings.set', async (payload) => {
-      settings = mergeSettings(settings, payload.settings ?? payload)
-      ctx.storage.set(SETTINGS_KEY, settings)
+      const next = mergeSettings(settings, payload.settings ?? payload)
+      if (JSON.stringify(next) === JSON.stringify(settings)) return { ok: true, settings: publicView(settings), settingsText: describe(settings) }
+      ctx.storage.set(SETTINGS_KEY, next)
+      settings = next
       // 密钥或并发变了要重启守护进程才生效：停掉，下次 ensure 用新 env 起。
       if (service) {
         const previous = service
@@ -467,10 +471,11 @@ module.exports = {
         : typeof payload.path === 'string' && payload.path
           ? payload.path
           : ''
-      if (!target && projects[0]?.path) target = projects[0].path
+      if (!target && payload.pickDb !== true && projects[0]?.path) target = projects[0].path
       if (!target) {
         const files = await ctx.bus.request('main', 'dialog.openFile', {
           title: '打开故事库',
+          filters: [{ name: 'storyDB 故事库', extensions: ['db'] }],
         }, { timeoutMs: 5 * 60_000 })
         target = (Array.isArray(files) ? files : []).find((file) => /\.db$/i.test(file)) || ''
       }
@@ -486,17 +491,19 @@ module.exports = {
     async function openGraphWindow(payload = {}) {
       const dbPath = await resolveStoryDb(payload)
       const focus = payload.focus && typeof payload.focus === 'object' ? payload.focus : null
+      const generation = payload.generation === true ? { jobId: typeof payload.jobId === 'string' ? payload.jobId : '' } : null
       const result = await ctx.bus.request('main', 'window.create', {
         typeId: 'story-graph',
         title: path.basename(dbPath),
-        params: { dbPath, focus },
+        params: { dbPath, focus, generation },
         dedupeKey: `story-graph:${dbPath}`,
       })
       projects = addProject(projects, dbPath)
       ctx.storage.set(PROJECTS_KEY, projects)
-      if (!result.created && focus) {
+      if (!result.created && (focus || generation)) {
         try {
-          ctx.windows.send(result.tabId, 'story.focus', focus)
+          if (focus) ctx.windows.send(result.tabId, 'story.focus', focus)
+          if (generation) ctx.windows.send(result.tabId, 'story.generation', generation)
         } catch {
           // 窗口可能已经关了。
         }
@@ -650,6 +657,11 @@ module.exports = {
       broadcastDbChanged(target, ['beat'])
       return result
     })
+    v2('story.applyGenerated', async (api, id, payload, target) => {
+      const result = await api.post(`/api/projects/${id}/story-generate/apply`, { jobId: payload.jobId, confirm: payload.confirm })
+      broadcastDbChanged(target, [])
+      return result
+    })
     v2('story.mergeRecords', async (api, id, payload, target) => {
       const type = String(payload.type || '')
       if (!DETAIL_TYPES.has(type)) throw storyError('E_INVALID', '未知节点类型')
@@ -686,7 +698,7 @@ module.exports = {
       if (!payload.id) throw storyError('E_INVALID', '缺少任务 id')
       const { api } = await ensureApiV2()
       const result = await api.get(`/api/jobs/${encodeURIComponent(String(payload.id))}`)
-      return { job: result.job }
+      return { job: { ...result.job, outputs: jobOutputs(result.job) } }
     }
     const taskLogs = async (payload = {}) => {
       if (!payload.id) throw storyError('E_INVALID', '缺少任务 id')
@@ -789,8 +801,8 @@ module.exports = {
       const values = []
       let size = 0
       for (const file of new Set(paths)) {
-        if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.md$/i.test(file)) {
-          throw storyError('E_INVALID', '请选择 Markdown 技能文件')
+        if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.(md|txt)$/i.test(file)) {
+          throw storyError('E_INVALID', '请选择 Markdown 或纯文本技能文件')
         }
         const stat = await fs.stat(file)
         size += stat.size
@@ -805,11 +817,14 @@ module.exports = {
       const request = jobRequest(payload)
       const instructions = request.kind === 'beat_summary' ? '' : await skillInstructions(payload.skillPaths)
       if (instructions) {
-        if (['arrange', 'render'].includes(request.kind) || (request.kind === 'template' && request.args.action === 'instantiate')) {
+        if (['arrange', 'render', 'story_generate'].includes(request.kind) || (request.kind === 'template' && request.args.action === 'instantiate')) {
           request.args.prompt = [request.args.prompt, '## 用户选用的技能', instructions].filter(Boolean).join('\n\n')
         } else throw storyError('E_INVALID', '此任务没有可附加技能的提示词')
       }
       const api = await client()
+      if (request.kind === 'story_generate' && !(await api.health()).features?.includes('storyGenerate')) {
+        throw storyError('E_SERVE_TOO_OLD', '当前 storyDB 运行时缺少提示词生成接口，请升级运行时。')
+      }
       const result = await api.post(
         '/api/jobs',
         { kind: request.kind, dbPath: request.dbPath, args: request.args },
@@ -920,8 +935,7 @@ module.exports = {
           return await openGraphWindow(payload.args || {})
         }
         if (payload.commandId === 'story.settings') {
-          const id = await ctx.windows.open('story-settings')
-          return { ok: true, windowId: id }
+          return await ctx.bus.request('main', 'settings.open', { section: 'story-settings' })
         }
         if (payload.commandId === 'story.newProject') return await openNewProject()
         return { ok: false }

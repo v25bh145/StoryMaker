@@ -1,9 +1,9 @@
 :root {
-  color-scheme: light;
-  --ink: #232a38;
-  --muted: #7b8496;
-  --line: #e6e9f0;
-  --accent: #3a6df0;
+  color-scheme: light dark;
+  --ink: light-dark(#232a38, #ced4e1);
+  --muted: light-dark(#7b8496, #b1b8c5);
+  --line: light-dark(#e6e9f0, #39445e);
+  --accent: light-dark(#3a6df0, #7d9df2);
   --accent-soft: rgba(58, 109, 240, 0.12);
   --row: 24px;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
@@ -24,7 +24,7 @@ body,
 }
 
 body {
-  background: #fff;
+  background: light-dark(#fff, #202835);
   color: var(--ink);
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -42,7 +42,7 @@ body {
   gap: 6px;
   padding: 7px 10px;
   border-bottom: 1px solid var(--line);
-  background: #fbfcfe;
+  background: light-dark(#fbfcfe, #202835);
   flex: none;
 }
 
@@ -52,14 +52,14 @@ body {
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
-  color: #3b4658;
+  background: light-dark(#fff, #202835);
+  color: light-dark(#3b4658, #c5ccd8);
   font-size: 12px;
   cursor: default;
 }
 
 .tool-button:hover {
-  background: #f2f5fb;
+  background: light-dark(#f2f5fb, #1b263e);
 }
 
 .tool-button.primary {
@@ -109,7 +109,7 @@ body {
 }
 
 .tree-row:hover {
-  background: #f4f6fa;
+  background: light-dark(#f4f6fa, #1c273d);
 }
 
 .tree-row.drop-target {
@@ -124,7 +124,7 @@ body {
 }
 
 .tree-row.broken .entry-name {
-  color: #b0484d;
+  color: light-dark(#b0484d, #daa4a7);
 }
 
 .tree-row.root {
@@ -138,7 +138,7 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #5b6474;
+  color: light-dark(#5b6474, #bdc3ce);
 }
 
 /* 实心三角：收起时指右，展开时指下。两个方向都直接用边框画，避免旋转导致边缘发虚。
@@ -177,8 +177,8 @@ body {
   margin-left: 6px;
   padding: 0 4px;
   border-radius: 3px;
-  background: #eceff5;
-  color: #8a93a6;
+  background: light-dark(#eceff5, #20293c);
+  color: light-dark(#8a93a6, #abb2c1);
   font-size: 9.5px;
 }
 
@@ -189,7 +189,7 @@ body {
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #98a1b3;
+  color: light-dark(#98a1b3, #a7aebe);
   font-size: 13px;
   line-height: 1;
   cursor: default;
@@ -201,8 +201,8 @@ body {
 }
 
 .row-close:hover {
-  background: #e7ebf2;
-  color: #3b4658;
+  background: light-dark(#e7ebf2, #212b3d);
+  color: light-dark(#3b4658, #c5ccd8);
 }
 
 .rename-input {
@@ -215,7 +215,7 @@ body {
   outline: none;
   font: inherit;
   color: var(--ink);
-  background: #fff;
+  background: light-dark(#fff, #202835);
 }
 
 .tree-hint {
@@ -275,7 +275,7 @@ body {
   height: 24px;
   padding: 0 10px;
   border-top: 1px solid var(--line);
-  background: #fbfcfe;
+  background: light-dark(#fbfcfe, #202835);
   color: var(--muted);
   font-size: 10.5px;
   flex: none;
@@ -309,7 +309,7 @@ body {
 
 .fatal {
   padding: 20px;
-  color: #b0484d;
+  color: light-dark(#b0484d, #daa4a7);
   font-size: 12px;
   white-space: pre-wrap;
   user-select: text;

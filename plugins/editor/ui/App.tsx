@@ -82,12 +82,12 @@ const editorTheme = EditorView.theme({
   },
   '.cm-content': { padding: '10px 0' },
   '.cm-gutters': {
-    background: '#fafbfd',
-    color: '#a8b0bf',
+    background: 'light-dark(#fafbfd, #202835)',
+    color: 'light-dark(#68758b, #9aaaC0)',
     border: 'none',
     paddingRight: '4px',
   },
-  '.cm-activeLineGutter': { background: '#eef2f9', color: '#5b6b85' },
+  '.cm-activeLineGutter': { background: 'light-dark(#eef2f9, #2d3b51)', color: 'light-dark(#5b6b85, #b8cae7)' },
   '.cm-activeLine': { background: 'rgba(58, 109, 240, 0.045)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {

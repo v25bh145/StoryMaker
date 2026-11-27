@@ -146,6 +146,7 @@ export function buildNativeMenu(
     const appMenu: NativeMenuItem[] = [
       { role: 'about', label: `关于 ${context.appName}` },
       { type: 'separator' },
+      builtin('app.settings', '设置…', 'CmdOrCtrl+,'),
       ...items,
     ]
     if (items.length > 0) appMenu.push({ type: 'separator' })
@@ -162,7 +163,7 @@ export function buildNativeMenu(
   const fileItems = toItems(contributions('file'))
   if (!isMac) {
     if (fileItems.length > 0) fileItems.push({ type: 'separator' })
-    fileItems.push(builtin('app.quit', '退出', 'CmdOrCtrl+Q'))
+    fileItems.push(builtin('app.settings', '设置…', 'CmdOrCtrl+,'), builtin('app.quit', '退出', 'CmdOrCtrl+Q'))
   }
   add('文件', fileItems)
 
@@ -190,11 +191,12 @@ export function buildNativeMenu(
   )
 
   // 窗口菜单的窗口清单分两段：先按类型（a），再用一条分隔线隔开已打开的实例（b）。
-  // 单例类型点一下是聚焦已开的、没开就新建；可实例化但需要参数的类型置灰。
+  // 只在启动区列出可以无参数打开的窗口。
   const typeItems: NativeMenuItem[] = []
   for (const type of [...registry.windowTypes].sort((a, b) =>
     a.title.localeCompare(b.title, 'zh-Hans-CN'),
   )) {
+    if (!type.launchable) continue
     if (type.singleton) {
       typeItems.push({
         id: `window.show:${type.id}`,
@@ -206,7 +208,6 @@ export function buildNativeMenu(
       typeItems.push({
         id: `window.new:${type.id}`,
         label: type.title,
-        enabled: type.launchable === true,
       })
     }
   }
@@ -284,7 +285,7 @@ export function buildNativeMenu(
   if (!context.isPackaged) {
     if (helpItems.length > 0) helpItems.push({ type: 'separator' })
     helpItems.push(
-      { role: 'toggleDevTools', label: '开发者工具' },
+      builtin('app.devTools', '开发者工具', isMac ? 'CmdOrCtrl+Alt+I' : 'CmdOrCtrl+Shift+I'),
       { role: 'reload', label: '重新加载' },
     )
   }

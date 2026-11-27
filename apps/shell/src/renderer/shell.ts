@@ -44,6 +44,7 @@ import {
   type TabFileRef,
   type TabRecord,
   type WindowGroupInfo,
+  type ThemeSource,
   type WindowInfo,
   type WindowTabInfo,
   type WorkspaceSnapshot,
@@ -296,6 +297,7 @@ export class ShellRuntime {
   #registry: RegistrySnapshot | null = null
   #typeMap = new Map<string, RegistryWindowType>()
   #commandMap = new Map<string, RegistryCommand>()
+  #theme: ThemeSource = 'system'
   #z = 0
   #seq = 0
   #gseq = 0
@@ -362,6 +364,7 @@ export class ShellRuntime {
         warnings,
       })
 
+      this.#applyTheme(await window.host.getTheme())
       this.#setupBus()
       this.#setupDom()
 
@@ -381,6 +384,13 @@ export class ShellRuntime {
     } catch (error) {
       this.store.setState({ phase: 'error', error: messageOf(error) })
     }
+  }
+
+  #applyTheme(theme: ThemeSource): void {
+    this.#theme = theme
+    document.documentElement.style.colorScheme = theme === 'system' ? '' : theme
+    document.documentElement.dataset.theme = theme
+    for (const id of this.#frames.keys()) this.postToWindow(id, { type: 'sm:theme', theme })
   }
 
   /* -------------------------------- 总线 -------------------------------- */
@@ -410,6 +420,14 @@ export class ShellRuntime {
       const { id, force } = payload as { id: string; force?: boolean }
       await this.closeWindow(id, force === true)
       return { closed: true }
+    })
+    hub.handle('main', 'settings.open', async (payload) => this.openSettings((payload as { section?: string } | null)?.section))
+    hub.handle('main', 'settings.theme.get', () => this.#theme)
+    hub.handle('main', 'settings.theme.set', async (payload, ctx) => {
+      if (this.getTab(ctx.from.slice(4))?.typeId !== 'settings') throw busError('E_INVALID', '仅外观页可以更改主题')
+      const theme = await window.host.setTheme((payload as { theme: ThemeSource }).theme)
+      this.#applyTheme(theme)
+      return theme
     })
     hub.handle('main', 'window.query', async (payload) => this.queryWindows(payload ?? {}))
     hub.handle('main', 'window.get', async (payload) => {
@@ -796,6 +814,23 @@ export class ShellRuntime {
     }))
     this.#mirrorWindows()
     return { group, tab }
+  }
+
+  async openSettings(section?: string) {
+    const root = await this.createWindow({ typeId: 'settings', title: '外观' })
+    const sections = this.registry.windowTypes.filter((type) => type.settingsPage && type.id !== 'settings')
+    let activeId = root.tabId
+    for (const type of sections) {
+      const page = await this.createWindow({ typeId: type.id, groupId: root.id }, { silent: true })
+      if (page.id !== root.id) this.moveTab(page.tabId, root.id, this.getGroup(root.id)!.tabIds.length)
+      if (type.id === section) activeId = page.tabId
+    }
+    this.activateTab(activeId)
+    return { ok: true, groupId: root.id, windowId: activeId }
+  }
+
+  isSettingsPage(typeId: string): boolean {
+    return this.#typeMap.get(typeId)?.settingsPage === true
   }
 
   async createWindow(
@@ -1639,12 +1674,15 @@ export class ShellRuntime {
     sourceGroupId: string,
     options: { allowSource?: boolean } = {},
   ): MergeTarget | null {
-    const { groups } = this.store.getState()
+    const { groups, tabs } = this.store.getState()
+    const protectedGroup = (group: GroupView) => group.tabIds.some((id) => {
+      const type = this.#typeMap.get(tabs[id]?.typeId ?? '')
+      return type?.settingsPage || type?.standalone
+    })
+    const source = groups[sourceGroupId]
     const candidates = Object.values(groups)
-      .filter(
-        (group) =>
-          (options.allowSource === true || group.id !== sourceGroupId) && group.displayState === 'normal',
-      )
+      .filter((group) => (options.allowSource === true || group.id !== sourceGroupId) &&
+        group.displayState === 'normal' && !protectedGroup(group) && (!source || !protectedGroup(source)))
       .sort((a, b) => b.z - a.z)
     for (const group of candidates) {
       const { x, y, width } = group.geometry
@@ -1988,8 +2026,7 @@ export class ShellRuntime {
     const accepting =
       target !== null &&
       (target.kind === 'entries' ||
-        target.kind === 'agent-workspace' ||
-        target.kind === 'agent-conversation')
+        target.kind === 'plugin')
     // 没投成文件就把拖拽原样交回给调用方：它可能正打算合并窗口。
     if (!accepting) return false
     this.cancelDrag()
@@ -2192,7 +2229,7 @@ export class ShellRuntime {
    * 外部拖入落定。
    *
    * 默认复制、按住 ⌥ 才移动；落在树里就搬文件，落在标题栏/桌面上就是打开
-   * （和内部拖拽同一套语义），落在 agent 上交给插件。
+   * （和内部拖拽同一套语义），落在自定义区域交给插件。
    */
   async #performExternalDrop(
     target: DropTarget | null,
@@ -2204,7 +2241,7 @@ export class ShellRuntime {
       if (target.hint) this.toast('info', target.hint)
       return
     }
-    if (target.kind === 'agent-workspace' || target.kind === 'agent-conversation') {
+    if (target.kind === 'plugin') {
       await this.#delegateDrop(target, entries, { external: true })
       return
     }
@@ -2443,6 +2480,7 @@ export class ShellRuntime {
     this.#hoverTabId = tab.id
     let reply: {
       zone?: string
+      targetId?: string
       targetPath?: string
       accept?: boolean
       hint?: string
@@ -2476,8 +2514,8 @@ export class ShellRuntime {
         hint,
       }
     }
-    if (reply.zone === 'agent-workspace' || reply.zone === 'agent-conversation') {
-      return { kind: reply.zone, tabId: tab.id, groupId: tab.groupId, accept, hint }
+    if (reply.zone === 'plugin') {
+      return { kind: reply.zone, tabId: tab.id, groupId: tab.groupId, accept, hint, targetId: reply.targetId }
     }
     return null
   }
@@ -2504,7 +2542,7 @@ export class ShellRuntime {
       await this.#placeEntries(target, entries, { defaultAction: 'move' })
       return
     }
-    if (target.kind === 'agent-workspace' || target.kind === 'agent-conversation') {
+    if (target.kind === 'plugin') {
       await this.#delegateDrop(target, entries, origin)
       return
     }
@@ -2530,9 +2568,9 @@ export class ShellRuntime {
     )
   }
 
-  /** 交给 agent 这类插件自己收下（工作区收文件夹、对话收文件）。 */
+  /** 把条目交给自定义投放区。 */
   async #delegateDrop(
-    target: Extract<DropTarget, { kind: 'agent-workspace' | 'agent-conversation' }>,
+    target: Extract<DropTarget, { kind: 'plugin' }>,
     entries: EntryRef[],
     origin: { external: boolean },
   ): Promise<void> {
@@ -2549,7 +2587,7 @@ export class ShellRuntime {
         'main',
         `win:${tab.id}` as Address,
         'window.drop.accept',
-        { entries: entries.map((entry) => ({ ...entry })), external: origin.external },
+        { entries: entries.map((entry) => ({ ...entry })), external: origin.external, targetId: target.targetId },
         { timeoutMs: USER_INTERACTION_TIMEOUT_MS },
       )
     } catch (error) {
@@ -2769,6 +2807,7 @@ export class ShellRuntime {
         type: 'sm:init',
         init: {
           bootstrap: this.bootstrap,
+          theme: this.#theme,
           state: view.sessionState ?? null,
           context: view.context,
           focused: this.store.getState().focusedId === view.groupId,
@@ -2807,7 +2846,7 @@ export class ShellRuntime {
         break
       }
       case 'sm:activate': {
-        this.activateTab(id)
+        if (this.focusedWindow()?.id !== id) this.activateTab(id)
         break
       }
       case 'sm:bus': {
@@ -3017,7 +3056,7 @@ export class ShellRuntime {
         const tab = state.tabs[tabId]
         if (!tab) return []
         const type = this.#typeMap.get(tab.typeId)
-        return type?.singleton ? [] : [{ tabId: tab.id, title: tab.title }]
+        return type?.settingsPage || (type?.singleton && type.launchable) ? [] : [{ tabId: tab.id, title: tab.title }]
       }),
     )
     return { open, instances }
@@ -3034,6 +3073,10 @@ export class ShellRuntime {
   async dispatchCommand(commandId: string, args?: Record<string, unknown>): Promise<void> {
     // 菜单里的窗口项不经过插件：window.new:<typeId> 走创建路由，window.show:<typeId>
     // 找到已经在跑的窗口并把它提上来（单例类型打勾项就是这条路）。
+    if (commandId === 'app.settings') {
+      await this.openSettings()
+      return
+    }
     if (commandId.startsWith('window.new:')) {
       await this.createWindow({ typeId: commandId.slice('window.new:'.length) })
       return

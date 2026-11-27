@@ -18,10 +18,10 @@ describe('normalizeSettings', () => {
   it('裁剪空白并在类型不对时回落到默认值', () => {
     expect(
       settings.normalizeSettings({ deepseekKey: '  x  ', port: 70000, maxWorkers: 99 }),
-    ).toEqual({ deepseekKey: 'x', glmKey: '', pythonPath: '', port: 0, maxWorkers: 2 })
+    ).toEqual({ llm: { key: 'x', baseUrl: '', model: '' }, vlm: { key: '', baseUrl: '', model: '' }, pythonPath: '', port: 0, maxWorkers: 2 })
     expect(settings.normalizeSettings(null)).toEqual({
-      deepseekKey: '',
-      glmKey: '',
+      llm: { key: '', baseUrl: '', model: '' },
+      vlm: { key: '', baseUrl: '', model: '' },
       pythonPath: '',
       port: 0,
       maxWorkers: 2,
@@ -31,8 +31,8 @@ describe('normalizeSettings', () => {
   it('merge 时空串表示清掉，不传的字段保持原值', () => {
     const base = settings.normalizeSettings({ deepseekKey: DEEPSEEK, glmKey: GLM, maxWorkers: 3 })
     const merged = settings.mergeSettings(base, { glmKey: '', maxWorkers: 4 })
-    expect(merged.deepseekKey).toBe(DEEPSEEK)
-    expect(merged.glmKey).toBe('')
+    expect(merged.llm).toMatchObject({ key: DEEPSEEK })
+    expect(merged.vlm).toMatchObject({ key: '' })
     expect(merged.maxWorkers).toBe(4)
   })
 })
@@ -53,10 +53,10 @@ describe('密钥卫生', () => {
   it('describe 只给「已配置/未配置」，publicView 只给布尔', () => {
     const value = { deepseekKey: DEEPSEEK, glmKey: GLM }
     const text = settings.describe(value)
-    expect(text.deepseek).toBe('已配置')
+    expect(text.llm).toBe('已配置')
     expect(JSON.stringify(text)).not.toContain(DEEPSEEK)
     const view = settings.publicView(value)
-    expect(view.hasDeepseekKey).toBe(true)
+    expect(view.llm).toMatchObject({ hasKey: true })
     expect(JSON.stringify(view)).not.toContain(DEEPSEEK)
     expect(JSON.stringify(view)).not.toContain(GLM)
   })
@@ -65,4 +65,16 @@ describe('密钥卫生', () => {
     expect(settings.redact(`key=${DEEPSEEK}`, { deepseekKey: DEEPSEEK })).toBe('key=***')
     expect(settings.redact('abc', { deepseekKey: 'ab' })).toBe('abc')
   })
+})
+
+
+it('更换模型地址时不会带上旧地址的密钥', () => {
+  const next = settings.mergeSettings({ deepseekKey: DEEPSEEK, glmKey: GLM }, {
+    llm: { baseUrl: 'https://vendor.example/v1/', model: 'story-model' },
+  })
+  expect(next.llm).toEqual({ baseUrl: 'https://vendor.example/v1', model: 'story-model', key: '' })
+  const env = settings.buildEnv(next, { STORYDB_LLM_API_KEY: 'env-key' })
+  expect(env.STORYDB_LLM_API_KEY).toBeUndefined()
+  expect(env.STORYDB_LLM_BASE_URL).toBe('https://vendor.example/v1')
+  expect(env.STORYDB_VLM_API_KEY).toBe(GLM)
 })

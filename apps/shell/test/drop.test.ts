@@ -29,8 +29,7 @@ describe('drag payload helpers', () => {
     )
     expect(dropHint({ kind: 'group', groupId: 'g1' }, [])).toBe('在这里打开')
     expect(dropHint({ kind: 'background' }, [])).toBe('在桌面上打开')
-    expect(dropHint({ kind: 'agent-workspace', tabId: 'w1', groupId: 'g1', accept: true }, [])).toBe('加到工作区')
-    expect(dropHint({ kind: 'agent-conversation', tabId: 'w1', groupId: 'g1', accept: true }, [])).toBe('加到对话附件')
+    expect(dropHint({ kind: 'plugin', tabId: 'w1', groupId: 'g1', accept: true, hint: '添加技能文件' }, [])).toBe('添加技能文件')
     expect(dropHint({ kind: 'reject', reason: 'x' }, [])).toBe('x')
   })
 

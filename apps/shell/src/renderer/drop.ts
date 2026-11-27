@@ -18,7 +18,7 @@ export interface EntryRef {
  * - `entries`：落在某个文件夹窗口的树里，松手会把文件移动过去。
  * - `group`：落在某个组的标题栏/标签条上，松手会在那个组里打开。
  * - `background`：落在桌面空白处，松手就是打开（需要新组时新组落在松手点）。
- * - `agent-*`：落在 agent 窗口上，交给插件自己收下。
+ * - `plugin`：把文件交给窗口内指定的插件区域。
  * - `reject`：这块地方不收，但要在松手前就告诉用户为什么。
  */
 export type DropTarget =
@@ -34,10 +34,11 @@ export type DropTarget =
   | { kind: 'background' }
   /** 委托落点：shell 只负责把条目交给插件，收不收由插件答。 */
   | {
-      kind: 'agent-workspace' | 'agent-conversation'
+      kind: 'plugin'
       tabId: string
       groupId: string
       accept: boolean
+      targetId?: string
       hint?: string
     }
   | { kind: 'reject'; reason: string; hint?: string }
@@ -87,10 +88,8 @@ export function dropHint(target: DropTarget | null, entries: EntryRef[]): string
       return entries.some((entry) => entry.kind === 'dir') ? '文件夹不能在这里打开' : '在这里打开'
     case 'background':
       return entries.some((entry) => entry.kind === 'dir') ? '文件夹不能在这里打开' : '在桌面上打开'
-    case 'agent-workspace':
-      return target.accept ? '加到工作区' : target.hint ?? '这里只接受文件夹'
-    case 'agent-conversation':
-      return target.accept ? '加到对话附件' : target.hint ?? '这里只接受文件'
+    case 'plugin':
+      return target.hint ?? (target.accept ? '添加到窗口' : '这里不接受此文件')
     case 'entries':
       return target.accept ? `移动到「${baseName(target.targetPath)}」` : target.hint ?? '不能放在这里'
     case 'reject':

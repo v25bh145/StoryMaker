@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { call, messageOf, sdk } from './api'
+import { JobOutputs } from './JobOutputs'
 import { SkillPicker } from './Skills'
 import { isStoryJobActive, jobSteps, useStoryJob, type StoryJob } from './useStoryJob'
 
@@ -25,9 +26,29 @@ export function NewProject() {
   const [jobId, setJobId] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [restored, setRestored] = useState(false)
+  useEffect(() => {
+    void sdk.whenReady.then(({ state }) => {
+      const saved = state as { mode?: Mode; source?: string; title?: string; kind?: string; prompt?: string; skills?: string[]; output?: string; jobId?: string } | null
+      if (saved) {
+        setMode(saved.mode ?? 'blank')
+        setSource(saved.source ?? '')
+        setTitle(saved.title ?? '')
+        setKind(saved.kind ?? 'novel')
+        setPrompt(saved.prompt ?? '')
+        setSkills(saved.skills ?? [])
+        setOutput(saved.output ?? '')
+        setJobId(saved.jobId ?? '')
+      }
+      setRestored(true)
+    })
+  }, [])
+  useEffect(() => {
+    if (restored) sdk.saveState({ mode, source, title, kind, prompt, skills, output, jobId })
+  }, [restored, mode, source, title, kind, prompt, skills, output, jobId])
   const { job, error: pollError, retry } = useStoryJob(jobId)
   const running = Boolean(jobId && isStoryJobActive(job))
-  const disabled = submitting || running
+  const disabled = !restored || submitting || running
   const pickSource = async () => {
     try {
       const selected = modes.find((entry) => entry.id === mode)!
@@ -71,7 +92,7 @@ export function NewProject() {
         {(mode === 'blank' || mode === 'text') && <label className="field"><span>体裁</span><select disabled={disabled} value={kind} onChange={(event) => setKind(event.target.value)}>{kinds.map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>}
         {(mode === 'blank' || mode === 'video') && <label className="field"><span>{mode === 'blank' ? '故事标题' : '草稿标题（可选）'}</span><input disabled={disabled} value={title} onChange={(event) => setTitle(event.target.value)} /></label>}
         {mode === 'template' && <>
-          <label className="field"><span>创作要求</span><textarea rows={4} disabled={disabled} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
+          <label className="field"><span>创作要求</span><textarea rows={4} maxLength={12000} disabled={disabled} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
           <SkillPicker value={skills} onChange={setSkills} disabled={disabled} />
         </>}
         <div className="project-file"><button disabled={disabled} onClick={() => void pickOutput()}>保存位置…</button><span title={output}>{output || '选择一个新的数据库文件'}</span></div>
@@ -81,6 +102,7 @@ export function NewProject() {
           {running && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>取消任务</button>}
           <span role="status">{status}</span>
         </div>
+        <JobOutputs paths={job?.outputs} />
         {running && <progress {...jobSteps(job)} aria-label="创建故事库进度" />}
         {(error || pollError) && <div className="error-text">{error || pollError}{pollError && <button onClick={retry}>重试查询</button>}</div>}
       </section>

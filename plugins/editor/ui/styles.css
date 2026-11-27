@@ -1,9 +1,9 @@
 :root {
-  color-scheme: light;
-  --ink: #232a38;
-  --muted: #7b8496;
-  --line: #e6e9f0;
-  --accent: #3a6df0;
+  color-scheme: light dark;
+  --ink: light-dark(#232a38, #ced4e1);
+  --muted: light-dark(#7b8496, #b1b8c5);
+  --line: light-dark(#e6e9f0, #39445e);
+  --accent: light-dark(#3a6df0, #7d9df2);
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
   font-size: 12.5px;
@@ -22,7 +22,7 @@ body,
 }
 
 body {
-  background: #fff;
+  background: light-dark(#fff, #202835);
   color: var(--ink);
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -41,7 +41,7 @@ body {
   gap: 12px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
-  background: #fbfcfe;
+  background: light-dark(#fbfcfe, #202835);
   flex: none;
   min-height: 38px;
 }
@@ -88,8 +88,8 @@ body {
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
-  color: #9aa3b4;
+  background: light-dark(#fff, #202835);
+  color: light-dark(#9aa3b4, #a6aebd);
   font-size: 12px;
   cursor: default;
 }
@@ -111,18 +111,18 @@ body {
   justify-content: space-between;
   gap: 10px;
   padding: 5px 10px;
-  background: #fff6e6;
-  border-bottom: 1px solid #f2dfba;
-  color: #8a5a12;
+  background: light-dark(#fff6e6, #40331b);
+  border-bottom: 1px solid light-dark(#f2dfba, #725c31);
+  color: light-dark(#8a5a12, #f4d5a7);
   font-size: 11.5px;
   flex: none;
 }
 
 .external-banner button {
-  border: 1px solid #e3c68d;
+  border: 1px solid light-dark(#e3c68d, #7e6636);
   border-radius: 5px;
-  background: #fff;
-  color: #8a5a12;
+  background: light-dark(#fff, #202835);
+  color: light-dark(#8a5a12, #f4d5a7);
   font-size: 11px;
   padding: 2px 8px;
   cursor: default;
@@ -149,13 +149,13 @@ body {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: #fff;
+  background: light-dark(#fff, #202835);
   color: var(--muted);
   font-size: 12px;
 }
 
 .editor-error {
-  color: #b0484d;
+  color: light-dark(#b0484d, #daa4a7);
 }
 
 .editor-error pre {
@@ -172,7 +172,7 @@ body {
   height: 23px;
   padding: 0 10px;
   border-top: 1px solid var(--line);
-  background: #fbfcfe;
+  background: light-dark(#fbfcfe, #202835);
   color: var(--muted);
   font-size: 10.5px;
   flex: none;

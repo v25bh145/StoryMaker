@@ -5,9 +5,6 @@ import { RELATION_LABELS } from '../detail/Related'
 import type { GraphEdge, GraphNode, GraphPayload } from './model'
 import type { Column } from '../detail/Related'
 
-interface DeleteBlocker { table: string; column: string; count: number; notNull?: boolean; sample?: Array<Record<string, unknown>> }
-interface DeletePlan { counts?: { cascade?: number; blockers?: number; softRefs?: number }; blockers?: DeleteBlocker[]; softRefs?: Array<{ table: string; column: string; default: unknown; count: number }> }
-
 interface EdgeColumn { name: string; primaryKey?: boolean; readonly?: boolean; enum?: string[]; type?: string }
 interface EdgeEditState { table: string; pk: Record<string, unknown>; columns: EdgeColumn[]; original: Record<string, unknown>; values: Record<string, unknown> }
 interface LinkDefinition {
@@ -38,6 +35,29 @@ const LINKS: LinkDefinition[] = [
   { left: 'relation', right: 'beat', label: '关系事件', table: 'T2_9_relation_beat', columns: ['relation_id', 'beat_id'], options: ['start', 'changed', 'end'] },
   { left: 'alias', right: 'beat', label: '称谓事件', table: 'T2_10_alias_beat', columns: ['alias_id', 'beat_id'], options: ['start', 'end'] },
 ]
+const REMOVABLE_FIELDS: Record<string, { table: string; field: string; owner: 'source' | 'target'; empty?: number }> = {
+  fact_entity: { table: 'T2_5_fact', field: 'about_entity_id', owner: 'source' },
+  fact_reveal: { table: 'T2_5_fact', field: 'reader_reveal_beat_id', owner: 'source', empty: -1 },
+  beat_timeline: { table: 'T2_1_beat', field: 'timeline_id', owner: 'target' },
+  beat_location: { table: 'T2_1_beat', field: 'location_entity_id', owner: 'target' },
+  beat_pov: { table: 'T2_1_beat', field: 'pov_entity_id', owner: 'target' },
+  scene_location: { table: 'T3_2_scene', field: 'location_entity_id', owner: 'target' },
+  scene_pov: { table: 'T3_2_scene', field: 'pov_entity_id', owner: 'target' },
+  faction_leader: { table: 'T1_6_faction_profile', field: 'leader_entity_id', owner: 'source' },
+  faction_territory: { table: 'T1_6_faction_profile', field: 'territory_entity_id', owner: 'source' },
+  location_parent: { table: 'T1_5_location_profile', field: 'parent_id', owner: 'source' },
+  draft_parent: { table: 'T3_5_draft', field: 'parent_draft_id', owner: 'source' },
+}
+
+function edgeRecord(edge: GraphEdge) {
+  if (edge.type === 'entity_relation' || edge.type === 'entity_alias') {
+    const endpoint = [edge.source, edge.target].find((id) => id.startsWith(edge.type === 'entity_relation' ? 'relation:' : 'alias:'))
+    if (endpoint) return { table: edge.type === 'entity_relation' ? 'T1_7_relation' : 'T1_3_alias', pk: { id: Number(endpoint.split(':')[1]) } }
+  }
+  if (edge.attrs?.table && edge.attrs?.pk) return { table: String(edge.attrs.table), pk: edge.attrs.pk as Record<string, unknown> }
+  return null
+}
+
 const EVENT_LABEL: Record<string, string> = { start: '开始', changed: '变化', end: '结束', planted: '埋设', emphasized: '强化', paid: '回收', subverted: '反转' }
 interface ConnectDialog {
   source: GraphNode; target: GraphNode
@@ -69,7 +89,6 @@ export function useGraphActions(dbPath: string, data: GraphPayload | null, onCha
   const [choices, setChoices] = useState<Record<string, { mode: 'source' | 'target' | 'custom'; value: string }>>({})
   const [working, setWorking] = useState(false)
   const [dialogError, setDialogError] = useState('')
-  const [deleteDialog, setDeleteDialog] = useState<{ node: GraphNode; plan: DeletePlan; actions: Record<string, { action: string; value: string }> } | null>(null)
 
   const createConnection = async (source: GraphNode, target: GraphNode, preferReveal = false) => {
     if (source.type === 'beat' && target.type === 'fact') [source, target] = [target, source]
@@ -190,41 +209,11 @@ export function useGraphActions(dbPath: string, data: GraphPayload | null, onCha
     } finally { setWorking(false) }
   }
 
-  const deleteNode = async (node: GraphNode) => {
-    if (!dbPath) return
-    const [type, rawId] = node.id.split(':')
-    const id = Number(rawId)
-    try {
-      const plan = await call<DeletePlan>('story.deletePlan', { path: dbPath, type, id }, 20_000)
-      const blockers = plan.blockers ?? []
-      const actions = Object.fromEntries(blockers.map((item) => [`${item.table}.${item.column}`, { action: item.notNull ? 'delete' : 'null', value: '' }]))
-      setDeleteDialog({ node, plan, actions })
-    } catch (cause) {
-      setError(`${codeOf(cause)}：${messageOf(cause)}`)
-    }
-  }
-
-  const confirmDelete = async () => {
-    if (!deleteDialog || !dbPath) return
-    const [type, rawId] = deleteDialog.node.id.split(':')
-    const actions = Object.entries(deleteDialog.actions).map(([key, value]) => {
-      const [table, column] = key.split('.')
-      return { table, column, action: value.action, ...(value.action === 'reassign' ? { value: value.value } : {}) }
-    })
-    try {
-      await call('story.deleteRecord', { path: dbPath, type, id: Number(rawId), body: { actions } }, 30_000)
-      setDeleteDialog(null)
-      onChange()
-    } catch (cause) {
-      setError(`${codeOf(cause)}：${messageOf(cause)}`)
-    }
-  }
-
   const openEdgeEdit = async () => {
     if (!selectedEdge || !dbPath) return
-    const table = selectedEdge.attrs?.table
-    const pk = selectedEdge.attrs?.pk
-    if (!table || !pk) return
+    const backing = edgeRecord(selectedEdge)
+    if (!backing) return
+    const { table, pk } = backing
     try {
       const filters = Object.entries(pk as Record<string, unknown>).map(([column, value]) => ({ column, op: 'eq', value }))
       const result = await call<{ columns: EdgeColumn[]; rows: Record<string, unknown>[] }>('story.rows', { path: dbPath, table, filters, limit: 1 }, 20_000)
@@ -262,27 +251,42 @@ export function useGraphActions(dbPath: string, data: GraphPayload | null, onCha
   }
 
   const deleteEdge = async () => {
-    if (!selectedEdge || !dbPath) return
-    const table = selectedEdge.attrs?.table
-    const pk = selectedEdge.attrs?.pk
-    if (!table || !pk) {
-      setError('这条边由节点字段派生，请到端点详情里修改。')
-      return
-    }
-    const entries = Object.entries(pk as Record<string, unknown>)
-    const query = entries.length === 1 ? String(entries[0]![1]) : entries.map(([key, value]) => `${key}=${String(value)}`).join(',')
+    if (!selectedEdge || !dbPath || working) return
+    const field = REMOVABLE_FIELDS[selectedEdge.type]
+    const backing = edgeRecord(selectedEdge)
+    if (!field && !backing) return
+    const endpointLabel = (id: string) => data?.nodes.find((node) => node.id === id)?.label ?? id
+    const message = `删除「${endpointLabel(selectedEdge.source)}」与「${endpointLabel(selectedEdge.target)}」之间的关联？`
+    setWorking(true)
     try {
-      const plan = await call<{ counts?: { cascade?: number; blockers?: number } }>('story.tableDeletePlan', { path: dbPath, table, pk: query }, 20_000)
-      const choice = await sdk.confirm({ title: '删除关系行', message: `删除 ${String(table)} 这一行？`, detail: `级联 ${plan.counts?.cascade ?? 0} 行；阻塞引用 ${plan.counts?.blockers ?? 0} 行。`, buttons: ['取消', '删除'], cancelId: 0, defaultId: 0 })
-      if (choice !== 1) return
-      await call('story.deleteTableRow', { path: dbPath, table, pk: query, body: { actions: [] } }, 30_000)
+      if (field) {
+        const owner = selectedEdge[field.owner]
+        const related = field.owner === 'source' ? selectedEdge.target : selectedEdge.source
+        const id = Number(owner.split(':')[1])
+        const pk = field.table.endsWith('_profile') ? { entity_id: id } : { id }
+        const choice = await sdk.confirm({ title: '删除连线', message, buttons: ['取消', '删除'], cancelId: 0, defaultId: 0 })
+        if (choice !== 1) return
+        await call('story.mutateRows', { path: dbPath, table: field.table, body: { updates: [{
+          pk, base: { [field.field]: Number(related.split(':')[1]) }, values: { [field.field]: field.empty ?? null },
+        }] } }, 20_000)
+      } else if (backing) {
+        const { table, pk } = backing
+        const entries = Object.entries(pk)
+        const query = entries.length === 1 ? String(entries[0][1]) : entries.map(([key, value]) => `${key}=${String(value)}`).join(',')
+        const plan = await call<{ revision?: string; counts?: { cascade?: number; blockers?: number } }>('story.tableDeletePlan', { path: dbPath, table, pk: query }, 20_000)
+        const choice = await sdk.confirm({
+          title: '删除关系', message,
+          detail: `关系记录将被删除，并级联删除 ${plan.counts?.cascade ?? 0} 项关联。`,
+          buttons: ['取消', '删除'], cancelId: 0, defaultId: 0,
+        })
+        if (choice !== 1) return
+        await call('story.deleteTableRow', { path: dbPath, table, pk: query, body: { actions: [], revision: plan.revision } }, 30_000)
+      }
       setSelectedEdge(null)
       onChange()
-    } catch (cause) {
-      setError(`${codeOf(cause)}：${messageOf(cause)}`)
-    }
+    } catch (cause) { setError(messageOf(cause)) }
+    finally { setWorking(false) }
   }
-
 
   const dialogs = <>
       {drop && <div className="graph-modal" role="dialog" aria-label={merge ? '核对合并' : '选择节点操作'}>
@@ -329,14 +333,16 @@ export function useGraphActions(dbPath: string, data: GraphPayload | null, onCha
         const source = data?.nodes.find((node) => node.id === selectedEdge.source)
         const target = data?.nodes.find((node) => node.id === selectedEdge.target)
         const attrs = selectedEdge.attrs ?? {}
-        const table = attrs.table ? String(attrs.table) : ''
+        const table = REMOVABLE_FIELDS[selectedEdge.type] ? '' : edgeRecord(selectedEdge)?.table
         return (
           <aside className="graph-modal" role="dialog" aria-label="连线详情">
             <div className="graph-modal-card"><header><b>{selectedEdge.type}</b><button onClick={() => setSelectedEdge(null)}>关闭</button></header>
             <p>{source?.label ?? selectedEdge.source} → {target?.label ?? selectedEdge.target}</p>
             {selectedEdge.label && <p className="muted">标签：{selectedEdge.label}</p>}
             {Object.entries(attrs).filter(([key]) => key !== 'table' && key !== 'pk').map(([key, value]) => <p key={key}><code>{key}</code> {String(value)}</p>)}
-            {table ? <><p className="muted">表：{table}</p><button onClick={() => void openEdgeEdit()}>编辑关系</button><button className="danger" onClick={() => void deleteEdge()}>删除这条关系</button></> : <p className="muted">由节点字段派生，请到端点详情修改。</p>}
+            {table && <button onClick={() => void openEdgeEdit()}>编辑关系</button>}
+            {(table || REMOVABLE_FIELDS[selectedEdge.type]) ? <button className="danger" disabled={working} onClick={() => void deleteEdge()}>删除这条关系</button>
+              : <p className="muted">这条连线是节点的必填引用，可在节点详情更换所属记录。</p>}
           </div></aside>
         )
       })()}
@@ -399,34 +405,7 @@ export function useGraphActions(dbPath: string, data: GraphPayload | null, onCha
           </div>
         </div>
       )}
-      {deleteDialog && (
-        <div className="graph-modal" role="dialog" aria-label="删除确认">
-          <div className="graph-modal-card">
-            <h2>删除「{deleteDialog.node.label}」</h2>
-            <p className="muted">级联删除 {deleteDialog.plan.counts?.cascade ?? 0} 行；软引用 {deleteDialog.plan.counts?.softRefs ?? 0} 行会按默认值重置。</p>
-            {deleteDialog.plan.blockers?.map((blocker) => {
-              const key = `${blocker.table}.${blocker.column}`
-              const choice = deleteDialog.actions[key]
-              return (
-                <div className="delete-blocker" key={key}>
-                  <code>{key}</code>
-                  <span>{blocker.count} 行引用</span>
-                  <select value={choice?.action ?? 'null'} onChange={(event) => setDeleteDialog((previous) => previous ? { ...previous, actions: { ...previous.actions, [key]: { ...previous.actions[key]!, action: event.target.value } } } : previous)}>
-                    <option value="delete">一并删除</option>
-                    {!blocker.notNull && <option value="null">置空</option>}
-                    <option value="reassign">改挂到…</option>
-                  </select>
-                  {choice?.action === 'reassign' && <input value={choice.value} placeholder="目标主键 id" onChange={(event) => setDeleteDialog((previous) => previous ? { ...previous, actions: { ...previous.actions, [key]: { ...previous.actions[key]!, value: event.target.value } } } : previous)} />}
-                </div>
-              )
-            })}
-            <div className="graph-modal-actions">
-              <button onClick={() => setDeleteDialog(null)}>取消</button>
-              <button className="danger" onClick={() => void confirmDelete()}>确认删除</button>
-            </div>
-          </div>
-        </div>
-      )}
+
   </>
-  return { dropNode, deleteNode, inspectEdge: setSelectedEdge, dialogs }
+  return { dropNode, inspectEdge: setSelectedEdge, dialogs }
 }

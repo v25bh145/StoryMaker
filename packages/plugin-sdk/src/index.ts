@@ -1,5 +1,5 @@
 import { USER_INTERACTION_TIMEOUT_MS } from '@storymaker/manifest'
-import type { Address, BootstrapPayload, BusError, Envelope } from '@storymaker/manifest'
+import type { Address, BootstrapPayload, BusError, Envelope, ThemeSource } from '@storymaker/manifest'
 
 export { USER_INTERACTION_TIMEOUT_MS }
 
@@ -10,12 +10,14 @@ export interface WindowInit {
   state: unknown
   context: Record<string, unknown>
   focused: boolean
+  theme?: ThemeSource
 }
 
 export type HostToWindowMessage =
   | { type: 'sm:init'; init: WindowInit }
   | { type: 'sm:bus'; envelope: Envelope }
   | { type: 'sm:focus'; focused: boolean }
+  | { type: 'sm:theme'; theme: ThemeSource }
 
 export type WindowToHostMessage =
   | { type: 'sm:ready'; windowId: string; nonce: string }
@@ -54,11 +56,12 @@ export interface DropHitQuery {
  * 插件对命中的回答。
  *
  * `zone` 是投放区的形状，不是具体动作：`entries` 表示「指针落在这棵树的某个
- * 文件夹上」，`agent-*` 表示「整个窗口都收」。答不上来时返回 null，shell 会
+ * 文件夹上」，`plugin` 表示插件自行接收。答不上来时返回 null，shell 会
  * 把它当成死区。
  */
 export interface DropHitReply {
-  zone: 'entries' | 'agent-workspace' | 'agent-conversation'
+  zone: 'entries' | 'plugin'
+  targetId?: string
   /** zone 为 entries 时必填：松手会把东西放进这个目录。 */
   targetPath?: string
   /** 这里收不收；false 时 shell 只显示 hint，不执行。 */
@@ -212,7 +215,12 @@ export class WindowBridge {
   }
 
   #onHostMessage(message: HostToWindowMessage): void {
+    if (message.type === 'sm:theme') {
+      document.documentElement.style.colorScheme = message.theme === 'system' ? '' : message.theme
+      return
+    }
     if (message.type === 'sm:init') {
+      document.documentElement.style.colorScheme = message.init.theme === 'system' ? '' : message.init.theme ?? ''
       this.#init = message.init
       this.#initResolve(message.init)
       this.#announceReady()
@@ -507,7 +515,7 @@ export class WindowBridge {
   /**
    * shell 要把这批文件放进来了。
    *
-   * 只有 zone 是 agent-* 的窗口会收到它；树形窗口走的是 folder.move.plan。
+   * 插件自定义区域使用 window.drop.accept。
    */
   onDropOpen(
     handler: (payload: { entries: DragEntry[]; groupId?: string; geometry?: { x: number; y: number } }) => void,
@@ -530,19 +538,20 @@ export class WindowBridge {
   }
 
   /**
-   * shell 要把这批文件交给本窗口（agent 的工作区/对话）。
+   * shell 要把这批文件交给本窗口的自定义区域。
    *
    * 返回 `{ok:false, reason}` 时 shell 会把它当成一次被拒绝的投放，给用户看
    * reason。
    */
   onDropAccept(
-    handler: (payload: { entries: DragEntry[]; external: boolean }) => { ok: boolean; reason?: string },
+    handler: (payload: { entries: DragEntry[]; external: boolean; targetId?: string }) => { ok: boolean; reason?: string },
   ): () => void {
     return this.onRequest('window.drop.accept', (payload) => {
-      const input = (payload ?? {}) as { entries?: DragEntry[]; external?: boolean }
+      const input = (payload ?? {}) as { entries?: DragEntry[]; external?: boolean; targetId?: string }
       return handler({
         entries: Array.isArray(input.entries) ? input.entries : [],
         external: input.external === true,
+        targetId: input.targetId,
       })
     })
   }

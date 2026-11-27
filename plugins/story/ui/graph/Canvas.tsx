@@ -117,6 +117,10 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
       draw()
     })
     observer.observe(target)
+    const theme = window.matchMedia('(prefers-color-scheme: dark)')
+    theme.addEventListener('change', draw)
+    const themeOverride = new MutationObserver(draw)
+    themeOverride.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
       scale(Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.04 : 0.0015)), event.offsetX, event.offsetY)
@@ -124,6 +128,8 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
     target.addEventListener('wheel', wheel, { passive: false })
     return () => {
       observer.disconnect()
+      theme.removeEventListener('change', draw)
+      themeOverride.disconnect()
       target.removeEventListener('wheel', wheel)
       cancelAnimationFrame(frame.current)
       view.destroy()

@@ -353,7 +353,7 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
 
     await frame.locator('.story-sidebar nav button', { hasText: '拍' }).click()
     await expect(frame.locator('.story-table tbody tr')).toHaveCount(20, { timeout: 20_000 })
-    await expect(frame.locator('.spark').first()).toBeVisible()
+    await expect(frame.locator('.beat-trend').first()).toBeVisible()
     const focusGraph = () => sm.command(`window.focus-tab:${group!.tabs.find((tab) => tab.typeId === 'story-graph')!.id}`)
     await frame.locator('.story-table tbody tr .record-title').first().click()
     await expect(frame.getByRole('heading', { name: '从摘要整理拍' })).toBeVisible()
@@ -385,7 +385,7 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await expect(frame.locator('.beat-track .track-clip').first()).toBeVisible()
     const inspector = (await frame.locator('.track-selection').boundingBox())!
     const dock = (await frame.getByRole('region', { name: '编排时间轨' }).boundingBox())!
-    expect(dock.y).toBeGreaterThan(inspector.y)
+    expect(dock.y).toBeLessThan(inspector.y)
     const clip = frame.locator('.shot-track .track-clip').first()
     await clip.click()
     await expect(clip).toHaveAttribute('aria-pressed', 'true')
@@ -411,7 +411,7 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await expect(frame.locator('.review-panel, .browser, .rows').first()).toBeVisible({ timeout: 20_000 })
 
     await frame.locator('.story-sidebar nav button', { hasText: '任务' }).click()
-    await expect(frame.locator('.task-form')).toBeVisible()
+    await expect(frame.locator('.task-form:visible')).toBeVisible()
   } finally {
     await sm.dispose()
   }
@@ -923,6 +923,9 @@ test('图谱：搜索选中后 Delete 删除节点', async () => {
     await frame!.locator('.graph-canvas').focus()
     await frame!.locator('.graph-canvas').press('Delete')
     await expect(frame!.locator('.graph-modal')).toBeVisible({ timeout: 10_000 })
+    for (const blocker of await frame!.locator('.graph-modal .delete-blocker select').all()) {
+      await blocker.selectOption(await blocker.locator('option[value="null"]').count() ? 'null' : 'delete')
+    }
     await frame!.locator('.graph-modal button.danger', { hasText: '确认删除' }).click()
     await expect.poll(async () => {
       const rows = await sm.request<{ rows: Array<Record<string, unknown>> }>('plugin:story', 'story.rows', { path: db, table: 'T1_2_entity', limit: 100 })
@@ -1275,7 +1278,9 @@ test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', as
     await create('episode', '章节', 'title')
     await expect(frame.getByLabel('轨道章节').locator('option:checked')).toHaveText(/轨道章节/)
     await create('scene', '场景', 'slugline')
-    await frame.locator('.scene-track .track-clip').first().click()
+    await expect(frame.getByText('本章场景暂无镜头')).toBeVisible()
+    await expect(frame.getByLabel('时间标尺')).toHaveCount(0)
+    await frame.locator('.track-scenes').getByRole('button', { name: '轨道场景' }).click()
     await create('shot', '镜头')
     await frame.locator('.scene-track .track-clip').first().click()
     await create('beat', '拍', 'title')

@@ -19,6 +19,7 @@ interface Job {
   finishedAt?: string
   error?: string | { code?: string; message?: string } | null
   result?: unknown
+  outputs?: string[]
   args?: unknown
   warnings?: unknown[]
   usage?: TokenUsage | null
@@ -101,7 +102,7 @@ function jsonText(value: unknown): string {
   }
 }
 
-export function App(): React.ReactElement {
+function TasksApp(): React.ReactElement {
   const [jobs, setJobs] = useState<Job[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
@@ -115,8 +116,15 @@ export function App(): React.ReactElement {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [notify, setNotify] = useState(true)
   const noticeTimer = useRef<number | undefined>(undefined)
+  const search = useRef<HTMLInputElement>(null)
+  useEffect(() => sdk.onRequest('window.command', (payload) => {
+    if ((payload as { commandId: string }).commandId === 'tasks.search') {
+      search.current?.focus()
+      search.current?.select()
+    }
+    return { ok: true }
+  }), [])
   const loadSeq = useRef(0)
   const detailSeq = useRef(0)
 
@@ -177,9 +185,6 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     void sdk.request('plugin:tasks', 'tasks.seen').catch(() => undefined)
-    void sdk.request<{ notify: boolean }>('plugin:tasks', 'tasks.settings.get')
-      .then((result) => setNotify(result.notify !== false))
-      .catch(() => undefined)
     void load()
     const timer = window.setInterval(() => void load(), 3000)
     const offChanged = sdk.onEvent('tasks.changed', () => void load())
@@ -224,15 +229,12 @@ export function App(): React.ReactElement {
     }
   }
 
-  const toggleNotify = async () => {
-    const next = !notify
-    setNotify(next)
+  const generate = async (job?: Job) => {
     try {
-      await sdk.request('plugin:tasks', 'tasks.settings.set', { notify: next })
-    } catch (cause) {
-      setNotify(!next)
-      flash(`设置失败：${cause instanceof Error ? cause.message : String(cause)}`)
-    }
+      await sdk.request('plugin:story', 'story.openGraph', {
+        generation: true, ...(job ? { dbPath: job.dbPath, jobId: job.id } : { pickDb: true }),
+      }, { timeoutMs: 300_000 })
+    } catch (cause) { flash(`打开失败：${(cause as Error).message}`) }
   }
 
   const copyLogs = async () => {
@@ -252,14 +254,15 @@ export function App(): React.ReactElement {
           <h1>任务管理</h1>
           <p>{running > 0 ? `${running} 个任务进行中` : '后台任务会在这里汇总'}</p>
         </div>
-        <label className="notify-toggle">
-          <input type="checkbox" checked={notify} onChange={() => void toggleNotify()} />
-          完成通知
-        </label>
+        <div className="detail-actions">
+          <button onClick={() => void generate()}>由提示词生成…</button>
+          <button onClick={() => void sdk.request('main', 'settings.open', { section: 'tasks-settings' }).catch((cause) => flash(cause.message))}>设置</button>
+        </div>
       </header>
 
       <div className="tasks-toolbar">
         <input
+          ref={search}
           value={q}
           placeholder="搜索任务、库或错误"
           onChange={(event) => setQ(event.target.value)}
@@ -347,6 +350,7 @@ export function App(): React.ReactElement {
                 <span className={`pill ${stateOf(current)}`}>{STATE_LABEL[stateOf(current)] || current.state}</span>
               </div>
               <div className="detail-actions">
+                {current.kind === 'story_generate' && current.state === 'succeeded' && <button onClick={() => void generate(current)}>审阅生成内容</button>}
                 <button
                   className="danger"
                   disabled={busy || !['queued', 'running'].includes(stateOf(current))}
@@ -364,6 +368,12 @@ export function App(): React.ReactElement {
                   {usage?.prompt_tokens != null && <small> · 输入 {tokens.format(usage.prompt_tokens)}</small>}
                   {usage?.completion_tokens != null && <small> · 输出 {tokens.format(usage.completion_tokens)}</small>}</dd>
               </dl>
+              {Boolean((detail?.outputs ?? current.outputs)?.length) && <section aria-label="输出文件" className="task-outputs">
+                <h3>输出文件</h3>
+                <ul>{(detail?.outputs ?? current.outputs)?.map((path) => <li key={path}>
+                  <code>{path}</code><button onClick={() => void sdk.request('main', 'fs.reveal', { path }).catch((cause) => flash(cause.message))}>在文件夹显示</button>
+                </li>)}</ul>
+              </section>}
               {selectedError && <pre className="error-box">{errorText(selectedError)}</pre>}
               <details>
                 <summary>参数</summary>
@@ -390,4 +400,34 @@ export function App(): React.ReactElement {
       {notice && <div className="toast">{notice}</div>}
     </div>
   )
+}
+
+
+function TaskSettings() {
+  const [notify, setNotify] = useState<boolean>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    void sdk.request<{ notify: boolean }>('plugin:tasks', 'tasks.settings.get')
+      .then((result) => setNotify(result.notify)).catch((cause) => setError(cause.message))
+  }, [])
+  const save = async (value: boolean) => {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await sdk.request<{ notify: boolean }>('plugin:tasks', 'tasks.settings.set', { notify: value })
+      setNotify(result.notify)
+    } catch (cause) { setError((cause as Error).message) }
+    finally { setBusy(false) }
+  }
+  return <main className="task-settings">
+    <h1>任务通知</h1>
+    <label className="notify-toggle"><input type="checkbox" checked={notify ?? false} disabled={busy || notify === undefined}
+      onChange={(event) => void save(event.target.checked)} />任务结束时显示通知</label>
+    {error && <p role="alert">{error}</p>}
+  </main>
+}
+
+export function App() {
+  return sdk.typeId === 'tasks-settings' ? <TaskSettings /> : <TasksApp />
 }

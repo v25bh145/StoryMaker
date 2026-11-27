@@ -1,3 +1,4 @@
+import { useDeleteRecord } from '../DeleteRecord'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { call, messageOf } from '../api'
 import { GRAPH_FIELDS, nodeLabel, NODE_TYPES } from '../copy'
@@ -56,6 +57,8 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
     catch { return [] }
   })
   const actions = useGraphActions(dbPath, data, onChange, setError)
+  const removal = useDeleteRecord(dbPath, onChange, setError)
+  const deleteNode = (node: GraphNode) => void removal.open({ type: node.type, id: Number(node.id.split(':')[1]), label: node.label })
 
   const layout = useMemo(() => {
     const nodes = data?.nodes ?? EMPTY_NODES
@@ -219,7 +222,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
             </> } : undefined}
             onSelect={(node) => setSelected(node?.id ?? null)}
             onDrop={actions.dropNode}
-            onOpen={open} onDelete={() => { if (selectedNode && !center) void actions.deleteNode(selectedNode) }}
+            onOpen={open} onDelete={() => { if (selectedNode && !center) deleteNode(selectedNode) }}
             onMenu={(event, node, edge) => setMenu({ x: Math.min(event.clientX, window.innerWidth - 165), y: Math.min(event.clientY, window.innerHeight - 142), node, edge })}
           />
           {data && !searching && visible.nodes.length === 0 && <p className="graph-stage-message graph-empty">{layout.nodes.length ? '没有匹配的节点' : '这个库里还没有可显示的节点'}</p>}
@@ -242,12 +245,13 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           {menu.node.id !== center && <button onClick={() => open(menu.node!)}>打开详情</button>}
           <button onClick={() => locate(menu.node!.id)}>居中查看</button>
           <button onClick={() => void navigator.clipboard.writeText(menu.node!.label).catch(() => undefined)}>复制标题</button>
-          {!center && <button className="danger" onClick={() => void actions.deleteNode(menu.node!)}>删除节点</button>}
+          {!center && <button className="danger" onClick={() => deleteNode(menu.node!)}>删除节点</button>}
         </>}
         {!menu.node && menu.edge && <button onClick={() => actions.inspectEdge(menu.edge)}>查看连线</button>}
         {!menu.node && !menu.edge && <button onClick={() => { setTypes([]); setFilters({}); setQuery(''); setResults(null) }}>清除筛选与搜索</button>}
       </div>}
       {actions.dialogs}
+      {removal.dialog}
     </div>
   )
 }

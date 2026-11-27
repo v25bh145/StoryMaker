@@ -155,8 +155,6 @@ importers:
         specifier: workspace:*
         version: link:../manifest
 
-  plugins/agent: {}
-
   plugins/editor: {}
 
   plugins/folder: {}

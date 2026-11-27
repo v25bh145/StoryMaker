@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from './api'
 
+interface ModelForm { baseUrl: string; model: string; key: string; clearKey?: boolean }
+interface ModelSettings { baseUrl: string; model: string; hasKey: boolean }
+const emptyModel = { baseUrl: '', model: '', key: '' }
+
 export function SettingsApp() {
-  const [values, setValues] = useState({ deepseekKey: '', glmKey: '', pythonPath: '', maxWorkers: 2 })
-  const [flags, setFlags] = useState({ hasDeepseekKey: false, hasGlmKey: false })
+  const [values, setValues] = useState({ llm: emptyModel as ModelForm, vlm: emptyModel as ModelForm, pythonPath: '', maxWorkers: 2 })
+  const [saved, setSaved] = useState<{ llm: ModelSettings; vlm: ModelSettings }>()
+  const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState<{ code: string; message: string } | null>(null)
   const [projects, setProjects] = useState<Array<{ path: string; name: string; addedAt?: number }>>([])
@@ -13,10 +18,11 @@ export function SettingsApp() {
   const load = useCallback(async () => {
     try {
       const payload = await call<{
-        settings: { pythonPath: string; maxWorkers: number; hasDeepseekKey: boolean; hasGlmKey: boolean }
+        settings: { pythonPath: string; maxWorkers: number; llm: ModelSettings; vlm: ModelSettings }
       }>('story.settings.get', undefined, 20_000)
-      setFlags({ hasDeepseekKey: payload.settings.hasDeepseekKey, hasGlmKey: payload.settings.hasGlmKey })
-      setValues((current) => ({ ...current, pythonPath: payload.settings.pythonPath, maxWorkers: payload.settings.maxWorkers }))
+      const { llm, vlm, pythonPath, maxWorkers } = payload.settings
+      setSaved({ llm, vlm })
+      setValues({ llm: { baseUrl: llm.baseUrl, model: llm.model, key: '' }, vlm: { baseUrl: vlm.baseUrl, model: vlm.model, key: '' }, pythonPath, maxWorkers })
       const list = await call<{ projects: Array<{ path: string; name: string; addedAt?: number }> }>('story.projects.list', undefined, 10_000)
       setProjects(list.projects ?? [])
       try {
@@ -91,25 +97,28 @@ export function SettingsApp() {
   const save = useCallback(async () => {
     setError(null)
     setMessage('')
+    setSaving(true)
     try {
       await call(
         'story.settings.set',
         {
           settings: {
-            ...(values.deepseekKey ? { deepseekKey: values.deepseekKey } : {}),
-            ...(values.glmKey ? { glmKey: values.glmKey } : {}),
+            ...Object.fromEntries((['llm', 'vlm'] as const).map((kind) => {
+              const { baseUrl, model, key, clearKey } = values[kind]
+              return [kind, { baseUrl, model, ...(clearKey || key ? { key: clearKey ? '' : key } : {}) }]
+            })),
             pythonPath: values.pythonPath,
             maxWorkers: values.maxWorkers,
           },
         },
         20_000,
       )
-      setValues((current) => ({ ...current, deepseekKey: '', glmKey: '' }))
       setMessage('已保存，服务会在下次使用时用新配置重启。')
       await load()
     } catch (caught) {
       setError({ code: codeOf(caught), message: messageOf(caught) })
     }
+    finally { setSaving(false) }
   }, [values, load])
 
   return (
@@ -119,24 +128,22 @@ export function SettingsApp() {
       </header>
       <main className="body">
         <div className="card">
-          <label className="field">
-            <span>DeepSeek 密钥{flags.hasDeepseekKey ? '（已配置，留空不改）' : ''}</span>
-            <input
-              type="password"
-              value={values.deepseekKey}
-              placeholder={flags.hasDeepseekKey ? '••••••' : 'sk-…'}
-              onChange={(event) => setValues({ ...values, deepseekKey: event.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>GLM 密钥{flags.hasGlmKey ? '（已配置，留空不改）' : ''}</span>
-            <input
-              type="password"
-              value={values.glmKey}
-              placeholder={flags.hasGlmKey ? '••••••' : '供视频链路使用'}
-              onChange={(event) => setValues({ ...values, glmKey: event.target.value })}
-            />
-          </label>
+          {(['llm', 'vlm'] as const).map((kind) => {
+            const value = values[kind]
+            const update = (patch: Partial<ModelForm>) => setValues((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }))
+            const hasKey = saved?.[kind].hasKey && saved[kind].baseUrl === value.baseUrl
+            return <fieldset className="model-settings" key={kind}>
+              <legend>{kind === 'llm' ? 'LLM · 文本' : 'VLM · 视觉'}</legend>
+              <label className="field"><span>API 地址</span><input value={value.baseUrl} onChange={(event) => update({ baseUrl: event.target.value, key: '' })}
+                placeholder={kind === 'llm' ? '留空使用 storyDB 默认配置' : '留空使用默认视觉接口'} /></label>
+              <label className="field"><span>模型名称</span><input value={value.model} onChange={(event) => update({ model: event.target.value })}
+                placeholder="留空使用默认模型" /></label>
+              <label className="field"><span>API 密钥{hasKey ? '（已配置）' : ''}</span><input type="password" autoComplete="off"
+                value={value.key} disabled={value.clearKey} onChange={(event) => update({ key: event.target.value })} /></label>
+              {hasKey && <label><input type="checkbox" checked={value.clearKey ?? false} onChange={(event) => update({ clearKey: event.target.checked })} /> 清除已保存密钥</label>}
+            </fieldset>
+          })}
+          <p className="muted">支持 OpenAI 兼容的 Chat Completions 接口。更换 API 地址时，请填写新地址对应的密钥。</p>
           <label className="field">
             <span>Python 路径（留空用内置运行时）</span>
             <input
@@ -157,7 +164,7 @@ export function SettingsApp() {
             />
           </label>
           <div className="row">
-            <button type="button" className="primary" onClick={() => void save()}>
+            <button type="button" className="primary" disabled={!saved || saving} onClick={() => void save()}>
               保存
             </button>
             <span className="muted">{message}</span>

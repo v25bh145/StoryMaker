@@ -171,6 +171,8 @@ export interface WorkspaceSnapshot {
 
 /* ------------------------------- manifest ------------------------------- */
 
+export type ThemeSource = 'light' | 'dark' | 'system'
+
 export type CommandTarget = 'main' | 'plugin' | 'focused-ui'
 
 export interface WindowTypeManifest {
@@ -184,6 +186,10 @@ export interface WindowTypeManifest {
    * 类型：像编辑器这种必须有 filePath 才能活的窗口，只能从别处带着参数开。
    */
   launchable?: boolean
+  /** 在统一设置窗口中呈现的独立页面。 */
+  settingsPage?: boolean
+  /** 拖动整个窗口时保持独立，不与其他窗口合并。 */
+  standalone?: boolean
   defaultSize: Size
   minSize?: Size
   /**

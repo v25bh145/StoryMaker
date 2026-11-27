@@ -3,6 +3,7 @@ import type {
   DialogConfirmOptions,
   Envelope,
   NativeMenuItem,
+  ThemeSource,
   WindowInfo,
   WorkspaceSnapshot,
 } from '@storymaker/manifest'
@@ -10,6 +11,8 @@ import type {
 /** renderer ↔ host 的 IPC 通道。 */
 export const CHANNELS = {
   bootstrap: 'host:bootstrap',
+  themeGet: 'host:settings:theme:get',
+  themeSet: 'host:settings:theme:set',
   workspaceSave: 'host:workspace:save',
   menuSet: 'host:menu:set',
   menuCommand: 'host:menu:command',
@@ -92,6 +95,8 @@ export interface QuitResponse {
 
 export interface HostApi {
   bootstrap(): Promise<BootstrapResult>
+  getTheme(): Promise<ThemeSource>
+  setTheme(theme: ThemeSource): Promise<ThemeSource>
   saveWorkspace(snapshot: WorkspaceSnapshot): Promise<{ ok: boolean; error?: string }>
   setMenu(items: NativeMenuItem[]): void
   onMenuCommand(listener: (commandId: string) => void): () => void

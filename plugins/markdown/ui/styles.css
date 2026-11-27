@@ -1,9 +1,9 @@
 :root {
-  color-scheme: light;
-  --ink: #232a38;
-  --muted: #7b8496;
-  --line: #e6e9f0;
-  --accent: #3a6df0;
+  color-scheme: light dark;
+  --ink: light-dark(#232a38, #ced4e1);
+  --muted: light-dark(#7b8496, #b1b8c5);
+  --line: light-dark(#e6e9f0, #39445e);
+  --accent: light-dark(#3a6df0, #7d9df2);
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
   font-size: 13px;
@@ -22,7 +22,7 @@ body,
 }
 
 body {
-  background: #fff;
+  background: light-dark(#fff, #202835);
   color: var(--ink);
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -40,7 +40,7 @@ body {
   gap: 10px;
   padding: 9px 14px;
   border-bottom: 1px solid var(--line);
-  background: #fbfcfe;
+  background: light-dark(#fbfcfe, #202835);
 }
 
 .md-heading {
@@ -62,7 +62,7 @@ body {
   flex: none;
   padding: 1px 7px;
   border-radius: 6px;
-  background: #eef1f6;
+  background: light-dark(#eef1f6, #202a3c);
   color: var(--muted);
   font-size: 11px;
 }
@@ -82,9 +82,9 @@ body {
 .md-source {
   flex: none;
   padding: 5px 12px;
-  border: 1px solid #d7dce6;
+  border: 1px solid light-dark(#d7dce6, #3d4961);
   border-radius: 7px;
-  background: #fff;
+  background: light-dark(#fff, #202835);
   color: var(--ink);
   font-size: 12px;
   cursor: default;
@@ -98,9 +98,9 @@ body {
 .md-image {
   flex: none;
   padding: 5px 12px;
-  border: 1px solid #d7dce6;
+  border: 1px solid light-dark(#d7dce6, #3d4961);
   border-radius: 7px;
-  background: #fff;
+  background: light-dark(#fff, #202835);
   color: var(--ink);
   font-size: 12px;
   cursor: default;
@@ -119,9 +119,9 @@ body {
 .md-save {
   flex: none;
   padding: 5px 12px;
-  border: 1px solid #d7dce6;
+  border: 1px solid light-dark(#d7dce6, #3d4961);
   border-radius: 7px;
-  background: #fff;
+  background: light-dark(#fff, #202835);
   color: var(--ink);
   font-size: 12px;
   cursor: default;
@@ -138,9 +138,9 @@ body {
 
 .md-banner {
   padding: 7px 14px;
-  border-bottom: 1px solid #f0dcc0;
-  background: #fff8ec;
-  color: #8a5a12;
+  border-bottom: 1px solid light-dark(#f0dcc0, #715631);
+  background: light-dark(#fff8ec, #3e311b);
+  color: light-dark(#8a5a12, #f4d5a7);
   font-size: 12px;
 }
 
@@ -165,7 +165,7 @@ body {
   justify-content: space-between;
   padding: 5px 14px;
   border-top: 1px solid var(--line);
-  background: #fbfcfe;
+  background: light-dark(#fbfcfe, #202835);
   color: var(--muted);
   font-size: 11.5px;
 }
@@ -221,14 +221,14 @@ body {
 .md-prose blockquote {
   margin: 0.8em 0;
   padding: 0.1em 0 0.1em 14px;
-  border-left: 3px solid #dfe4ee;
-  color: #5b6474;
+  border-left: 3px solid light-dark(#dfe4ee, #354564);
+  color: light-dark(#5b6474, #bdc3ce);
 }
 
 .md-prose code {
   padding: 1px 5px;
   border-radius: 5px;
-  background: #f1f3f8;
+  background: light-dark(#f1f3f8, #1e263c);
   font-family: 'SF Mono', 'JetBrains Mono', Menlo, monospace;
   font-size: 0.88em;
 }
@@ -237,7 +237,7 @@ body {
   margin: 0.8em 0;
   padding: 12px 14px;
   border-radius: 9px;
-  background: #f6f8fb;
+  background: light-dark(#f6f8fb, #1b283d);
   overflow: auto;
 }
 
@@ -275,7 +275,7 @@ body {
 }
 
 .md-prose th {
-  background: #f7f9fc;
+  background: light-dark(#f7f9fc, #1a283d);
   font-weight: 600;
 }
 
@@ -331,8 +331,8 @@ body {
   margin: 0;
   padding: 12px;
   border-radius: 8px;
-  background: #f7f9fc;
-  color: #a12c2c;
+  background: light-dark(#f7f9fc, #1a283d);
+  color: light-dark(#a12c2c, #e6a5a5);
   font-size: 12px;
   white-space: pre-wrap;
 }
@@ -352,9 +352,9 @@ body {
   max-height: 280px;
   overflow: auto;
   padding: 5px;
-  border: 1px solid #e2e6ef;
+  border: 1px solid light-dark(#e2e6ef, #364462);
   border-radius: 10px;
-  background: #fff;
+  background: light-dark(#fff, #202835);
   box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
 }
 
@@ -380,8 +380,8 @@ body {
 }
 
 .md-slash-item-active {
-  background: #eef3ff;
-  color: #2548a8;
+  background: light-dark(#eef3ff, #1b253e);
+  color: light-dark(#2548a8, #a1b5ea);
 }
 
 .md-slash-hint {
@@ -399,9 +399,9 @@ body {
   align-items: center;
   gap: 2px;
   padding: 4px;
-  border: 1px solid #e2e6ef;
+  border: 1px solid light-dark(#e2e6ef, #364462);
   border-radius: 9px;
-  background: #fff;
+  background: light-dark(#fff, #202835);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
 }
 
@@ -418,12 +418,12 @@ body {
 }
 
 .md-bubble button:hover {
-  background: #f1f4fa;
+  background: light-dark(#f1f4fa, #1b273e);
 }
 
 .md-bubble-active {
-  background: #eef3ff !important;
-  color: #2548a8 !important;
+  background: light-dark(#eef3ff, #1b253e) !important;
+  color: light-dark(#2548a8, #a1b5ea) !important;
 }
 
 .md-prompt-shield {
@@ -441,7 +441,7 @@ body {
   width: 340px;
   padding: 16px;
   border-radius: 12px;
-  background: #fff;
+  background: light-dark(#fff, #202835);
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.28);
 }
 
@@ -461,7 +461,7 @@ body {
 
 .md-prompt-input {
   padding: 7px 9px;
-  border: 1px solid #d7dce6;
+  border: 1px solid light-dark(#d7dce6, #3d4961);
   border-radius: 8px;
   font-family: 'SF Mono', Menlo, monospace;
   font-size: 12.5px;
@@ -481,9 +481,9 @@ body {
 
 .md-prompt-button {
   padding: 5px 12px;
-  border: 1px solid #d7dce6;
+  border: 1px solid light-dark(#d7dce6, #3d4961);
   border-radius: 7px;
-  background: #fff;
+  background: light-dark(#fff, #202835);
   font-size: 12px;
   cursor: default;
 }

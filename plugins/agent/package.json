@@ -1,7 +1,0 @@
-{
-  "name": "@storymaker/plugin-agent",
-  "version": "1.0.0",
-  "private": true,
-  "type": "commonjs",
-  "description": "内置：代理agent 窗口（把 dsh 的 ACP 会话接进 StoryMaker）"
-}

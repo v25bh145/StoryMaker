@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell, type MenuItemConstructorOptions } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -53,6 +53,10 @@ let testOpenFileCursor = 0
 let testImageCursor = 0
 
 /** 图片资源目录：插件文档里写绝对路径，渲染时再换成 asset:// 交给协议层读盘。 */
+const themeFile = () => path.join(app.getPath('userData'), 'theme.json')
+const isTheme = (value: unknown): value is 'light' | 'dark' | 'system' =>
+  value === 'light' || value === 'dark' || value === 'system'
+
 const resourceImageDir = (): string => path.join(app.getPath('userData'), 'resource', 'image')
 
 const IMAGE_MIME: Record<string, string> = {
@@ -243,6 +247,20 @@ const applyMenu = (items: NativeMenuItem[]): void => {
       mainWindow.webContents.send(CHANNELS.menuCommand, commandId)
     }
   })
+  const bindDevTools = (items: typeof template): void => {
+    for (const item of items) {
+      if (item.id === 'app.devTools') {
+        item.click = () => {
+          const contents = mainWindow?.webContents
+          if (!contents) return
+          if (contents.isDevToolsOpened()) contents.closeDevTools()
+          else contents.openDevTools({ mode: 'detach' })
+        }
+      }
+      if (item.submenu) bindDevTools(item.submenu)
+    }
+  }
+  bindDevTools(template)
   Menu.setApplicationMenu(
     template.length > 0
       ? Menu.buildFromTemplate(template as MenuItemConstructorOptions[])
@@ -456,6 +474,18 @@ const registerIpc = (): void => {
     return result.canceled ? [] : result.filePaths
   })
 
+  ipcMain.handle(CHANNELS.themeGet, () => nativeTheme.themeSource)
+  ipcMain.handle(CHANNELS.themeSet, (_event, theme: unknown) => {
+    if (!isTheme(theme)) throw new Error('未知主题')
+    const target = themeFile()
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    const temporary = `${target}.tmp`
+    fs.writeFileSync(temporary, JSON.stringify(theme))
+    fs.renameSync(temporary, target)
+    nativeTheme.themeSource = theme
+    return theme
+  })
+
   ipcMain.handle(CHANNELS.reveal, (_event, targetPath: string) => {
     shell.showItemInFolder(targetPath)
   })
@@ -530,6 +560,12 @@ const registerIpc = (): void => {
 }
 
 app.whenReady().then(async () => {
+  try {
+    const theme: unknown = JSON.parse(fs.readFileSync(themeFile(), 'utf8'))
+    if (isTheme(theme)) nativeTheme.themeSource = theme
+  } catch {
+    // 首次启动采用系统主题。
+  }
   workspaceStore = new WorkspaceStore(app.getPath('userData'))
   pluginHost = new PluginHost({
     devPluginDirs: devPluginDirs(),

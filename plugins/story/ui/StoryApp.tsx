@@ -18,7 +18,7 @@ interface StatusPayload {
   ok: boolean
   status: ServiceStatus
   python: { ok: boolean | null; version?: string; source?: string; error?: { code: string; message: string } }
-  settingsText: { deepseek: string; glm: string; python: string; maxWorkers: number }
+  settingsText: { llm: string; vlm: string; python: string; maxWorkers: number }
   debug?: { fake?: boolean }
   video?: { ffmpeg: boolean; ffprobe: boolean; keys?: { deepseek?: boolean; glm?: boolean } | null } | null
   projects: Project[]
@@ -182,7 +182,7 @@ export function StoryApp() {
   }, [])
 
   const openSettings = useCallback(() => {
-    void sdk.request('main', 'window.create', { typeId: 'story-settings' })
+    void sdk.request('main', 'settings.open', { section: 'story-settings' })
   }, [])
 
   useEffect(() => {
@@ -357,7 +357,7 @@ export function StoryApp() {
         <button type="button" onClick={() => void refresh()} disabled={busy}>
           刷新
         </button>
-        <button type="button" onClick={() => void sdk.request('main', 'window.create', { typeId: 'story-settings' })}>
+        <button type="button" onClick={() => void sdk.request('main', 'settings.open', { section: 'story-settings' })}>
           设置
         </button>
       </header>
@@ -424,7 +424,7 @@ export function StoryApp() {
           <ErrorCard
             code={serviceError.code}
             message={serviceError.message}
-            hint={'服务没起来时可以继续用对话窗口，只是这轮没有 storyDB 工具。'}
+            hint={'检查故事服务配置后重试。'}
             onRetry={() => void retry()}
           />
         </div>
@@ -468,7 +468,7 @@ export function StoryApp() {
             {projects.length === 0 ? <div className="muted pad">还没有项目。点「打开…」选一本构建好的 .db。</div> : null}
           </div>
           <div className="rail-foot muted small">
-            密钥：DS {status?.settingsText.deepseek ?? '—'} · GLM {status?.settingsText.glm ?? '—'} · 并发{' '}
+            密钥：LLM {status?.settingsText.llm ?? '—'} · VLM {status?.settingsText.vlm ?? '—'} · 并发{' '}
             {status?.settingsText.maxWorkers ?? 2} · ffmpeg {status?.video ? (status.video.ffmpeg ? '✓' : '✗') : '…'} ·
             ffprobe {status?.video ? (status.video.ffprobe ? '✓' : '✗（OpenCV 兜底）') : '…'}
           </div>

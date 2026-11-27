@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
+import { useDeleteRecord } from '../DeleteRecord'
 import { FIELD_LABELS, NODE_BY_TABLE, nodeLabel } from '../copy'
 import { GraphApp } from '../graph/App'
 import type { GraphPayload } from '../graph/model'
@@ -54,10 +55,11 @@ function initialValue(column: Column): unknown {
   return null
 }
 
-export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbeddedSave }: {
+export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbeddedSave, onEmbeddedDeleted }: {
   embedded?: DetailState
   onEmbeddedDirty?: (dirty: boolean) => void
   onEmbeddedSaved?: (id: number) => void
+  onEmbeddedDeleted?: () => void
   onEmbeddedSave?: (save: (() => Promise<boolean>) | null) => void
 } = {}): React.ReactElement {
   const [state, setState] = useState<DetailState>(embedded ?? {})
@@ -328,6 +330,10 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
   }, [filename, dirty, label, state.draft, state.type, embedded])
   const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null
 
+  const removal = useDeleteRecord(state.dbPath, () => {
+    if (embedded) onEmbeddedDeleted?.()
+    else void sdk.request('main', 'window.close', { id: sdk.windowId, force: true }).catch((cause) => setError(messageOf(cause)))
+  }, setError)
   const summaryFields = Object.fromEntries(editableColumns
     .filter((column) => !['summary', 'ordinal'].includes(column.name)
       && (state.draft ? values[column.name] != null && (values[column.name] !== initialValue(column) || column.name in (state.initial ?? {})) : values[column.name] !== original[column.name]))
@@ -344,10 +350,14 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
         </div>
         <div className="detail-actions">
           {!embedded && <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>在全图中查看</button>}
+          {state.draft && state.type === 'beat' && <button onClick={() => void call('story.openGraph', { path: state.dbPath, generation: true }).catch((cause) => setError(messageOf(cause)))}>由提示词生成</button>}
+          {!state.draft && state.type && state.id != null && <button className="danger" disabled={!record || loading || saving || jobBusy || oldSchema || removal.busy}
+            onClick={() => void removal.open({ type: state.type!, id: state.id!, label })}>删除…</button>}
           <button className="primary" onClick={() => void save()} disabled={loading || !table || saving || oldSchema || jobBusy || (!dirty && !state.draft)}>保存</button>
         </div>
       </header>
 
+      {removal.dialog}
       {error && <div className="banner error">{error}{conflict && <><button onClick={() => { setConflict(false); void load(state) }}>重新加载</button><button onClick={() => void overwrite()}>覆盖我的修改</button></>}</div>}
       {jobBusy && <div className="banner warn">这个库上有后台作业正在写入，保存已暂时禁用；作业结束后刷新即可。</div>}
       {oldSchema && <div className="banner warn">请在故事设置中升级此数据库后编辑。</div>}

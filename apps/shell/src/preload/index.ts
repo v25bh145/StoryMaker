@@ -66,6 +66,8 @@ window.addEventListener(
 
 const api: HostApi = {
   bootstrap: () => ipcRenderer.invoke(CHANNELS.bootstrap) as Promise<BootstrapResult>,
+  getTheme: () => ipcRenderer.invoke(CHANNELS.themeGet),
+  setTheme: (theme) => ipcRenderer.invoke(CHANNELS.themeSet, theme),
   saveWorkspace: (snapshot: WorkspaceSnapshot) =>
     ipcRenderer.invoke(CHANNELS.workspaceSave, snapshot) as Promise<{ ok: boolean; error?: string }>,
   setMenu: (items: NativeMenuItem[]) => ipcRenderer.send(CHANNELS.menuSet, items),

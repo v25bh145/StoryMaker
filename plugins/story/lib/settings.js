@@ -1,98 +1,112 @@
 'use strict'
 
-/**
- * 设置项的归一化与密钥卫生。
- *
- * 密钥只在「启动/重启守护进程」这一条路径上以 env 注入；日志与事件里只允许出现
- * 「已配置 / 未配置」。任何需要写日志的对象都要先过 `describe()` 或 `redact()`。
- */
-
 const DEFAULT_MAX_WORKERS = 2
-const FIELD_KEYS = ['deepseekKey', 'glmKey', 'pythonPath', 'port', 'maxWorkers']
+const MODELS = { llm: { legacyKey: 'deepseekKey', legacyEnv: 'DEEPSEEK_API_KEY' }, vlm: { legacyKey: 'glmKey', legacyEnv: 'GLM_API_KEY' } }
 
-function asString(value) {
-  return typeof value === 'string' ? value.trim() : ''
-}
+const asString = (value) => typeof value === 'string' ? value.trim() : ''
 
 function normalizeSettings(raw) {
   const input = raw && typeof raw === 'object' ? raw : {}
   const port = Number(input.port)
   const maxWorkers = Number(input.maxWorkers)
+  const models = {}
+  for (const [kind, { legacyKey }] of Object.entries(MODELS)) {
+    models[kind] = {
+      baseUrl: asString(input[kind]?.baseUrl),
+      model: asString(input[kind]?.model),
+      key: asString(input[kind]?.key ?? input[legacyKey]),
+    }
+  }
   return {
-    deepseekKey: asString(input.deepseekKey),
-    glmKey: asString(input.glmKey),
+    ...models,
     pythonPath: asString(input.pythonPath),
     port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 0,
-    maxWorkers:
-      Number.isInteger(maxWorkers) && maxWorkers > 0 && maxWorkers <= 8 ? maxWorkers : DEFAULT_MAX_WORKERS,
+    maxWorkers: Number.isInteger(maxWorkers) && maxWorkers > 0 && maxWorkers <= 8 ? maxWorkers : DEFAULT_MAX_WORKERS,
   }
 }
 
-/** 合并 patch，空字符串表示「清掉这个值」。 */
 function mergeSettings(current, patch) {
   const base = normalizeSettings(current)
   if (!patch || typeof patch !== 'object') return base
-  const next = { ...base }
-  for (const key of FIELD_KEYS) {
-    if (!(key in patch)) continue
-    const value = patch[key]
-    if (key === 'port' || key === 'maxWorkers') {
-      next[key] = Number(value)
-    } else {
-      next[key] = asString(value)
+  const next = normalizeSettings({ ...base, ...patch })
+  for (const [kind, { legacyKey }] of Object.entries(MODELS)) {
+    const model = patch[kind] ?? {}
+    const initial = base[kind]
+    const baseUrl = asString(model.baseUrl ?? initial.baseUrl).replace(/\/+$/, '')
+    if (baseUrl) {
+      let endpoint
+      try { endpoint = new URL(baseUrl) } catch { throw Object.assign(new Error('模型 API 地址格式无效'), { code: 'E_INVALID' }) }
+      if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+        throw Object.assign(new Error('请填写不含认证信息、查询参数和片段的 HTTP(S) API 地址'), { code: 'E_INVALID' })
+      }
+    }
+    next[kind] = {
+      baseUrl,
+      model: asString(model.model ?? initial.model),
+      key: asString(model.key ?? patch[legacyKey] ?? (initial.baseUrl === baseUrl ? initial.key : '')),
+    }
+    if (baseUrl && !next[kind].model) {
+      throw Object.assign(new Error('自定义 API 地址需要填写模型名称'), { code: 'E_INVALID' })
     }
   }
-  return normalizeSettings(next)
+  return next
 }
 
 function buildEnv(settings, base = process.env) {
   const env = { ...base }
   const normalized = normalizeSettings(settings)
-  if (normalized.deepseekKey) env.DEEPSEEK_API_KEY = normalized.deepseekKey
-  if (normalized.glmKey) env.GLM_API_KEY = normalized.glmKey
+  for (const [kind, { legacyEnv }] of Object.entries(MODELS)) {
+    const { key, model, baseUrl } = normalized[kind]
+    const prefix = `STORYDB_${kind.toUpperCase()}`
+    if (baseUrl) {
+      env[`${prefix}_BASE_URL`] = baseUrl
+      if (!key) delete env[`${prefix}_API_KEY`]
+    }
+    if (model) env[`${prefix}_MODEL`] = model
+    if (key) {
+      env[`${prefix}_API_KEY`] = key
+      if (!baseUrl && !env[`${prefix}_BASE_URL`]) env[legacyEnv] = key
+    }
+  }
   env.STORYDB_MAX_WORKERS = String(normalized.maxWorkers)
   return env
 }
 
-/** 只描述「配没配」，绝不回显内容。 */
-function describe(settings) {
-  const normalized = normalizeSettings(settings)
-  return {
-    deepseek: normalized.deepseekKey || process.env.DEEPSEEK_API_KEY ? '已配置' : '未配置',
-    glm: normalized.glmKey || process.env.GLM_API_KEY ? '已配置' : '未配置',
-    python: normalized.pythonPath ? '自定义' : '默认',
-    maxWorkers: normalized.maxWorkers,
-  }
-}
-
-/** 给 UI 的安全视图：密钥换成布尔。 */
 function publicView(settings) {
   const normalized = normalizeSettings(settings)
+  const env = buildEnv(normalized)
+  const models = {}
+  for (const [kind, { legacyEnv }] of Object.entries(MODELS)) {
+    const prefix = `STORYDB_${kind.toUpperCase()}`
+    const baseUrl = env[`${prefix}_BASE_URL`] || ''
+    models[kind] = {
+      baseUrl,
+      model: env[`${prefix}_MODEL`] || '',
+      hasKey: Boolean(env[`${prefix}_API_KEY`] || (!baseUrl && env[legacyEnv])),
+    }
+  }
+  return { ...models, pythonPath: normalized.pythonPath, port: normalized.port, maxWorkers: normalized.maxWorkers }
+}
+
+function describe(settings) {
+  const view = publicView(settings)
   return {
-    pythonPath: normalized.pythonPath,
-    port: normalized.port,
-    maxWorkers: normalized.maxWorkers,
-    hasDeepseekKey: Boolean(normalized.deepseekKey || process.env.DEEPSEEK_API_KEY),
-    hasGlmKey: Boolean(normalized.glmKey || process.env.GLM_API_KEY),
+    llm: view.llm.hasKey ? '已配置' : '未配置',
+    vlm: view.vlm.hasKey ? '已配置' : '未配置',
+    python: view.pythonPath ? '自定义' : '默认',
+    maxWorkers: view.maxWorkers,
   }
 }
 
-/** 兜底：把已知密钥从任意文本里抹掉（日志、错误消息、事件都过一遍）。 */
 function redact(text, settings) {
   const normalized = normalizeSettings(settings)
   let output = String(text ?? '')
-  for (const key of [normalized.deepseekKey, normalized.glmKey, process.env.DEEPSEEK_API_KEY, process.env.GLM_API_KEY]) {
-    if (key && key.length >= 6) output = output.split(key).join('***')
+  for (const [kind, { legacyEnv }] of Object.entries(MODELS)) {
+    for (const key of [normalized[kind].key, process.env[legacyEnv], process.env[`STORYDB_${kind.toUpperCase()}_API_KEY`]]) {
+      if (key && key.length >= 6) output = output.split(key).join('***')
+    }
   }
   return output
 }
 
-module.exports = {
-  DEFAULT_MAX_WORKERS,
-  normalizeSettings,
-  mergeSettings,
-  buildEnv,
-  describe,
-  publicView,
-  redact,
-}
+module.exports = { DEFAULT_MAX_WORKERS, normalizeSettings, mergeSettings, buildEnv, describe, publicView, redact }

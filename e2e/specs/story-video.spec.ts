@@ -38,7 +38,7 @@ async function waitJob(sm: StoryMakerApp, id: string, timeoutMs = 60_000): Promi
 test.describe('story 视频链路', () => {
   test.skip(!fs.existsSync(PYTHON), `找不到测试用的 Python：${PYTHON}`)
 
-  test('没配 GLM：建作业前就拒 E_VLM_KEY，不拉起 worker', async () => {
+  test('没配 VLM：建作业前就拒 E_VLM_KEY，不拉起 worker', async () => {
     const { userDataDir, work } = sandbox()
     const dbPath = path.join(work, 'video.db')
     const video = path.join(work, 'clip.mp4')
@@ -49,6 +49,8 @@ test.describe('story 视频链路', () => {
         STORYMAKER_STORY_PYTHON: PYTHON,
         STORYMAKER_STORY_SKIP_IMPORT: '1',
         GLM_API_KEY: '',
+        STORYDB_VLM_API_KEY: '',
+        STORYDB_VLM_BASE_URL: '',
         STORYDB_GLM_KEY_FILE: path.join(work, 'missing-glm.key'),
         HOME: userDataDir,
         STORYDB_FAKE_VIDEO: '1',
@@ -63,7 +65,7 @@ test.describe('story 视频链路', () => {
         .catch((error: unknown) => error as { code?: string; message?: string })
       expect(failure).not.toBeNull()
       expect(failure?.code).toBe('E_VLM_KEY')
-      expect(failure?.message ?? '').toMatch(/GLM/)
+      expect(failure?.message ?? '').toMatch(/VLM/)
       expect(fs.existsSync(dbPath)).toBe(false)
 
       const jobs = (await sm.request('plugin:story', 'story.jobs.list')) as { jobs?: unknown[] }
@@ -76,7 +78,7 @@ test.describe('story 视频链路', () => {
     }
   })
 
-  test('配了 GLM：视频作业走完九个阶段，结果里的场景/镜头数与追加写入数都看得见', async () => {
+  test('配了 VLM：视频作业走完九个阶段，结果里的场景/镜头数与追加写入数都看得见', async () => {
     const { userDataDir, work } = sandbox()
     const dbPath = path.join(work, 'video.db')
     const video = path.join(work, 'clip.mp4')
@@ -96,7 +98,7 @@ test.describe('story 视频链路', () => {
     })
     try {
       // 密钥走设置页（用户的正常路径）：设置一变，守护进程会用新 env 重起。
-      await sm.request('plugin:story', 'story.settings.set', { glmKey: 'e2e-fake-glm-key' })
+      await sm.request('plugin:story', 'story.settings.set', { vlm: { key: 'e2e-fake-vlm-key', baseUrl: 'https://model.example/v1', model: 'vision-test' } })
       await sm.request('plugin:story', 'story.service.ensure')
 
       const created = (await sm.request('plugin:story', 'story.video.start', {

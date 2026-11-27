@@ -2,7 +2,7 @@
   "id": "story",
   "name": "故事",
   "version": "0.2.0",
-  "description": "故事图谱与故事详情：浏览 storyDB、编辑节点/关联、发起构建/编排/渲染，并让 agent 通过 MCP 调同一套服务。",
+  "description": "故事图谱、节点详情及 storyDB 工作流。",
   "engines": {
     "framework": "^0.1.0"
   },
@@ -40,7 +40,7 @@
     },
     {
       "id": "story-settings",
-      "title": "故事设置",
+      "title": "故事",
       "entry": "dist/index.html",
       "singleton": true,
       "launchable": false,
@@ -51,7 +51,8 @@
       "minSize": {
         "width": 520,
         "height": 560
-      }
+      },
+      "settingsPage": true
     },
     {
       "id": "story-new",
@@ -66,7 +67,8 @@
       "minSize": {
         "width": 480,
         "height": 460
-      }
+      },
+      "standalone": true
     }
   ],
   "commands": [
@@ -100,27 +102,21 @@
       "id": "story.openDetail",
       "title": "打开故事详情",
       "target": "plugin"
+    },
+    {
+      "id": "story.generate",
+      "title": "由提示词生成",
+      "target": "focused-ui",
+      "when": "focus.type == 'story-graph'"
     }
   ],
   "menus": {
     "top": [
       {
-        "menu": "window",
-        "command": "story.openGraph",
-        "group": "story",
-        "order": 18
-      },
-      {
         "menu": "file",
         "command": "story.newProject",
         "group": "new",
         "order": 40
-      },
-      {
-        "menu": "app",
-        "command": "story.settings",
-        "group": "settings",
-        "order": 60
       }
     ],
     "context": [
@@ -144,6 +140,20 @@
     {
       "command": "story.openGraph",
       "accelerator": "CmdOrCtrl+Shift+S"
+    },
+    {
+      "command": "story.newProject",
+      "accelerator": "CmdOrCtrl+Shift+N"
+    },
+    {
+      "command": "story.refresh",
+      "accelerator": "F5",
+      "when": "focus.type == 'story-graph'"
+    },
+    {
+      "command": "story.generate",
+      "accelerator": "CmdOrCtrl+Shift+G",
+      "when": "focus.type == 'story-graph'"
     }
   ],
   "capabilities": [

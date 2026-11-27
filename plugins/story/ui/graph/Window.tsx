@@ -5,6 +5,9 @@ import { type GraphPayload } from './model'
 import { RecordMenu, RecordsPage, menuAt, type ListMenu, type NodeTarget } from './Records'
 import { nodeLabel, NODE_TYPES } from '../copy'
 import { Review } from '../panels'
+import { useDeleteRecord } from '../DeleteRecord'
+import { GenerateStory } from '../GenerateStory'
+import { JobOutputs } from '../JobOutputs'
 import { SkillPicker } from '../Skills'
 import { Tracks } from './Tracks'
 import { RawData } from './RawData'
@@ -72,8 +75,10 @@ function text(value: unknown): string {
   return String(value)
 }
 
-export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTarget }) {
-  const [page, setPage] = useState<Page>('graph')
+export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; focus?: NodeTarget; generation?: { jobId: string } }) {
+  const [page, setPage] = useState<Page>(generation ? 'tasks' : 'graph')
+  const [showGenerator, setShowGenerator] = useState(Boolean(generation))
+  const [generationJobId, setGenerationJobId] = useState(generation?.jobId ?? '')
   const [location, setLocation] = useState<GraphLocation | null>(() => targetLocation(focus))
   const [stats, setStats] = useState<Stats | null>(null)
   const [data, setData] = useState<GraphPayload | null>(null)
@@ -176,6 +181,29 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
     return () => { offChanged(); offFocus(); offRefresh() }
   }, [dbPath, filename, load])
 
+  useEffect(() => sdk.onEvent('story.generation', (payload) => {
+    void (async () => {
+      if (!await canLeave()) return
+      const { jobId } = payload as { jobId: string }
+      if (jobId) setGenerationJobId(jobId)
+      setShowGenerator(true)
+      setPage('tasks')
+    })()
+  }), [])
+  useEffect(() => sdk.onRequest('window.command', (payload) => {
+    const command = (payload as { commandId: string }).commandId
+    if (command === 'story.refresh') void load()
+    if (command === 'story.generate') void (async () => {
+      if (page === 'tasks' || await canLeave()) openGenerator()
+    })()
+    return { ok: true }
+  }), [page, load])
+
+  const removal = useDeleteRecord(dbPath, load, setError)
+  const openGenerator = () => {
+    setShowGenerator(true)
+    setPage('tasks')
+  }
   const onDirty = useCallback((dirty: boolean) => {
     dirtyRef.current = dirty
     setRawDirty(dirty)
@@ -250,14 +278,18 @@ export function GraphWindow({ dbPath, focus }: { dbPath: string; focus?: NodeTar
           <div className="graph-host" hidden={page !== 'graph'}>
             <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => void openRaw(match.table, match)} />
           </div>
-          {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('beat')} />}
+          {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('beat')} onGenerate={openGenerator} onDelete={removal.open} />}
           {page === 'tracks' && <Tracks rows={rows} dbPath={dbPath} onDirty={onDirty} onReload={load} />}
-          {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} />}
-          {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('world_rule')} />}
-          {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} />}
+          {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} onDelete={removal.open} />}
+          {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('world_rule')} onDelete={removal.open} />}
+          {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} onDelete={removal.open} />}
           {page === 'review' && reviewNotice && <p className="banner" role="status">{reviewNotice}</p>}
           {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => open({ type: row.source, id: row.target_id })} onRebuild={() => void rebuildFromSource()} />}
-          {page === 'tasks' && <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} />}
+          <div hidden={page !== 'tasks'} className="story-tasks-host">
+            <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} showGenerator={showGenerator} onShowGenerator={setShowGenerator}
+              generationJobId={generationJobId} onGenerationJob={setGenerationJobId} />
+          </div>
+          {removal.dialog}
           {page === 'raw' && <RawData key={JSON.stringify([rawTable, rawMatch])} dbPath={dbPath} table={rawTable} initialMatch={rawMatch} onDirty={onDirty} />}
         </main>
       </div>
@@ -309,7 +341,10 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
   )
 }
 
-function BeatsPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void; onCreate: () => void }) {
+function BeatsPage({ rows, onOpen, onLocate, onCreate, onGenerate, onDelete }: {
+  rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void
+  onCreate: () => void; onGenerate: () => void; onDelete: (target: NodeTarget) => void
+}) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
   const [menu, setMenu] = useState<ListMenu | null>(null)
@@ -345,8 +380,13 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, 
             {[...timeline.entries()].map(([id, name]) => <option key={String(id)} value={String(id)}>{name}</option>)}
           </select>
           <button onClick={onCreate}>新增拍</button>
+          <button className="primary" onClick={onGenerate}>由提示词生成</button>
         </div>
       </header>
+      {beats.length > 0 && <div className="beat-trends">
+        <BeatTrend label="情绪" values={emotions} low={-5} high={5} />
+        <BeatTrend label="张力" values={tensions} low={0} high={10} />
+      </div>}
       <div className="table-wrap">
         <table className="story-table">
           <thead><tr><th>标题</th><th>ID</th><th>序号</th><th>时间线</th><th>情节线</th><th>情绪</th><th>张力</th><th>出场</th><th>功能</th><th>价值</th></tr></thead>
@@ -357,8 +397,8 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, 
                 <td className="num">{text(row.id)}</td><td className="num">{text(row.ordinal)}</td>
                 <td>{timeline.get(row.timeline_id) ?? '—'}</td>
                 <td>{plots.get(Number(row.id))?.join('、') || '—'}</td>
-                <td><Spark value={emotions[index]} max={5} kind="emotion" /><span className={emotions[index] && emotions[index] < 0 ? 'neg' : 'pos'}>{emotions[index]}</span></td>
-                <td><Spark value={tensions[index]} max={10} kind="tension" /><span className="pos">{tensions[index]}</span></td>
+                <td><BeatMeter value={emotions[index]} emotion /></td>
+                <td><BeatMeter value={tensions[index]} /></td>
                 <td className="num">{cast.get(Number(row.id)) ?? 0}</td>
                 <td>{text(row.function_tag)}</td>
                 <td>{text(row.value_from)}{text(row.value_from) && text(row.value_to) ? ' → ' : ''}{text(row.value_to)}</td>
@@ -367,30 +407,41 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, 
           </tbody>
         </table>
       </div>
-      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} />}
+      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} onDelete={onDelete} />}
     </div>
   )
 }
 
-function Spark({ value, max, kind }: { value: number; max: number; kind: 'emotion' | 'tension' }) {
-  const width = 82
-  const height = 22
-  const center = height / 2
-  const zero = kind === 'emotion' ? width / 2 : 2
-  const x = kind === 'emotion' ? zero + (value / max) * (width / 2 - 2) : zero + (value / max) * (width - 4)
-  const color = kind === 'tension' ? `hsl(${18 + (value / max) * 30} 70% 48%)` : value < 0 ? '#3f6fa8' : '#b4553f'
-  return <svg className="spark" width={width} height={height}><line x1={zero} y1={2} x2={zero} y2={height - 2} stroke="#d8dde8" /><line x1={x} y1={center - 5} x2={x} y2={center + 5} stroke={color} strokeWidth={2} /></svg>
+function BeatMeter({ value, emotion = false }: { value: number; emotion?: boolean }) {
+  return <span className={`beat-meter ${emotion ? 'emotion' : 'tension'} ${value < 0 ? 'negative' : ''}`}>
+    <span className="meter-track" aria-hidden="true"><i style={{ width: `${Math.abs(value) * 10}%`, left: emotion && value < 0 ? `${50 + value * 10}%` : emotion ? '50%' : 0 }} /></span>
+    <span>{emotion && value > 0 ? '+' : ''}{value}</span>
+  </span>
+}
+
+function BeatTrend({ label, values, low, high }: { label: string; values: number[]; low: number; high: number }) {
+  const x = (index: number) => values.length === 1 ? 240 : 5 + index / (values.length - 1) * 470
+  const y = (value: number) => 57 - (value - low) / (high - low) * 52
+  const points = values.map((value, index) => `${x(index)},${y(value)}`).join(' ')
+  return <figure className={low < 0 ? 'beat-trend emotion' : 'beat-trend tension'}>
+    <figcaption><strong>{label}</strong><span>{low} 至 {high}</span></figcaption>
+    <svg viewBox="0 0 480 62" preserveAspectRatio="none" role="img" aria-label={`${label}随列表中各拍的变化`}>
+      {[high, (low + high) / 2, low].map((guide) => <line key={guide} x1="0" x2="480" y1={y(guide)} y2={y(guide)} />)}
+      {values.length > 1 ? <polyline points={points} /> : <circle cx={x(0)} cy={y(values[0])} r="3" />}
+    </svg>
+  </figure>
 }
 
 const ARRANGE_TYPES = ['draft', 'episode', 'scene', 'shot']
 const PARENT_FIELDS = ['draft_id', 'episode_id', 'scene_id']
 const DEFAULT_COLLAPSED = new Set(['scene'])
 
-function ArrangePage({ rows, onOpen, onLocate, onCreate }: {
+function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
   rows: Record<string, Row[]>
   onOpen: (target: NodeTarget) => void
   onLocate: (target: NodeTarget) => void
   onCreate: (type: string, initial?: Row) => void
+  onDelete: (target: NodeTarget) => void
 }) {
   const [collapsed, setCollapsed] = useState(() => new Set(DEFAULT_COLLAPSED))
   const [menu, setMenu] = useState<ListMenu | null>(null)
@@ -451,13 +502,13 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate }: {
         <tbody>{drawRows(rows.draft ?? [], 0)}</tbody>
       </table></div>
       {!rows.draft?.length && <p className="page-loading">暂无草稿</p>}
-      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate}
+      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} onDelete={onDelete}
         onCreate={parentField ? () => onCreate(ARRANGE_TYPES[childIndex + 1]!, { [parentField]: menu.id }) : undefined} />}
     </div>
   )
 }
 
-function WorldPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void; onCreate: () => void }) {
+function WorldPage({ rows, onOpen, onLocate, onCreate, onDelete }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void; onCreate: () => void; onDelete: (target: NodeTarget) => void }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [menu, setMenu] = useState<ListMenu | null>(null)
@@ -475,12 +526,15 @@ function WorldPage({ rows, onOpen, onLocate, onCreate }: { rows: Record<string, 
       <div className="table-wrap"><table className="story-table"><thead><tr><th>标题</th><th>ID</th><th>类型</th><th>陈述</th><th>代价</th><th>限制</th></tr></thead><tbody>
         {list.map((row) => <tr key={String(row.id)} onClick={() => onOpen({ type: 'world_rule', id: Number(row.id) })} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'world_rule', id: Number(row.id) })) }}><td><button className="record-title">{text(row.name)}</button></td><td className="num">{text(row.id)}</td><td>{text(row.kind)}</td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
       </tbody></table></div>
-      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} />}
+      {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} onDelete={onDelete} />}
     </div>
   )
 }
 
-function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
+function TasksPage({ dbPath, drafts, showGenerator, onShowGenerator, generationJobId, onGenerationJob }: {
+  dbPath: string; drafts: Row[]; showGenerator: boolean; onShowGenerator: (show: boolean) => void
+  generationJobId: string; onGenerationJob: (id: string) => void
+}) {
   const [kind, setKind] = useState<'arrange' | 'render' | 'video_add_episode' | 'template'>('arrange')
   const [prompt, setPrompt] = useState('')
   const [skills, setSkills] = useState<string[]>([])
@@ -521,7 +575,12 @@ function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
   return (
     <div className="tasks-page">
       <header className="page-head"><div><h2>任务</h2></div><p className="muted">这里只发起任务；任务列表在任务管理窗口。</p></header>
-      <div className="task-form">
+      <div className="segmented task-mode">
+        <button aria-pressed={!showGenerator} onClick={() => onShowGenerator(false)}>编排与导出</button>
+        <button aria-pressed={showGenerator} onClick={() => onShowGenerator(true)}>由提示词生成</button>
+      </div>
+      <div hidden={!showGenerator}><GenerateStory dbPath={dbPath} jobId={generationJobId} onJob={onGenerationJob} /></div>
+      <div className="task-form" hidden={showGenerator}>
         <div className="segmented">{(['arrange', 'render', 'video_add_episode', 'template'] as const).map((item) => <button key={item} className={kind === item ? 'active' : ''} onClick={() => setKind(item)}>{item === 'arrange' ? '编排' : item === 'render' ? '渲染' : item === 'video_add_episode' ? '追加一集' : '抽模板'}</button>)}</div>
         {(kind === 'render' || kind === 'video_add_episode') && <label className="field"><span>草稿</span><select value={draftId} onChange={(event) => setDraftId(event.target.value)}><option value="">选择草稿</option>{drafts.map((draft) => <option key={String(draft.id)} value={String(draft.id)}>{text(draft.title)}</option>)}</select></label>}
         {(kind === 'arrange' || kind === 'render') && <label className="field"><span>{kind === 'arrange' ? '编排意图' : '渲染提示'}</span><textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>}
@@ -529,6 +588,7 @@ function TasksPage({ dbPath, drafts }: { dbPath: string; drafts: Row[] }) {
         <div className="task-actions"><button className="primary" onClick={() => void start()} disabled={busy || active}>{busy ? '提交中…' : '提交任务'}</button><button onClick={() => void sdk.request('plugin:tasks', 'tasks.open', {}, { timeoutMs: 5000 }).catch(() => undefined)}>打开任务管理</button></div>
         {active && <div className="task-current" role="status"><span>{[job?.phase || '等待执行', job?.progress?.note].filter(Boolean).join(' · ')}</span><progress {...jobSteps(job)} aria-label="任务进度" /></div>}
         {job?.state === 'succeeded' && <p role="status">任务已完成</p>}
+        <JobOutputs paths={job?.outputs} />
         {job?.state === 'cancelled' && <p role="status">任务已取消</p>}
         {job?.state === 'failed' && <p role="alert">{job.error?.message || '任务失败'}</p>}
         {progressError && <p role="alert">{progressError} <button onClick={retry}>重试查询</button></p>}

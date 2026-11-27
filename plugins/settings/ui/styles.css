@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; color: light-dark(#1d2939, #e5edf4); background: light-dark(#f4f6f8, #181e28); }
+body { margin: 0; }
+main { padding: 22px; }
+h1 { font-size: 21px; margin: 0 0 17px; }
+fieldset { border: 1px solid light-dark(#d3dce5, #394759); border-radius: 12px; padding: 14px; }
+legend { padding: 0 6px; font-weight: 600; }
+.themes { display: grid; grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 10px; }
+label { display: grid; gap: 7px; cursor: pointer; }
+.theme-card { padding: 12px; display: grid; gap: 6px; background: #e8edf4; border-radius: 7px; border: 2px solid transparent; }
+.theme-card.dark { background: #243043; }
+.theme-card.system { background: linear-gradient(120deg, #e8edf4 49%, #243043 50%); }
+label:has(input:checked) .theme-card { border-color: light-dark(#2563c5, #8bb5ff); }
+.theme-card i { height: 7px; width: 70%; background: #8298b4; border-radius: 3px; }
+.theme-card i:first-child { width: 43%; background: #6397e3; }
+.theme-card i:last-child { width: 58%; }
+input { accent-color: light-dark(#2563c5, #8bb5ff); }

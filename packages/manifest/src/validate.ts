@@ -100,6 +100,8 @@ function readWindowType(raw: unknown, index: number, errors: string[]): WindowTy
     entry: raw.entry,
     singleton: raw.singleton === true,
     launchable: raw.launchable === true,
+    ...(raw.settingsPage === true ? { settingsPage: true, singleton: true } : {}),
+    ...(raw.standalone === true ? { standalone: true } : {}),
     resizable: raw.resizable !== false,
     defaultSize,
     minSize,

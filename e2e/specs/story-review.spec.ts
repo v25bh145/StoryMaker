@@ -91,11 +91,9 @@ test.describe('story 审阅编辑', () => {
       await relationRow.locator('button.link', { hasText: '修改' }).click()
       const relationEditor = relationRow.locator('.review-editor')
       const beatSelect = relationEditor.locator('select').first()
-      await expect(beatSelect.locator('option')).not.toHaveCount(0, { timeout: 20_000 })
-      const optionValues = await beatSelect.locator('option').evaluateAll((options) =>
-        options.map((option) => (option as HTMLOptionElement).value).filter(Boolean),
-      )
-      await beatSelect.selectOption(optionValues[optionValues.length - 1])
+      const lastBeat = beatSelect.locator('option:not([value=""])').last()
+      await expect(lastBeat).toBeAttached({ timeout: 20_000 })
+      await beatSelect.selectOption((await lastBeat.getAttribute('value'))!)
       const relationText = (await relationRow.locator('.row-main > span').innerText()).trim()
       const relationRows = await pageFrame.locator('.review-row').count()
       await relationEditor.locator('button.primary').click()

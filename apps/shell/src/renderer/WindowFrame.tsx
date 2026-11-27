@@ -106,6 +106,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     // 按下即激活：拖动时整屏会盖一层 drag-overlay，click 事件落不到标签上，
     // 所以不能指望 onClick 来完成切换。
     shellRuntime.activateTab(tabId)
+    if (shellRuntime.isSettingsPage(shellRuntime.getTab(tabId)?.typeId ?? '')) return
     const onMove = (moveEvent: PointerEvent): void => {
       shellRuntime.setDragPoint(moveEvent.clientX, moveEvent.clientY)
       shellRuntime.setMergeTarget(
@@ -298,11 +299,10 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
               .join(' ')}
             title={missing ? `${active.title}（文件已不在原处）` : undefined}
           >
-            {active.title}
+            {shellRuntime.isSettingsPage(active.typeId) ? '设置' : active.title}
             {missing ? ' (已删除)' : ''}
             {dirty ? ' •' : ''}
           </span>
-          <span className="window-kind">{active.typeId}</span>
         </div>
         <div className="window-controls">
           <button
@@ -383,7 +383,6 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                   {tab.title}
                   {tabMissing ? ' (已删除)' : ''}
                 </span>
-                <span className="window-kind">{tab.typeId}</span>
                 {tabDirty ? <span className="window-tab-dirty">•</span> : null}
                 {tabs.length > 1 ? (
                   <button

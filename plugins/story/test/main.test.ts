@@ -36,7 +36,7 @@ function makeCtx() {
       emit: (...args: unknown[]) => emitted.push(args),
       request: async (to: string, topic: string, payload: unknown) => {
         busRequests.push({ to, topic, payload })
-        return { id: 'w9' }
+        return topic === 'settings.open' ? { ok: true } : { id: 'w9' }
       },
     },
     windows: {
@@ -121,11 +121,11 @@ describe('story 插件主模块', () => {
     expect(JSON.stringify(world.storage.get('settings'))).toContain(key)
 
     const payload = (await world.call('story.service.status')) as {
-      settings: { hasDeepseekKey: boolean }
-      settingsText: { deepseek: string }
+      settings: { llm: { hasKey: boolean } }
+      settingsText: { llm: string }
     }
-    expect(payload.settings.hasDeepseekKey).toBe(true)
-    expect(payload.settingsText.deepseek).toBe('已配置')
+    expect(payload.settings.llm.hasKey).toBe(true)
+    expect(payload.settingsText.llm).toBe('已配置')
     expect(JSON.stringify(payload)).not.toContain(key)
     expect(world.logs.join('\n')).not.toContain(key)
   })
@@ -144,10 +144,10 @@ describe('story 插件主模块', () => {
   it('命令分别打开设置和新建库窗口', async () => {
     const open = (await world.call('command.execute', { commandId: 'story.settings' })) as { ok: boolean }
     expect(open.ok).toBe(true)
-    expect(world.opened).toEqual(['story-settings'])
+    expect(world.busRequests).toContainEqual({ to: 'main', topic: 'settings.open', payload: { section: 'story-settings' } })
 
     await world.call('command.execute', { commandId: 'story.newProject' })
-    expect(world.opened).toEqual(['story-settings', 'story-new'])
+    expect(world.opened).toEqual(['story-new'])
 
     const unknown = (await world.call('command.execute', { commandId: 'nope' })) as { ok: boolean }
     expect(unknown.ok).toBe(false)

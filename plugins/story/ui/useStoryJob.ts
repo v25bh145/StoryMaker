@@ -8,6 +8,7 @@ export interface StoryJob<Result> {
   progress?: { done?: number; total?: number; note?: string }
   cancelRequested?: boolean
   result?: Result
+  outputs?: string[]
   error?: { message?: string }
 }
 

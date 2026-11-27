@@ -11,7 +11,7 @@ type Span = { start: number; end: number }
 type Clip = Span & { id: number; type: Kind; label: string; sceneId?: number }
 type Drag = { clip: Clip; edge: 'start' | 'end' | 'move'; startX: number; moved: boolean; span: Span }
 const MIN_MS = 100
-const kinds: Kind[] = ['scene', 'shot', 'beat']
+const kinds: Kind[] = ['beat', 'scene', 'shot']
 const keyOf = (clip: { type: string; id: number }) => `${clip.type}:${clip.id}`
 const clock = (ms: number) => {
   const seconds = Math.floor(ms / 1000)
@@ -36,19 +36,16 @@ function chapterClips(rows: Record<string, Row[]>, episode: number, stored: Reco
   const beatRanges = new Map<number, Span>()
   const beatIds = groupedRows(rows.sceneBeat ?? [], 'scene_id')
   const order = new Map((rows.beat ?? []).map((row) => [Number(row.id), Number(row.ordinal)]))
-  let cursor = 0
   for (const scene of scenes) {
     const id = Number(scene.id)
     const shots = (shotGroups.get(id) ?? []).map((shot): Clip => ({
       type: 'shot', id: Number(shot.id), label: `镜头 ${shot.ordinal}`,
       start: Number(shot.start_ms), end: Number(shot.end_ms), sceneId: id,
     }))
-    const base = shots.length
-      ? { start: Math.min(...shots.map((shot) => shot.start)), end: Math.max(...shots.map((shot) => shot.end)) }
-      : { start: cursor, end: cursor + Math.max(1, Number(scene.duration_sec) || 5) * 1000 }
+    if (!shots.length) continue
+    const base = { start: Math.min(...shots.map((shot) => shot.start)), end: Math.max(...shots.map((shot) => shot.end)) }
     const span = stored[`scene:${id}`] ?? base
     clips.push({ id, type: 'scene', label: String(scene.slugline || `场景 ${scene.ordinal}`), ...span }, ...shots)
-    cursor = Math.max(cursor, span.end)
     const ids = (beatIds.get(id) ?? []).map((row) => Number(row.beat_id))
       .sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
     ids.forEach((beat, i) => {
@@ -133,6 +130,10 @@ export function Tracks({ rows, dbPath, onDirty, onReload }: {
 
   const originals = useMemo(() => episodeId == null ? [] : chapterClips(rows, episodeId, stored), [rows, episodeId, stored])
   const clips = useMemo(() => originals.map((clip) => ({ ...clip, ...draft[keyOf(clip)] })), [originals, draft])
+  const timedScenes = clips.filter((clip) => clip.type === 'scene')
+  const chapterScenes = (rows.scene ?? []).filter((row) => Number(row.episode_id) === episodeId)
+  const timedSceneIds = new Set(timedScenes.map((clip) => clip.id))
+  const untimedScenes = chapterScenes.filter((row) => !timedSceneIds.has(Number(row.id)))
   const selectedClip = selected && clips.find((clip) => keyOf(clip) === keyOf(selected))
   const laidOut = useMemo(() => kinds.flatMap((type) => lanesFor(clips.filter((clip) => clip.type === type)).map((lane, i) => ({
     type, name: `${nodeLabel(type)}${i ? ` ${i + 1}` : ''}`, lane,
@@ -226,7 +227,9 @@ export function Tracks({ rows, dbPath, onDirty, onReload }: {
     const currentClip = selectedClip
     const contextScene = clips.find((clip) => clip.type === 'scene' && clip.start <= playhead && clip.end > playhead)
       ?? clips.find((clip) => clip.type === 'scene')
-    const sceneId = currentClip?.type === 'scene' ? currentClip.id : currentClip?.sceneId ?? contextScene?.id
+    const sceneId = inspector?.type === 'scene' && !inspector.draft ? inspector.id ?? undefined
+      : currentClip?.sceneId ?? contextScene?.id ?? Number(chapterScenes[0]?.id)
+    const hasScene = Number.isInteger(sceneId)
     const length = creation === 'scene' ? 5000 : creation === 'beat' ? 2000 : 1000
     const at = currentClip?.type === creation && insertion !== 'end'
       ? insertion === 'before' ? Math.max(0, currentClip.start - length) : currentClip.end : playhead
@@ -237,7 +240,7 @@ export function Tracks({ rows, dbPath, onDirty, onReload }: {
       setError('请先新建章节。')
       return
     }
-    if (creation === 'shot' && sceneId == null) { setError('请先新建或选择场景。'); return }
+    if (creation === 'shot' && !hasScene) { setError('请先新建或选择场景。'); return }
     if (creation === 'episode' && current?.draft_id == null && !rows.draft?.length) {
       setError('请先新建草稿。')
       return
@@ -251,7 +254,7 @@ export function Tracks({ rows, dbPath, onDirty, onReload }: {
     setError('')
     setDetailDirty(false)
     setInspector({ dbPath, type: creation, draft: true, initial, position, track,
-      sceneLink: creation === 'beat' ? sceneId : undefined })
+      sceneLink: creation === 'beat' && hasScene ? sceneId : undefined })
   }
 
   const onSaved = useCallback((id: number) => {
@@ -343,20 +346,8 @@ export function Tracks({ rows, dbPath, onDirty, onReload }: {
       </div>
     </header>
     {error && <div className="banner error" role="alert">{error}</div>}
-    <div className="track-inspector">
-      {inspector ? <article className="track-selection" aria-label="内嵌节点详情">
-        {selectedClip && !inspector.draft && <div className="track-range">
-          <span>{nodeLabel(selectedClip.type)}</span><output>{clock(selectedClip.start)} – {clock(selectedClip.end)}</output>
-          <span>{((selectedClip.end - selectedClip.start) / 1000).toFixed(2)} 秒</span>
-        </div>}
-        <DetailApp key={JSON.stringify(inspector)} embedded={inspector} onEmbeddedDirty={setDetailDirty}
-          onEmbeddedSave={registerSave} onEmbeddedSaved={onSaved} />
-      </article> : <article className="track-selection track-intro">
-        <h3>{String(current?.title || '章节轨道')}</h3>
-        <p>{episodeId == null ? '新建草稿和章节后即可添加片段。' : '单击下方片段查看详情。拖动片段调整位置，拖动两端调整时长。'}</p>
-      </article>}
-    </div>
-    {episodeId != null && <section className="track-dock" aria-label="编排时间轨">
+    {!inspector && timedScenes.length > 0 && <p className="track-hint">单击片段查看详情，拖动片段调整位置，拖动边缘调整时长。</p>}
+    {timedScenes.length > 0 && <section className="track-dock" aria-label="编排时间轨">
       <header className="track-toolbar">
         <output aria-label="播放头时间">{clock(playhead)}</output>
         <div>
@@ -410,5 +401,41 @@ export function Tracks({ rows, dbPath, onDirty, onReload }: {
         </div>
       </div>
     </section>}
+    {(timedScenes.length === 0 || untimedScenes.length > 0) && <section className="track-empty">
+      <h3>{episodeId == null ? '暂无章节' : !chapterScenes.length ? '本章暂无场景' : timedScenes.length === 0 ? '本章场景暂无镜头' : '暂无镜头的场景'}</h3>
+      <p>{episodeId == null ? '新建草稿和章节后即可添加场景。' : '添加镜头后，这些场景会出现在时间轨上。'}</p>
+      {untimedScenes.length > 0 && <div className="track-scenes">{untimedScenes.map((row) => <button key={String(row.id)}
+        aria-pressed={inspector?.type === 'scene' && inspector.id === Number(row.id)}
+        onClick={() => void (async () => {
+          if (!await canChangeInspector()) return
+          setDetailDirty(false)
+          setSelected(undefined)
+          setInspector({ dbPath, type: 'scene', id: Number(row.id) })
+          setCreation('shot')
+        })()}>{String(row.slugline || `场景 ${row.ordinal}`)}</button>)}</div>}
+    </section>}
+    {!inspector && timedScenes.length > 0 && <section className="track-scene-index" aria-label="本章场景">
+      <h3>本章场景 <small>{timedScenes.length}</small></h3>
+      <ul>{[...timedScenes].sort((left, right) => left.start - right.start).map((clip) => <li key={clip.id}>
+        <button type="button" onClick={() => {
+          void openClip(clip)
+          if (scroll.current) scroll.current.scrollLeft = Math.max(0, clip.start * scale - 35)
+        }}>
+          <span>{clip.label}</span><time>{clock(clip.start)} – {clock(clip.end)}</time>
+        </button>
+      </li>)}</ul>
+    </section>}
+    {inspector && <div className="track-inspector">
+      <article className="track-selection" aria-label="内嵌节点详情">
+        {selectedClip && !inspector.draft && <div className="track-range">
+          <span>{nodeLabel(selectedClip.type)}</span><output>{clock(selectedClip.start)} – {clock(selectedClip.end)}</output>
+          <span>{((selectedClip.end - selectedClip.start) / 1000).toFixed(2)} 秒</span>
+        </div>}
+        <DetailApp key={JSON.stringify(inspector)} embedded={inspector} onEmbeddedDirty={setDetailDirty}
+          onEmbeddedSave={registerSave} onEmbeddedSaved={onSaved} onEmbeddedDeleted={() => {
+            setSelected(undefined); setInspector(undefined); setDetailDirty(false); onReload()
+          }} />
+      </article>
+    </div>}
   </section>
 }

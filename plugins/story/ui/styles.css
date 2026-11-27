@@ -1,13 +1,13 @@
 :root {
-  color-scheme: light;
-  --bg: #f6f7fa;
-  --fg: #1c1b19;
-  --muted: #6b6660;
-  --line: #e3ded4;
-  --card: #ffffff;
-  --accent: #7a5c2e;
-  --danger: #a3322b;
-  --danger-bg: #fdf1ef;
+  color-scheme: light dark;
+  --bg: light-dark(#f6f7fa, #1f2638);
+  --fg: light-dark(#1c1b19, #d5dce5);
+  --muted: light-dark(#6b6660, #b8c4d4);
+  --line: light-dark(#dedfe5, #3d4858);
+  --card: light-dark(#ffffff, #202835);
+  --accent: light-dark(#7a5c2e, #e3d0b4);
+  --danger: light-dark(#a3322b, #e7a8a4);
+  --danger-bg: light-dark(#fdf1ef, #3e201b);
 }
 
 * {
@@ -662,17 +662,22 @@ button.ghost {
   margin-left: auto;
 }
 .recent-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
-.recent-row{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line,#e6e0d4);padding:8px 0}
+.recent-row{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line,light-dark(#e6e0d4, #65573a));padding:8px 0}
 .recent-row p{margin:2px 0;font-size:12px;word-break:break-all}
 .new-story h1 { font-size:17px; margin:0; }
 .project-modes { display:grid; grid-template-columns:repeat(2,1fr); gap:7px; }
 .project-modes button { min-height:42px; text-align:left; padding-inline:10px; }
-.project-modes button[aria-pressed="true"] { background:#dcece9; border-color:#a3cdc8; color:#155750; font-weight:650; }
+.project-modes button[aria-pressed="true"] { background:light-dark(#dcece9, #23403b); border-color:light-dark(#a3cdc8, #3f746e); color:light-dark(#155750, #bbefe9); font-weight:650; }
 .project-form { display:grid; gap:12px; }
 .project-file { display:flex; align-items:center; gap:9px; min-width:0; }
 .project-file button { flex:none; }
 .project-file span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.skill-picker { border:1px solid #d9e3e7; background:#fff; border-radius:7px; padding:7px 9px; }
-.skill-picker summary { cursor:pointer; color:#27484b; font-weight:600; }
+.skill-picker { border:1px solid light-dark(#d9e3e7, #3d5660); background:light-dark(#fff, #202835); border-radius:7px; padding:7px 9px; }
+.skill-picker summary { cursor:pointer; color:light-dark(#27484b, #c6dfe1); font-weight:600; }
 .skill-items { max-height:150px; overflow:auto; display:grid; gap:3px; margin:6px 0; }
 .skill-items label { display:flex; align-items:center; gap:6px; }
+
+.model-settings { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 10px 12px; }
+.model-settings legend { font-weight: 650; padding-inline: 5px; }
+.skill-drop-hint { margin-inline-start: 8px; }
+.skill-items > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; overflow-wrap: anywhere; }
