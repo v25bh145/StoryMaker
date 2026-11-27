@@ -26,8 +26,10 @@ const {
   normalizeSettings,
   mergeSettings,
   buildEnv,
+  jobModels,
   describe,
   publicView,
+  providerChoices,
   redact,
 } = require('./lib/settings')
 
@@ -91,6 +93,7 @@ module.exports = {
     let service = null
     let stream = null
     const handledJobs = new Set()
+    let creationRequest = null
     let disposed = false
 
     const aggregator = createAggregator()
@@ -334,6 +337,7 @@ module.exports = {
         status: base,
         python,
         settings: publicView(settings),
+        modelProviders: providerChoices(),
         settingsText: describe(settings),
         debug: { fake: process.env.STORYMAKER_TEST_STORY_FAKE === '1' },
         video: healthCache,
@@ -414,17 +418,19 @@ module.exports = {
     handle('story.settings.set', async (payload) => {
       const next = mergeSettings(settings, payload.settings ?? payload)
       if (JSON.stringify(next) === JSON.stringify(settings)) return { ok: true, settings: publicView(settings), settingsText: describe(settings) }
+      const restart = next.pythonPath !== settings.pythonPath || next.port !== settings.port || next.maxWorkers !== settings.maxWorkers
       ctx.storage.set(SETTINGS_KEY, next)
       settings = next
-      // 密钥或并发变了要重启守护进程才生效：停掉，下次 ensure 用新 env 起。
-      if (service) {
-        const previous = service
-        service = null
-        stopStream()
-        await previous.stop().catch(() => {})
+      if (restart) {
+        if (service) {
+          const previous = service
+          service = null
+          stopStream()
+          await previous.stop().catch(() => {})
+        }
+        pythonError = null
+        pythonInfo = null
       }
-      pythonError = null
-      pythonInfo = null
       return { ok: true, settings: publicView(settings), settingsText: describe(settings) }
     })
 
@@ -657,8 +663,18 @@ module.exports = {
       broadcastDbChanged(target, ['beat'])
       return result
     })
+    v2('story.memory', (api, id, payload) => api.post(`/api/projects/${id}/memory`, payload.args))
+    v2('story.applySeed', async (api, id, payload, target) => {
+      const result = await api.post(`/api/projects/${id}/story-seed/apply`, {
+        jobId: payload.jobId, confirm: payload.confirm, index: payload.index, opening: payload.opening,
+      })
+      projects = addProject(projects, target)
+      ctx.storage.set(PROJECTS_KEY, projects)
+      broadcastDbChanged(target, [])
+      return result
+    })
     v2('story.applyGenerated', async (api, id, payload, target) => {
-      const result = await api.post(`/api/projects/${id}/story-generate/apply`, { jobId: payload.jobId, confirm: payload.confirm })
+      const result = await api.post(`/api/projects/${id}/story-generate/apply`, { jobId: payload.jobId, confirm: payload.confirm, edits: payload.edits, selected: payload.selected })
       broadcastDbChanged(target, [])
       return result
     })
@@ -743,11 +759,11 @@ module.exports = {
     )
     read('story.review', (api, id, payload) =>
       api.get(`/api/projects/${id}/review`, {
-        query: { issue: payload.issue, after: payload.after, limit: payload.limit, paged: payload.paged, severity: payload.severity, q: payload.q },
+        query: { issue: payload.issue, after: payload.after, limit: payload.limit, paged: payload.paged, severity: payload.severity, source: payload.source, q: payload.q },
       }),
     )
 
-    read('story.review.summary', (api, id) => api.get(`/api/projects/${id}/review/summary`))
+    read('story.review.summary', (api, id, payload) => api.get(`/api/projects/${id}/review/summary`, { query: { source: payload.source } }))
 
     // 渲染产物用 Markdown 窗口打开；dedupeKey 让同一个文件只开一个标签。
     handle('story.render.open', async (payload) => {
@@ -785,8 +801,9 @@ module.exports = {
       if (typeof args.source === 'string' && args.source && !args.db_path && !payload.dbPath && !payload.path) {
         args.db_path = args.source.replace(/\.(md|txt)$/i, '') + '.db'
       }
-      if (kind === 'render' && !args.out_dir) {
-        args.out_dir = path.join(serviceStateDir(), 'render', String(Date.now()))
+      const outputField = kind === 'render' ? 'out_dir' : kind === 'template' ? 'out_db' : null
+      if (outputField && (typeof args[outputField] !== 'string' || !path.isAbsolute(args[outputField]))) {
+        throw storyError('E_INVALID', '请先选择输出位置')
       }
       if (kind === 'arrange' && !args.mode) args.mode = 'text'
       const dbPath = payload.dbPath || payload.path || args.db_path || args.template_db
@@ -815,19 +832,21 @@ module.exports = {
 
     async function startJob(payload) {
       const request = jobRequest(payload)
-      const instructions = request.kind === 'beat_summary' ? '' : await skillInstructions(payload.skillPaths)
-      if (instructions) {
-        if (['arrange', 'render', 'story_generate'].includes(request.kind) || (request.kind === 'template' && request.args.action === 'instantiate')) {
-          request.args.prompt = [request.args.prompt, '## 用户选用的技能', instructions].filter(Boolean).join('\n\n')
-        } else throw storyError('E_INVALID', '此任务没有可附加技能的提示词')
-      }
+      const instructions = await skillInstructions(payload.skillPaths)
+      if (instructions) request.args.skill_instructions = instructions
       const api = await client()
-      if (request.kind === 'story_generate' && !(await api.health()).features?.includes('storyGenerate')) {
-        throw storyError('E_SERVE_TOO_OLD', '当前 storyDB 运行时缺少提示词生成接口，请升级运行时。')
+      const features = (await api.health()).features ?? []
+      const feature = { story_seed: 'storySeed', continuity: 'continuityReview' }[request.kind]
+      if (feature && !features.includes(feature)) throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以运行此任务。')
+      const models = jobModels(settings)
+      if (request.kind !== 'build_video' && request.kind !== 'video_add_episode') delete models.vlm
+      if (request.kind === 'init_story' || request.kind === 'fake') delete models.llm
+      if (!features.includes('jobModelConfig') && (Object.keys(models).length || request.kind === 'story_generate')) {
+        throw storyError('E_SERVE_TOO_OLD', '当前 storyDB 运行时缺少任务模型配置接口，请升级运行时。')
       }
       const result = await api.post(
         '/api/jobs',
-        { kind: request.kind, dbPath: request.dbPath, args: request.args },
+        { kind: request.kind, dbPath: request.dbPath, args: request.args, models },
         { timeoutMs: 15_000 },
       )
       aggregator.apply({
@@ -841,7 +860,11 @@ module.exports = {
     }
 
     handle('story.jobs.start', startJob)
-    handle('story.createProject', async (payload) => {
+    const createProject = async (payload) => {
+      if (payload.kind === 'story_seed') {
+        const args = { kind: payload.args?.kind, prompt: payload.args?.prompt, creation_id: payload.requestId }
+        return startJob({ ...payload, dbPath: path.join(serviceStateDir(), 'opening-preview.db'), args })
+      }
       const output = path.resolve(String(payload.dbPath || ''))
       if (!payload.dbPath || !/\.db$/i.test(output)) throw storyError('E_INVALID', '请选择 .db 保存位置')
       if (!['init_story', 'build_text', 'build_video', 'template'].includes(payload.kind)) throw storyError('E_INVALID', '未知建库方式')
@@ -856,7 +879,23 @@ module.exports = {
         args.action = 'instantiate'
         args.out_db = output
       }
+      if (typeof payload.requestId === 'string') args.creation_id = payload.requestId
       return startJob({ ...payload, dbPath: output, args })
+    }
+    handle('story.createProject', (payload) => {
+      if (creationRequest && creationRequest.id === payload.requestId) return creationRequest.result
+      const result = createProject(payload)
+      if (typeof payload.requestId === 'string') creationRequest = { id: payload.requestId, result }
+      return result
+    })
+    handle('story.creationStatus', async ({ requestId }) => {
+      if (typeof requestId !== 'string' || !requestId) throw storyError('E_INVALID', '缺少创建请求')
+      if (creationRequest?.id === requestId) return creationRequest.result
+      const api = await client()
+      const { jobs } = await api.get('/api/jobs', { query: { limit: 200 } })
+      const job = jobs?.find((item) => item.args?.creation_id === requestId)
+      if (!job) throw storyError('E_NOT_FOUND', '没有找到这次建库任务')
+      return { job }
     })
 
     // 测试缝：e2e 用假作业验进度/取消，不必真调模型。没开开关就拒绝。

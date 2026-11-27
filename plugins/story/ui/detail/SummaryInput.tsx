@@ -1,73 +1,168 @@
-import { useRef, useState } from 'react'
+import { Node, type Editor, type JSONContent } from '@tiptap/core'
+import { EditorContent, useEditor } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import Placeholder from '@tiptap/extension-placeholder'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { nodeLabel } from '../copy'
 import type { GraphNode } from '../graph/model'
+import './references.css'
 
 export interface SummaryReference { id: number; type: string; label: string }
 
-export function SummaryInput({ value, nodes, references, onChange, onReference, onRemove }: {
+const StoryReference = Node.create({
+  name: 'storyReference',
+  inline: true,
+  group: 'inline',
+  atom: true,
+  selectable: false,
+  addAttributes() {
+    return { id: { default: null }, type: { default: '' }, label: { default: '' } }
+  },
+  renderHTML({ node }) { return ['span', {}, node.attrs.label] },
+  renderText({ node }) { return node.attrs.label },
+  addNodeView() {
+    return ({ node, editor, getPos }) => {
+      const dom = document.createElement('span')
+      dom.className = 'story-reference'
+      dom.contentEditable = 'false'
+      dom.title = nodeLabel(node.attrs.type)
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.textContent = '×'
+      remove.setAttribute('aria-label', `移除引用 ${node.attrs.label}`)
+      remove.onpointerdown = (event) => event.preventDefault()
+      remove.onclick = () => {
+        const from = getPos()
+        if (editor.isEditable && typeof from === 'number') {
+          editor.chain().focus().deleteRange({ from, to: from + node.nodeSize }).run()
+        }
+      }
+      dom.append(node.attrs.label, remove)
+      return { dom, stopEvent: (event) => event.target === remove }
+    }
+  },
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { empty, $from } = this.editor.state.selection
+        const previous = $from.nodeBefore
+        if (!empty || previous?.type !== this.type) return false
+        return this.editor.commands.deleteRange({ from: $from.pos - previous.nodeSize, to: $from.pos })
+      },
+    }
+  },
+})
+
+function plainDocument(value: string): JSONContent {
+  return { type: 'doc', content: value.split('\n').map((text) => ({
+    type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}),
+  })) }
+}
+
+function plainText(editor: Editor) {
+  return editor.getText({ blockSeparator: '\n' }).replaceAll('\u00a0', ' ')
+}
+
+function referenceQuery(editor: Editor) {
+  const { empty, $from } = editor.state.selection
+  if (!editor.isEditable || !empty || !$from.parent.isTextblock) return null
+  const before = $from.parent.textBetween(0, $from.parentOffset, '\n', '\ufffc')
+  const match = /\/([^/\n\[\]\ufffc]{0,60})$/.exec(before)
+  return match ? { from: $from.pos - match[0].length, to: $from.pos, query: match[1] } : null
+}
+
+export function SummaryInput({ label, placeholder, value, nodes, onChange, disabled = false }: {
+  label: string
+  placeholder: string
   value: string
-  nodes: GraphNode[]
-  references: SummaryReference[]
-  onChange: (value: string) => void
-  onReference: (reference: SummaryReference, summary: string) => void
-  onRemove: (reference: SummaryReference) => void
+  nodes?: GraphNode[]
+  onChange: (value: string, references: SummaryReference[]) => void
+  disabled?: boolean
 }) {
-  const input = useRef<HTMLTextAreaElement>(null)
-  const [caret, setCaret] = useState(0)
-  const [open, setOpen] = useState(false)
+  const id = useId()
+  const update = useRef(onChange)
+  update.current = onChange
+  const [match, setMatch] = useState<ReturnType<typeof referenceQuery>>(null)
   const [type, setType] = useState('')
   const [index, setIndex] = useState(0)
-  const match = open ? /\/([^/\n[\]]{0,60})$/.exec(value.slice(0, caret)) : null
-  const terms = (match?.[1] ?? '').trim().toLocaleLowerCase().split(/\s+/)
-  const options = match ? nodes.filter((node) => (!type || type === node.type) &&
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({ heading: false, blockquote: false, codeBlock: false, bulletList: false, orderedList: false,
+        horizontalRule: false, bold: false, italic: false, code: false, strike: false, link: false, underline: false }),
+      StoryReference,
+      Placeholder.configure({ placeholder }),
+    ],
+    content: plainDocument(value),
+    editable: !disabled,
+    editorProps: {
+      attributes: { role: 'textbox', 'aria-labelledby': id, 'aria-multiline': 'true', class: 'reference-editor' },
+    },
+    onUpdate: ({ editor }) => {
+      const references = new Map<string, SummaryReference>()
+      editor.state.doc.descendants((node) => {
+        if (node.type.name !== StoryReference.name) return
+        const reference = node.attrs as SummaryReference
+        references.set(`${reference.type}:${reference.id}`, reference)
+      })
+      update.current(plainText(editor), [...references.values()])
+      setMatch(referenceQuery(editor))
+      setIndex(0)
+    },
+    onSelectionUpdate: ({ editor }) => { setMatch(referenceQuery(editor)); setIndex(0) },
+  })
+
+  useEffect(() => {
+    if (editor && plainText(editor) !== value) {
+      editor.commands.setContent(plainDocument(value), { emitUpdate: false })
+      setMatch(null)
+    }
+  }, [editor, value])
+
+  useEffect(() => {
+    editor?.setEditable(!disabled, false)
+    if (disabled) setMatch(null)
+  }, [disabled, editor])
+
+  const terms = (match?.query ?? '').trim().toLocaleLowerCase().split(/\s+/)
+  const options = match && nodes ? nodes.filter((node) => (!type || type === node.type) &&
     terms.every((term) => `${node.label} ${nodeLabel(node.type)} ${node.type}`.toLocaleLowerCase().includes(term))).slice(0, 12) : []
+
   const choose = (node: GraphNode) => {
-    if (!match) return
-    const label = node.label.replace(/\n/g, ' ')
-    const next = match.index + label.length
-    onReference({ id: Number(node.id.split(':')[1]), type: node.type, label },
-      value.slice(0, match.index) + label + value.slice(caret))
-    setOpen(false)
-    setIndex(0)
-    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(next, next) })
+    if (!editor || !match || disabled) return
+    editor.chain().focus().insertContentAt({ from: match.from, to: match.to }, {
+      type: StoryReference.name, attrs: { id: Number(node.id.split(':')[1]), type: node.type, label: node.label.replace(/\n/g, ' ') },
+    }).run()
+    setMatch(null)
   }
-  return <div className="field summary-input" data-field="summary">
-    <label htmlFor="beat-summary-input">摘要</label>
-    <textarea id="beat-summary-input" ref={input} value={value} rows={5} placeholder="输入摘要，键入 / 引用故事节点"
-      aria-expanded={Boolean(match)} onBlur={(event) => { if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) setOpen(false) }}
-      onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-      onChange={(event) => {
-        setCaret(event.currentTarget.selectionStart)
-        setOpen(true)
-        setIndex(0)
-        onChange(event.currentTarget.value)
-      }}
-      onKeyDown={(event) => {
-        if (!match) return
-        if (event.key === 'Escape') { event.preventDefault(); setOpen(false); return }
-        if (!options.length) return
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault()
-          setIndex((current) => (current + options.length + (event.key === 'ArrowDown' ? 1 : -1)) % options.length)
-        }
-        if (event.key === 'Enter') { event.preventDefault(); choose(options[index] ?? options[0]!) }
-      }} />
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!match || event.nativeEvent.isComposing || !(event.target as HTMLElement).closest('.reference-editor')) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      setMatch(null)
+    } else if (options.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault()
+      setIndex((current) => (current + options.length + (event.key === 'ArrowDown' ? 1 : -1)) % options.length)
+    } else if (event.key === 'Enter' && options.length) {
+      event.preventDefault()
+      choose(options[index] ?? options[0]!)
+    }
+  }
+
+  return <div className="field summary-input" data-disabled={disabled}
+    onKeyDownCapture={onKeyDown}
+    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMatch(null) }}>
+    <span id={id}>{label}</span>
+    <EditorContent editor={editor} />
     {match && <div className="summary-references" role="group" aria-label="引用故事节点">
-      <select aria-label="引用的节点类型" value={type} onChange={(event) => { setType(event.target.value); setIndex(0) }}>
+      {Boolean(nodes?.length) && <select aria-label="引用的节点类型" value={type} onChange={(event) => { setType(event.target.value); setIndex(0) }}>
         <option value="">所有节点类型</option>
-        {[...new Set(nodes.map((node) => node.type))].map((key) => <option key={key} value={key}>{nodeLabel(key)}</option>)}
-      </select>
+        {[...new Set(nodes?.map((node) => node.type))].map((key) => <option key={key} value={key}>{nodeLabel(key)}</option>)}
+      </select>}
       {options.length ? options.map((node, option) => <button key={node.id} type="button" data-active={option === index}
         onPointerDown={(event) => event.preventDefault()} onClick={() => choose(node)}>
         <strong>{node.label}</strong><small>{nodeLabel(node.type)}</small>
-      </button>) : <p className="muted">{nodes.length ? '没有匹配的节点' : '没有可引用的节点'}</p>}
-    </div>}
-    {references.length > 0 && <div className="summary-chips" role="group" aria-label="已引用节点">
-      {references.map((reference) => <button key={`${reference.type}:${reference.id}`} type="button"
-        aria-label={`移除引用 ${reference.label}`} onClick={() => onRemove(reference)}
-        title={`移除引用 · ${nodeLabel(reference.type)}`}>
-        {reference.label}<span aria-hidden="true">×</span>
-      </button>)}
+      </button>) : <p className="muted">{!nodes ? '正在读取节点…' : nodes.length ? '没有匹配的节点' : '没有可引用的节点'}</p>}
     </div>}
   </div>
 }

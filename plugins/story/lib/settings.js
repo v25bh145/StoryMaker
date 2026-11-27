@@ -1,7 +1,9 @@
 'use strict'
 
+const { catalog, providerChoices, LEGACY_PROVIDER } = require('./model-catalog')
+
 const DEFAULT_MAX_WORKERS = 2
-const MODELS = { llm: { legacyKey: 'deepseekKey', legacyEnv: 'DEEPSEEK_API_KEY' }, vlm: { legacyKey: 'glmKey', legacyEnv: 'GLM_API_KEY' } }
+const MODELS = { llm: { legacyKey: 'deepseekKey' }, vlm: { legacyKey: 'glmKey' } }
 
 const asString = (value) => typeof value === 'string' ? value.trim() : ''
 
@@ -11,10 +13,17 @@ function normalizeSettings(raw) {
   const maxWorkers = Number(input.maxWorkers)
   const models = {}
   for (const [kind, { legacyKey }] of Object.entries(MODELS)) {
+    const saved = input[kind] ?? {}
+    const key = asString(saved.key ?? input[legacyKey])
+    const baseUrl = asString(saved.baseUrl)
+    const model = asString(saved.model)
+    const provenance = saved.provider || (!baseUrl && !model && key ? LEGACY_PROVIDER[kind] : '')
+    const entry = Object.hasOwn(catalog, provenance) ? catalog[provenance] : null
     models[kind] = {
-      baseUrl: asString(input[kind]?.baseUrl),
-      model: asString(input[kind]?.model),
-      key: asString(input[kind]?.key ?? input[legacyKey]),
+      baseUrl: entry?.[kind] ? entry.baseUrl : baseUrl,
+      model: model || entry?.[kind]?.[0]?.id || '',
+      key,
+      ...(entry?.[kind] ? { provider: provenance, reasoning: asString(saved.reasoning) } : {}),
     }
   }
   return {
@@ -32,11 +41,27 @@ function mergeSettings(current, patch) {
   for (const [kind, { legacyKey }] of Object.entries(MODELS)) {
     const model = patch[kind] ?? {}
     const initial = base[kind]
+    const provider = model.provider === 'custom' ? undefined : model.provider ?? (model.baseUrl === undefined ? initial.provider : undefined)
+    if (provider !== undefined) {
+      const entry = Object.hasOwn(catalog, provider) ? catalog[provider] : null
+      const selected = entry?.[kind]?.find((item) => item.id === (model.model ?? initial.model))
+      const reasoning = asString(model.reasoning ?? initial.reasoning)
+      if (!selected || (reasoning && !selected.thinking.includes(reasoning))) {
+        throw Object.assign(new Error('所选提供商不支持该模型或思考强度'), { code: 'E_INVALID' })
+      }
+      const sameEndpoint = initial.baseUrl === entry.baseUrl
+      next[kind] = { provider, baseUrl: entry.baseUrl, model: selected.id, reasoning, key: asString(model.key ?? patch[legacyKey] ?? (sameEndpoint ? initial.key : '')) }
+      continue
+    }
+
     const baseUrl = asString(model.baseUrl ?? initial.baseUrl).replace(/\/+$/, '')
+    if (model.provider === 'custom' && !baseUrl) {
+      throw Object.assign(new Error('请填写自定义 API 地址'), { code: 'E_INVALID' })
+    }
     if (baseUrl) {
       let endpoint
       try { endpoint = new URL(baseUrl) } catch { throw Object.assign(new Error('模型 API 地址格式无效'), { code: 'E_INVALID' }) }
-      if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      if (!['http:', 'https:'].includes(endpoint.protocol) || !endpoint.hostname || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
         throw Object.assign(new Error('请填写不含认证信息、查询参数和片段的 HTTP(S) API 地址'), { code: 'E_INVALID' })
       }
     }
@@ -49,41 +74,28 @@ function mergeSettings(current, patch) {
       throw Object.assign(new Error('自定义 API 地址需要填写模型名称'), { code: 'E_INVALID' })
     }
   }
-  return next
+  return normalizeSettings(next)
 }
 
 function buildEnv(settings, base = process.env) {
-  const env = { ...base }
+  return { ...base, STORYDB_MAX_WORKERS: String(normalizeSettings(settings).maxWorkers) }
+}
+
+function jobModels(settings) {
   const normalized = normalizeSettings(settings)
-  for (const [kind, { legacyEnv }] of Object.entries(MODELS)) {
-    const { key, model, baseUrl } = normalized[kind]
-    const prefix = `STORYDB_${kind.toUpperCase()}`
-    if (baseUrl) {
-      env[`${prefix}_BASE_URL`] = baseUrl
-      if (!key) delete env[`${prefix}_API_KEY`]
-    }
-    if (model) env[`${prefix}_MODEL`] = model
-    if (key) {
-      env[`${prefix}_API_KEY`] = key
-      if (!baseUrl && !env[`${prefix}_BASE_URL`]) env[legacyEnv] = key
-    }
-  }
-  env.STORYDB_MAX_WORKERS = String(normalized.maxWorkers)
-  return env
+  return Object.fromEntries(Object.keys(MODELS).flatMap((kind) => {
+    const { baseUrl, model, key, provider, reasoning } = normalized[kind]
+    if (!baseUrl || !model || !key) return []
+    return [[kind, { baseUrl, model, apiKey: key, ...(provider ? { provider } : {}), ...(reasoning ? { reasoning } : {}) }]]
+  }))
 }
 
 function publicView(settings) {
   const normalized = normalizeSettings(settings)
-  const env = buildEnv(normalized)
   const models = {}
-  for (const [kind, { legacyEnv }] of Object.entries(MODELS)) {
-    const prefix = `STORYDB_${kind.toUpperCase()}`
-    const baseUrl = env[`${prefix}_BASE_URL`] || ''
-    models[kind] = {
-      baseUrl,
-      model: env[`${prefix}_MODEL`] || '',
-      hasKey: Boolean(env[`${prefix}_API_KEY`] || (!baseUrl && env[legacyEnv])),
-    }
+  for (const kind of Object.keys(MODELS)) {
+    const { baseUrl, model, provider, reasoning, key } = normalized[kind]
+    models[kind] = { baseUrl, model, provider: provider || (baseUrl ? 'custom' : ''), reasoning: reasoning || '', hasKey: Boolean(key) }
   }
   return { ...models, pythonPath: normalized.pythonPath, port: normalized.port, maxWorkers: normalized.maxWorkers }
 }
@@ -101,12 +113,11 @@ function describe(settings) {
 function redact(text, settings) {
   const normalized = normalizeSettings(settings)
   let output = String(text ?? '')
-  for (const [kind, { legacyEnv }] of Object.entries(MODELS)) {
-    for (const key of [normalized[kind].key, process.env[legacyEnv], process.env[`STORYDB_${kind.toUpperCase()}_API_KEY`]]) {
-      if (key && key.length >= 6) output = output.split(key).join('***')
-    }
+  for (const kind of Object.keys(MODELS)) {
+    const key = normalized[kind].key
+    if (key.length >= 6) output = output.split(key).join('***')
   }
   return output
 }
 
-module.exports = { DEFAULT_MAX_WORKERS, normalizeSettings, mergeSettings, buildEnv, describe, publicView, redact }
+module.exports = { DEFAULT_MAX_WORKERS, normalizeSettings, mergeSettings, buildEnv, jobModels, describe, publicView, redact, providerChoices }

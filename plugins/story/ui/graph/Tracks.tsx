@@ -74,10 +74,11 @@ function lanesFor(clips: Clip[]) {
   return lanes.length ? lanes : [[]]
 }
 
-export function Tracks({ rows, dbPath, onDirty, onReload }: {
+export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
   rows: Record<string, Row[]>; dbPath: string
   onDirty: (dirty: boolean) => void
   onReload: () => void
+  onShotsSaved: (spans: Record<number, Span>) => void
 }) {
   const [episode, setEpisode] = useState<number>()
   const [preferredDraft, setPreferredDraft] = useState<number>()
@@ -155,6 +156,8 @@ export function Tracks({ rows, dbPath, onDirty, onReload }: {
           base: draftBase.current[key] }
       })
       await call('story.saveTimeline', { path: dbPath, episodeId, changes }, 30_000)
+      onShotsSaved(Object.fromEntries(changes.filter(({ type }) => type === 'shot')
+        .map(({ id, start, end }) => [id, { start, end }])))
       setStored((current) => ({ ...current, ...Object.fromEntries(Object.entries(draft).filter(([key]) => !key.startsWith('shot:'))) }))
       setDraft({})
       draftBase.current = {}
@@ -164,7 +167,7 @@ export function Tracks({ rows, dbPath, onDirty, onReload }: {
       setError(messageOf(cause))
       return false
     } finally { setBusy(false) }
-  }, [clipDirty, episodeId, busy, originals, draft, dbPath, onReload])
+  }, [clipDirty, episodeId, busy, originals, draft, dbPath, onReload, onShotsSaved])
 
   const saveAll = useCallback(async () => {
     if (!await saveTimeline()) return false

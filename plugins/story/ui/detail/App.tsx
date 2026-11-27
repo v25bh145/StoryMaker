@@ -1,3 +1,4 @@
+import type { WindowGroupInfo } from '@storymaker/manifest'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
 import { useDeleteRecord } from '../DeleteRecord'
@@ -32,6 +33,7 @@ interface RecordPayload {
   fields: Record<string, unknown>
   related: Record<string, Array<Record<string, unknown>>>
   meta: { type: string; table: string; label: string }
+  neighbors?: { previous: number | null; next: number | null }
 }
 
 function text(value: unknown): string {
@@ -73,6 +75,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [navigating, setNavigating] = useState(false)
   const [savedAt, setSavedAt] = useState('')
   const [conflict, setConflict] = useState(false)
   const [jobBusy, setJobBusy] = useState(false)
@@ -88,7 +91,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     return schema.tables.find((item) => item.name === name) ?? null
   }, [schema, state.type])
 
-  const oldSchema = (schema?.schemaVersion ?? 24) < (schema?.currentSchemaVersion ?? 24)
+  const oldSchema = (schema?.schemaVersion ?? 25) < (schema?.currentSchemaVersion ?? 25)
 
   const editableColumns = useMemo(
     () => (table?.columns ?? [])
@@ -229,9 +232,10 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     setSavedAt(new Date().toLocaleTimeString())
   }, [embedded, load, onEmbeddedSaved])
 
+  const insertion = beatPosition ?? (state.position?.beforeId ? String(state.position.beforeId) : state.position?.afterId ? 'after' : '')
   const position = state.draft && state.type === 'beat'
-    ? beatPosition === undefined || beatPosition === 'after' ? state.position ?? {}
-      : beatPosition === '' ? {} : { beforeId: Number(beatPosition) }
+    ? insertion === 'after' ? state.position
+      : insertion && insertion !== 'end' ? { beforeId: Number(insertion) } : {}
     : state.position
 
   const save = useCallback(async (): Promise<boolean> => {
@@ -319,6 +323,46 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     return () => { offSave(); offClose() }
   }, [save, state.type, embedded, onEmbeddedSave])
 
+  const visit = async (id: number | null | undefined) => {
+    if (id == null || !state.dbPath || !state.type || navigating || saving || loading) return
+    setNavigating(true)
+    try {
+      let discard = false
+      if (dirtyRef.current) {
+        const choice = await sdk.confirm({
+          title: '未保存的修改', message: '切换记录前要保存当前修改吗？',
+          buttons: ['取消', '放弃修改', '保存后切换'], cancelId: 0, defaultId: 2,
+        })
+        if (choice === 0 || (choice === 2 && !await save())) return
+        discard = choice === 1
+      }
+      const dedupeKey = `story-detail:${state.dbPath}:${state.type}:${id}`
+      const groups = await sdk.request<WindowGroupInfo[]>('main', 'window.query', { typeId: 'story-detail', dedupeKey })
+      const existing = groups.flatMap((group) => group.tabs).find((entry) => entry.dedupeKey === dedupeKey)
+      if (existing) {
+        if (discard) await load(state)
+        await sdk.request('main', 'window.focus', { id: existing.id })
+        return
+      }
+      await sdk.request('main', 'window.retarget', { dedupeKey })
+      const next = { dbPath: state.dbPath, type: state.type, id }
+      stateRef.current = next
+      sdk.saveState(next)
+      setState(next)
+      setRecord(null)
+      setRelated({})
+      setOriginal({})
+      setValues({})
+      setSavedAt('')
+      setConflict(false)
+      setSummaryReferences([])
+      setBeatPosition(undefined)
+      setTab('fields')
+      await load(next)
+    } catch (cause) { setError(messageOf(cause)) }
+    finally { setNavigating(false) }
+  }
+
   const label = record?.meta?.label || text(values.name || values.title || values.statement || values.subject || values.alias || values.id)
 
   const filename = state.dbPath?.split(/[\\/]/).pop() || '故事详情'
@@ -349,6 +393,12 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
           <p className="detail-path">{center ? nodeLabel(state.type) : state.dbPath}</p>
         </div>
         <div className="detail-actions">
+          {!embedded && center && <div className="detail-neighbors" role="group" aria-label="遍历同类记录">
+            <button disabled={record?.neighbors?.previous == null || loading || navigating || saving}
+              onClick={() => void visit(record?.neighbors?.previous)}>上一个</button>
+            <button disabled={record?.neighbors?.next == null || loading || navigating || saving}
+              onClick={() => void visit(record?.neighbors?.next)}>下一个</button>
+          </div>}
           {!embedded && <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>在全图中查看</button>}
           {state.draft && state.type === 'beat' && <button onClick={() => void call('story.openGraph', { path: state.dbPath, generation: true }).catch((cause) => setError(messageOf(cause)))}>由提示词生成</button>}
           {!state.draft && state.type && state.id != null && <button className="danger" disabled={!record || loading || saving || jobBusy || oldSchema || removal.busy}
@@ -389,9 +439,10 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
               <h2>基本信息</h2>
               <div className="field-grid">
                 {state.type === 'beat' && <label className="field"><span>{state.draft ? '插入位置' : '顺序'}</span>
-                  {state.draft ? <select aria-label="插入位置" value={beatPosition ?? state.position?.beforeId ?? (state.position?.afterId ? 'after' : '')}
+                  {state.draft ? <select aria-label="插入位置" value={insertion}
                     onChange={(event) => setBeatPosition(event.target.value)}>
-                    <option value="">放在末尾</option>
+                    <option value="">请选择</option>
+                    <option value="end">放在末尾</option>
                     {state.position?.afterId && <option value="after">在所选拍之后</option>}
                     {nodes.filter((node) => node.type === 'beat').sort((a, b) => Number(a.attrs?.ordinal) - Number(b.attrs?.ordinal))
                       .map((node) => <option key={node.id} value={node.id.split(':')[1]}>在「{node.label}」之前</option>)}
@@ -399,17 +450,12 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
                 </label>}
                 {editableColumns.filter((column) => state.type !== 'beat' || column.name !== 'ordinal').map((column) => (
                   state.type === 'beat' && column.name === 'summary'
-                    ? <SummaryInput key={column.name} value={text(values.summary)} nodes={nodes} references={summaryReferences}
-                      onChange={(summary) => {
+                    ? <SummaryInput key={`${state.dbPath}:${state.id ?? 'new'}`} label="摘要" value={text(values.summary)} nodes={nodes}
+                      placeholder="输入摘要，键入 / 引用故事节点"
+                      onChange={(summary, references) => {
                         setValues((previous) => ({ ...previous, summary }))
-                        setSummaryReferences((previous) => previous.filter(({ label }) => summary.includes(label)))
-                      }}
-                      onReference={(reference, summary) => {
-                        setValues((previous) => ({ ...previous, summary }))
-                        setSummaryReferences((previous) => [...previous.filter(({ type, id, label }) =>
-                          (type !== reference.type || id !== reference.id) && summary.includes(label)), reference])
-                      }}
-                      onRemove={(reference) => setSummaryReferences((previous) => previous.filter((item) => item !== reference))} />
+                        setSummaryReferences(references)
+                      }} />
                     :
                   <Field
                     key={column.name}
@@ -427,7 +473,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
               summary={text(values.summary)} fields={summaryFields} labels={FIELD_LABELS} nodes={nodes}
               references={summaryReferences}
               hasContext={['title', 'goal', 'obstacle', 'outcome', 'function_tag'].some((name) => text(values[name]).trim())}
-              tables={schema?.tables ?? []} nodeTypes={schema?.nodeTypes ?? {}} position={position} track={state.track} sceneLink={state.sceneLink}
+              tables={schema?.tables ?? []} nodeTypes={schema?.nodeTypes ?? {}} position={position} atEnd={insertion === 'end'} track={state.track} sceneLink={state.sceneLink}
               disabled={oldSchema || jobBusy || saving || relations.length > 0} draftRelations={relations.length > 0} onApplied={(id) => void acceptRecord(id)} />}
           </>
         )}

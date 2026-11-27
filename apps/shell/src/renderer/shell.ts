@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla'
 import {
   BusHub,
   buildWorkspace,
+  normalizeSkillHistory,
   checkSessionState,
   attachesToEdge,
   clampRect,
@@ -297,6 +298,7 @@ export class ShellRuntime {
   #registry: RegistrySnapshot | null = null
   #typeMap = new Map<string, RegistryWindowType>()
   #commandMap = new Map<string, RegistryCommand>()
+  #skillHistory: string[] = []
   #theme: ThemeSource = 'system'
   #z = 0
   #seq = 0
@@ -364,6 +366,7 @@ export class ShellRuntime {
         warnings,
       })
 
+      this.#skillHistory = normalizeSkillHistory(bootstrap.workspace?.skillHistory)
       this.#applyTheme(await window.host.getTheme())
       this.#setupBus()
       this.#setupDom()
@@ -463,6 +466,13 @@ export class ShellRuntime {
       this.scheduleSave()
       return { ok: true }
     })
+    hub.handle('main', 'story.skills.history', () => [...this.#skillHistory])
+    hub.handle('main', 'story.skills.remember', (payload) => {
+      const paths = normalizeSkillHistory((payload as { paths?: unknown } | null)?.paths)
+      this.#skillHistory = normalizeSkillHistory([...paths, ...this.#skillHistory])
+      this.scheduleSave()
+      return [...this.#skillHistory]
+    })
     hub.handle('main', 'layout.snapshot', async () => this.snapshot())
     hub.handle('main', 'layout.presets.list', async () => this.presets)
     hub.handle('main', 'layout.presets.save', async () => this.savePreset())
@@ -497,7 +507,7 @@ export class ShellRuntime {
       return { ok: true }
     })
     hub.handle('main', 'dialog.openFolder', async (payload) => {
-      const options = (payload ?? {}) as { defaultPath?: string }
+      const options = (payload ?? {}) as Parameters<typeof window.host.openFolder>[0]
       return window.host.openFolder(options)
     })
     hub.handle('main', 'dialog.openImage', async (payload) => {
@@ -817,7 +827,7 @@ export class ShellRuntime {
   }
 
   async openSettings(section?: string) {
-    const root = await this.createWindow({ typeId: 'settings', title: '外观' })
+    const root = await this.createWindow({ typeId: 'settings', title: '外观' }, { settingsRoot: true })
     const sections = this.registry.windowTypes.filter((type) => type.settingsPage && type.id !== 'settings')
     let activeId = root.tabId
     for (const type of sections) {
@@ -826,7 +836,7 @@ export class ShellRuntime {
       if (type.id === section) activeId = page.tabId
     }
     this.activateTab(activeId)
-    return { ok: true, groupId: root.id, windowId: activeId }
+    return { ok: true, groupId: root.id, windowId: activeId, created: root.created }
   }
 
   isSettingsPage(typeId: string): boolean {
@@ -835,8 +845,12 @@ export class ShellRuntime {
 
   async createWindow(
     input: CreateWindowInput,
-    options: { silent?: boolean } = {},
+    options: { silent?: boolean; settingsRoot?: boolean } = {},
   ): Promise<{ id: string; tabId: string; created: boolean }> {
+    if (input.typeId === 'settings' && !options.settingsRoot) {
+      const { groupId, windowId, created } = await this.openSettings()
+      return { id: groupId, tabId: windowId, created }
+    }
     const type = this.#typeMap.get(input.typeId)
     if (!type) throw busError('E_NOT_FOUND', `窗口类型 ${input.typeId} 未注册`)
     if (!this.#pluginEnabled(type.pluginId)) {
@@ -1677,7 +1691,7 @@ export class ShellRuntime {
     const { groups, tabs } = this.store.getState()
     const protectedGroup = (group: GroupView) => group.tabIds.some((id) => {
       const type = this.#typeMap.get(tabs[id]?.typeId ?? '')
-      return type?.settingsPage || type?.standalone
+      return type?.standalone
     })
     const source = groups[sourceGroupId]
     const candidates = Object.values(groups)
@@ -3073,7 +3087,7 @@ export class ShellRuntime {
   async dispatchCommand(commandId: string, args?: Record<string, unknown>): Promise<void> {
     // 菜单里的窗口项不经过插件：window.new:<typeId> 走创建路由，window.show:<typeId>
     // 找到已经在跑的窗口并把它提上来（单例类型打勾项就是这条路）。
-    if (commandId === 'app.settings') {
+    if (commandId === 'app.settings' || commandId === 'window.show:settings') {
       await this.openSettings()
       return
     }
@@ -3243,7 +3257,7 @@ export class ShellRuntime {
       case 'app.about':
         await window.host.message({
           title: '关于 StoryMaker',
-          message: `StoryMaker ${this.bootstrap.frameworkVersion}\nElectron 桌面窗口框架`,
+          message: `StoryMaker ${this.bootstrap.frameworkVersion}\n小说与剧本创作工作台`,
         })
         return
       default:
@@ -3567,7 +3581,9 @@ export class ShellRuntime {
             context: tab.context,
           })),
       }))
-    return buildWorkspace(records, focusedId, this.#z, new Date(), this.presets, this.desktop())
+    const snapshot = buildWorkspace(records, focusedId, this.#z, new Date(), this.presets, this.desktop())
+    if (this.#skillHistory.length) snapshot.skillHistory = [...this.#skillHistory]
+    return snapshot
   }
 
   scheduleSave(): void {

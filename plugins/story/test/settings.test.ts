@@ -6,6 +6,7 @@ const settings = require('../lib/settings.js') as {
   normalizeSettings: (raw?: unknown) => Record<string, unknown>
   mergeSettings: (current: unknown, patch: unknown) => Record<string, unknown>
   buildEnv: (value: unknown, base?: Record<string, string>) => Record<string, string>
+  jobModels: (value: unknown) => Record<string, unknown>
   describe: (value: unknown) => Record<string, string>
   publicView: (value: unknown) => Record<string, unknown>
   redact: (text: string, value: unknown) => string
@@ -18,7 +19,7 @@ describe('normalizeSettings', () => {
   it('裁剪空白并在类型不对时回落到默认值', () => {
     expect(
       settings.normalizeSettings({ deepseekKey: '  x  ', port: 70000, maxWorkers: 99 }),
-    ).toEqual({ llm: { key: 'x', baseUrl: '', model: '' }, vlm: { key: '', baseUrl: '', model: '' }, pythonPath: '', port: 0, maxWorkers: 2 })
+    ).toEqual({ llm: { key: 'x', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', provider: 'deepseek', reasoning: '' }, vlm: { key: '', baseUrl: '', model: '' }, pythonPath: '', port: 0, maxWorkers: 2 })
     expect(settings.normalizeSettings(null)).toEqual({
       llm: { key: '', baseUrl: '', model: '' },
       vlm: { key: '', baseUrl: '', model: '' },
@@ -38,16 +39,13 @@ describe('normalizeSettings', () => {
 })
 
 describe('密钥卫生', () => {
-  it('buildEnv 只在有值时注入，并带上并发上限', () => {
-    const env = settings.buildEnv({ deepseekKey: DEEPSEEK, maxWorkers: 3 }, { PATH: '/bin' })
-    expect(env.DEEPSEEK_API_KEY).toBe(DEEPSEEK)
-    expect(env).not.toHaveProperty('GLM_API_KEY')
-    expect(env.STORYDB_MAX_WORKERS).toBe('3')
-    expect(env.PATH).toBe('/bin')
-
-    const base = { DEEPSEEK_API_KEY: 'from-env', GLM_API_KEY: 'glm-from-env' }
-    expect(settings.buildEnv({}, base)).toMatchObject(base)
-    expect(settings.buildEnv({ deepseekKey: DEEPSEEK }, base)).toMatchObject({ ...base, DEEPSEEK_API_KEY: DEEPSEEK })
+  it('守护进程环境仅接收并发设置，已保存的模型随作业提交', () => {
+    const saved = { deepseekKey: DEEPSEEK, maxWorkers: 3 }
+    expect(settings.buildEnv(saved, { PATH: '/bin' })).toEqual({ PATH: '/bin', STORYDB_MAX_WORKERS: '3' })
+    expect(settings.jobModels(saved)).toMatchObject({
+      llm: { apiKey: DEEPSEEK, baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' },
+    })
+    expect(settings.jobModels({})).toEqual({})
   })
 
   it('describe 只给「已配置/未配置」，publicView 只给布尔', () => {
@@ -73,8 +71,20 @@ it('更换模型地址时不会带上旧地址的密钥', () => {
     llm: { baseUrl: 'https://vendor.example/v1/', model: 'story-model' },
   })
   expect(next.llm).toEqual({ baseUrl: 'https://vendor.example/v1', model: 'story-model', key: '' })
-  const env = settings.buildEnv(next, { STORYDB_LLM_API_KEY: 'env-key' })
-  expect(env.STORYDB_LLM_API_KEY).toBeUndefined()
-  expect(env.STORYDB_LLM_BASE_URL).toBe('https://vendor.example/v1')
-  expect(env.STORYDB_VLM_API_KEY).toBe(GLM)
+  expect(settings.jobModels(next)).not.toHaveProperty('llm')
+  expect(settings.jobModels(next)).toMatchObject({ vlm: { apiKey: GLM } })
+})
+
+it('目录模型使用对应提供商的地址、密钥和思考强度', () => {
+  const next = settings.mergeSettings({ deepseekKey: DEEPSEEK, glmKey: GLM }, {
+    llm: { provider: 'openai', model: 'gpt-5.4-mini', reasoning: 'high' },
+    vlm: { provider: 'glm', model: 'glm-4.6v-flash', reasoning: 'none' },
+  })
+  expect(next.llm).toMatchObject({ key: '' })
+  const configured = settings.mergeSettings(next, { llm: { key: 'openai-key' } })
+  expect(settings.jobModels(configured)).toEqual({
+    llm: { baseUrl: 'https://api.openai.com/v1', apiKey: 'openai-key', model: 'gpt-5.4-mini', provider: 'openai', reasoning: 'high' },
+    vlm: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: GLM, model: 'glm-4.6v-flash', provider: 'glm', reasoning: 'none' },
+  })
+  expect(() => settings.mergeSettings(next, { vlm: { reasoning: 'high' } })).toThrow('所选提供商不支持')
 })

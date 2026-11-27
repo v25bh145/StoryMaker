@@ -2,8 +2,17 @@
 
 > 历史设计稿 · 2026-11-25。当前故事窗口以 [发布说明](story-graph-and-detail-release.md) 中的全图、节点列表与详情关联图为准。
 > 取代：`docs/specs/storydb-integration.md` 中旧「故事窗口」的浏览与发起部分（服务层、agent 注入、打包仍沿用）
-> 关联：ADR-0016（storyDB 服务与双入口）、`docs/CONTEXT.md`（窗口/标签/组/dedupeKey）、storyDB schema v24
+> 关联：ADR-0016（storyDB 服务与双入口）、`docs/CONTEXT.md`（窗口/标签/组/dedupeKey）、storyDB schema v25
 > 跨仓：`../storyDB` 新增 serve API v2；本仓新增 core `tasks` 插件、`story-graph` / `story-detail` 窗口
+
+## v25 创作与审阅
+
+- 新建故事库可从一句设想生成三个开场。作者可添加提示技能，选中并修改一个开场后确认写入，首场与拍和角色一起落库。
+- 「由提示词生成」和「从摘要整理拍」在提交前提供「上下文控制」。生成任务可自动推断或选择叙事位置。摘要整理随插入位置确定叙事位置。两处均可选择客观、读者或角色视角，可固定或排除条目，也可查看上次任务实际使用的记忆。
+- 「由提示词生成」可预览新增、修改和删除，删除项显示级联、解绑和软引用重置。空方案显示无变更。连续性校验发现的规则问题也会在变更预览中提示。
+- 「连续性校验」可添加提示技能。结果含结构规则和有证据的 AI 建议，支持定位记录，并将建议带入生成表单审核。校验过程为只读。
+- 「审阅」使用唯一视图 `v_review_queue`，按严重程度、记录类型及问题筛选。升级 v24 时原位替换内置视图，保留故事表和已有行。
+
 
 ## 0. 摘要
 
@@ -166,7 +175,7 @@
 
 ### 4.2 概览
 
-数据来自 `GET /api/projects/{id}/stats`（§11.7），不是把 `v_overview` 直接铺开。
+数据来自 `GET /api/projects/{id}/stats`（§11.7）。统计由服务直接查询故事表。
 
 **第一屏**
 
@@ -743,7 +752,7 @@ type TaskDetail = TaskSummary & {
   "version": "0.x.y",
   "apiVersion": 2,
   "features": ["schema","rows","records","graph","search","probe","deletePlan","jobLogs","stats"],
-  "schemaVersion": 24
+  "schemaVersion": 25
 }
 ```
 
@@ -756,7 +765,7 @@ type TaskDetail = TaskSummary & {
 
 ```json
 {
-  "schemaVersion": 24,
+  "schemaVersion": 25,
   "tables": [{
     "name": "T1_2_entity", "kind": "table", "readonly": false,
     "columns": [{
@@ -766,7 +775,7 @@ type TaskDetail = TaskSummary & {
     "primaryKey": ["id"],
     "foreignKeys": [{"column":"kind","table":"...","onDelete":"CASCADE"}]
   }],
-  "views": [{"name":"v_overview","readonly":true,"columns":[...]}],
+  "views": [{"name":"v_review_queue","readonly":true,"columns":[...]}],
   "nodeTypes": [{"type":"entity","table":"T1_2_entity","labelField":"name","detail":true}]
 }
 ```
@@ -857,7 +866,7 @@ type TaskDetail = TaskSummary & {
 
 ```json
 {"paths":["/a.db","/b.db"]}
-→ {"results":[{"path":"/a.db","kind":"story","schemaVersion":24,"title":"...","needsMigration":false}]}
+→ {"results":[{"path":"/a.db","kind":"story","schemaVersion":25,"title":"...","needsMigration":false}]}
 ```
 
 - 只读 URI；检查 `user_version`、`T0_1_meta`、`T1_2_entity`、`T2_1_beat` 等关键表；非 SQLite → `sqlite`/`error`。
@@ -868,7 +877,7 @@ type TaskDetail = TaskSummary & {
 
 ```json
 {
-  "meta": {"title":"...","kind":"...","language":"...","targetForm":"...","schemaVersion":24},
+  "meta": {"title":"...","kind":"...","language":"...","targetForm":"...","schemaVersion":25},
   "times": {"recordCreated":"...","recordUpdated":"...","fileMtime":"..."},
   "counts": {"entities":52,"beats":20,"relations":15,"aliases":25,"facts":41,"knowledge":39,"stateChanges":13,"foreshadows":25,"openForeshadows":8,"timelines":2,"plotlines":13,"themes":9,"worldRules":10,"drafts":2,"episodes":8,"scenes":51,"shots":345,"edges":2103},
   "byKind": {"entity": {"character":20,...}},
@@ -1028,7 +1037,7 @@ type TaskDetail = TaskSummary & {
 ## 15. 验收场景
 
 1. **folder**：一个目录含故事库 `.db`、普通 `.db`、`.md`；列表出现「故事库」角标；点故事库开图谱；点普通 `.db` 仍是二进制 toast；点 `.md` 仍是编辑器。
-2. **图谱首屏**：示例库 670 节点；概览计数与 `v_overview` 对得上；图谱默认隐藏镜头；切到拍列表再回图谱，布局不跳。
+2. **图谱首屏**：示例库 670 节点；概览计数与底层故事表一致；图谱默认隐藏镜头；切到拍列表再回图谱，布局不跳。
 3. **过滤/搜索**：实体按 kind=character + importance≥4 过滤；拍按情绪<0 + 出场实体过滤；搜索「张三」聚焦并展开折叠祖先；清除搜索后手动聚焦仍在；过滤掉的搜索结果不可选。
 4. **详情**：改实体名/重要度/档案/别名/关系，Ctrl+S 保存；关窗弹 dirty 确认；再次打开同节点命中同一窗口；两个不同节点可并排。
 5. **create**：`+` 新建拍，问题式文案、ordinal 默认下一个；Ctrl+S 前不落库；保存后图谱出现并聚焦；取消无行。

@@ -105,7 +105,7 @@ export interface HostApi {
   sendPluginBus(envelope: Envelope): void
   confirm(options: DialogConfirmOptions): Promise<number>
   message(options: MessageOptions): Promise<void>
-  openFolder(options?: { defaultPath?: string }): Promise<string[]>
+  openFolder(options?: { defaultPath?: string; title?: string; single?: boolean }): Promise<string[]>
   /** 选一张图片，取消时返回 null。 */
   openImage(options?: { defaultPath?: string }): Promise<string | null>
   /** 选文件（可多选），取消时返回空数组。 */

@@ -18,14 +18,13 @@ files:
   - plugins/**/dist/**/*
   - plugins/**/manifest.json
   - plugins/**/package.json
+  - plugins/*/main.js
+  - plugins/*/lib/**/*
   - package.json
 
 extraResources:
-  # 相对 app 资源目录（macOS 上是 Contents/Resources）落成 python/。
-  - from: resources/python
-    to: python
-    filter:
-      - '**/*'
+  - from: build/storymaker-icon.png
+    to: storymaker-icon.png
 
 asar: true
 asarUnpack:
@@ -33,7 +32,13 @@ asarUnpack:
   - plugins/*/main.js
   - plugins/*/lib/**
 
+afterSign: scripts/sign-macos.mjs
+
 mac:
+  icon: build/storymaker-icon.icns
+  extraResources:
+    - from: resources/python
+      to: python
   category: public.app-category.productivity
   target:
     - target: dmg
@@ -47,8 +52,20 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   identity: null # 由 CSC_IDENTITY 决定；为空时签成 ad-hoc，只够本机跑
-  # afterSign 只拿到 app 路径与产物目录；签名逻辑在脚本里，便于单独复跑。
-  afterSign: scripts/sign-macos.mjs
+win:
+  icon: build/storymaker-icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  extraResources:
+    - from: resources/python-win-x64
+      to: python
+
+nsis:
+  artifactName: StoryMaker-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
 
 dmg:
   contents:

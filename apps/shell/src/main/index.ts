@@ -16,13 +16,18 @@ import { PluginHost } from './plugins'
 import { WorkspaceStore } from './workspace-store'
 
 const TEST = process.env.STORYMAKER_TEST === '1'
+// 品牌化的开发版可执行文件也可能返回 isPackaged=true，传入源码目录时仍走开发路径。
+const isPackaged = app.isPackaged && !process.defaultApp
+const userDataPath = app.getPath('userData')
+app.setName('StoryMaker')
+app.setAboutPanelOptions({ applicationName: 'StoryMaker', applicationVersion: app.getVersion() })
 
 /**
  * 测试用户目录必须在任何 path / cookie 读取之前落地：WorkspaceStore、PluginHost、
  * Electron session 都从这里取根目录，晚一步就会写到真实用户目录里。
  */
 const testUserData = process.env.STORYMAKER_USER_DATA
-if (testUserData) app.setPath('userData', path.resolve(testUserData))
+app.setPath('userData', testUserData ? path.resolve(testUserData) : userDataPath)
 if (TEST) app.disableHardwareAcceleration()
 
 /**
@@ -139,13 +144,10 @@ const log = (...args: unknown[]): void => {
   console.log('[storymaker]', ...args)
 }
 
-const devPluginDirs = (): string[] => {
-  const dirs: string[] = []
-  if (!app.isPackaged) {
-    const repoRoot = path.resolve(app.getAppPath(), '..', '..')
-    const repoPlugins = path.join(repoRoot, 'plugins')
-    if (fs.existsSync(repoPlugins)) dirs.push(repoPlugins)
-  }
+const builtInPlugins = () => path.resolve(app.getAppPath(), ...(isPackaged ? [] : ['..', '..']), 'plugins')
+
+const pluginDirs = (): string[] => {
+  const dirs = [builtInPlugins()]
   for (const arg of process.argv) {
     if (arg.startsWith('--plugin-dir=')) dirs.push(path.resolve(arg.slice('--plugin-dir='.length)))
   }
@@ -172,10 +174,10 @@ const readBootstrap = (): BootstrapResult => {
       paths: {
         userData: app.getPath('userData'),
         plugins: path.join(app.getPath('userData'), 'plugins'),
-        repoPlugins: path.resolve(app.getAppPath(), '..', '..', 'plugins'),
+        repoPlugins: builtInPlugins(),
       },
       platform: process.platform,
-      isPackaged: app.isPackaged,
+      isPackaged,
     },
     warnings: [...plugins.warnings, ...read.warnings],
   }
@@ -268,6 +270,10 @@ const applyMenu = (items: NativeMenuItem[]): void => {
   )
 }
 
+const appIconPath = () => isPackaged
+  ? path.join(process.resourcesPath, 'storymaker-icon.png')
+  : path.resolve(app.getAppPath(), '..', '..', 'build', 'storymaker-icon.png')
+
 const createMainWindow = (): BrowserWindow => {
   const window = new BrowserWindow({
     width: 1280,
@@ -275,6 +281,7 @@ const createMainWindow = (): BrowserWindow => {
     minWidth: 900,
     minHeight: 600,
     title: 'StoryMaker',
+    icon: appIconPath(),
     backgroundColor: '#e9edf3',
     show: false,
     webPreferences: {
@@ -448,7 +455,7 @@ const registerIpc = (): void => {
     })
   })
 
-  ipcMain.handle(CHANNELS.openFolder, async (_event, options?: { defaultPath?: string }) => {
+  ipcMain.handle(CHANNELS.openFolder, async (_event, options?: { defaultPath?: string; title?: string; single?: boolean }) => {
     // 测试模式：e2e 没办法操作系统目录选择器，用环境变量给的路径序列顶替，循环取用。
     // 延迟用于回归「用户在原生对话框里挑很久，请求被 5 秒超时打断」这条路径。
     if (TEST && testFolders.length > 0) {
@@ -460,17 +467,12 @@ const registerIpc = (): void => {
       return [picked]
     }
     const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
-    const result = parent
-      ? await dialog.showOpenDialog(parent, {
-          title: '添加文件夹',
-          properties: ['openDirectory', 'multiSelections'],
-          defaultPath: options?.defaultPath,
-        })
-      : await dialog.showOpenDialog({
-          title: '添加文件夹',
-          properties: ['openDirectory', 'multiSelections'],
-          defaultPath: options?.defaultPath,
-        })
+    const dialogOptions: Electron.OpenDialogOptions = {
+      title: options?.title || '添加文件夹',
+      properties: options?.single ? ['openDirectory', 'createDirectory'] : ['openDirectory', 'multiSelections'],
+      defaultPath: options?.defaultPath,
+    }
+    const result = parent ? await dialog.showOpenDialog(parent, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
     return result.canceled ? [] : result.filePaths
   })
 
@@ -568,7 +570,7 @@ app.whenReady().then(async () => {
   }
   workspaceStore = new WorkspaceStore(app.getPath('userData'))
   pluginHost = new PluginHost({
-    devPluginDirs: devPluginDirs(),
+    devPluginDirs: pluginDirs(),
     userDataDir: app.getPath('userData'),
     sendToRenderer: (envelope) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(CHANNELS.pluginBus, envelope)
@@ -581,6 +583,7 @@ app.whenReady().then(async () => {
   registerPluginProtocol()
   registerAssetProtocol()
   registerIpc()
+  if (app.dock && !testBackground && !isPackaged) app.dock.setIcon(appIconPath())
   mainWindow = createMainWindow()
 
   app.on('activate', () => {

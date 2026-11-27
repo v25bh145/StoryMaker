@@ -12,5 +12,6 @@ playwright-report/
 .tools/
 .cache/
 resources/python/
+resources/python-win-x64/
 
 .scratch/

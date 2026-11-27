@@ -106,7 +106,6 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     // 按下即激活：拖动时整屏会盖一层 drag-overlay，click 事件落不到标签上，
     // 所以不能指望 onClick 来完成切换。
     shellRuntime.activateTab(tabId)
-    if (shellRuntime.isSettingsPage(shellRuntime.getTab(tabId)?.typeId ?? '')) return
     const onMove = (moveEvent: PointerEvent): void => {
       shellRuntime.setDragPoint(moveEvent.clientX, moveEvent.clientY)
       shellRuntime.setMergeTarget(

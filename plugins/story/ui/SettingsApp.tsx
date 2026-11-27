@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from './api'
 
-interface ModelForm { baseUrl: string; model: string; key: string; clearKey?: boolean }
-interface ModelSettings { baseUrl: string; model: string; hasKey: boolean }
-const emptyModel = { baseUrl: '', model: '', key: '' }
+type ModelKind = 'llm' | 'vlm'
+interface ModelForm { provider: string; baseUrl: string; model: string; reasoning: string; key: string; clearKey?: boolean }
+interface ModelSettings extends Omit<ModelForm, 'key'> { hasKey: boolean }
+interface Provider { id: string; label: string; models: Array<{ id: string; thinking: string[] }> }
+const emptyModel = { provider: '', baseUrl: '', model: '', reasoning: '', key: '' }
+const effortLabels: Record<string, string> = { '': '模型默认', none: '关闭', enabled: '开启', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' }
 
 export function SettingsApp() {
   const [values, setValues] = useState({ llm: emptyModel as ModelForm, vlm: emptyModel as ModelForm, pythonPath: '', maxWorkers: 2 })
   const [saved, setSaved] = useState<{ llm: ModelSettings; vlm: ModelSettings }>()
+  const [providers, setProviders] = useState<Record<ModelKind, Provider[]>>({ llm: [], vlm: [] })
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState<{ code: string; message: string } | null>(null)
@@ -18,11 +22,14 @@ export function SettingsApp() {
   const load = useCallback(async () => {
     try {
       const payload = await call<{
+        modelProviders: Record<ModelKind, Provider[]>
         settings: { pythonPath: string; maxWorkers: number; llm: ModelSettings; vlm: ModelSettings }
       }>('story.settings.get', undefined, 20_000)
       const { llm, vlm, pythonPath, maxWorkers } = payload.settings
       setSaved({ llm, vlm })
-      setValues({ llm: { baseUrl: llm.baseUrl, model: llm.model, key: '' }, vlm: { baseUrl: vlm.baseUrl, model: vlm.model, key: '' }, pythonPath, maxWorkers })
+      setProviders(payload.modelProviders)
+      const form = ({ provider, baseUrl, model, reasoning }: ModelSettings) => ({ provider, baseUrl, model, reasoning, key: '' })
+      setValues({ llm: form(llm), vlm: form(vlm), pythonPath, maxWorkers })
       const list = await call<{ projects: Array<{ path: string; name: string; addedAt?: number }> }>('story.projects.list', undefined, 10_000)
       setProjects(list.projects ?? [])
       try {
@@ -104,8 +111,9 @@ export function SettingsApp() {
         {
           settings: {
             ...Object.fromEntries((['llm', 'vlm'] as const).map((kind) => {
-              const { baseUrl, model, key, clearKey } = values[kind]
-              return [kind, { baseUrl, model, ...(clearKey || key ? { key: clearKey ? '' : key } : {}) }]
+              const { provider, baseUrl, model, reasoning, key, clearKey } = values[kind]
+              return [kind, provider ? { provider, model, reasoning, ...(provider === 'custom' ? { baseUrl } : {}),
+                ...(clearKey || key ? { key: clearKey ? '' : key } : {}) } : {}]
             })),
             pythonPath: values.pythonPath,
             maxWorkers: values.maxWorkers,
@@ -113,7 +121,7 @@ export function SettingsApp() {
         },
         20_000,
       )
-      setMessage('已保存，服务会在下次使用时用新配置重启。')
+      setMessage('已保存。新任务将使用已保存的模型配置。')
       await load()
     } catch (caught) {
       setError({ code: codeOf(caught), message: messageOf(caught) })
@@ -131,19 +139,44 @@ export function SettingsApp() {
           {(['llm', 'vlm'] as const).map((kind) => {
             const value = values[kind]
             const update = (patch: Partial<ModelForm>) => setValues((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }))
-            const hasKey = saved?.[kind].hasKey && saved[kind].baseUrl === value.baseUrl
+            const provider = providers[kind].find((entry) => entry.id === value.provider)
+            const efforts = provider?.models.find((entry) => entry.id === value.model)?.thinking ?? []
+            const hasKey = saved?.[kind].hasKey && saved[kind].provider === value.provider &&
+              (value.provider !== 'custom' || value.baseUrl.trim().replace(/\/+$/, '') === saved[kind].baseUrl)
             return <fieldset className="model-settings" key={kind}>
               <legend>{kind === 'llm' ? 'LLM · 文本' : 'VLM · 视觉'}</legend>
-              <label className="field"><span>API 地址</span><input value={value.baseUrl} onChange={(event) => update({ baseUrl: event.target.value, key: '' })}
-                placeholder={kind === 'llm' ? '留空使用 storyDB 默认配置' : '留空使用默认视觉接口'} /></label>
-              <label className="field"><span>模型名称</span><input value={value.model} onChange={(event) => update({ model: event.target.value })}
-                placeholder="留空使用默认模型" /></label>
+              <label className="field"><span>提供商</span><select aria-label="提供商" value={value.provider} disabled={!saved || saving}
+                onChange={(event) => {
+                  const id = event.target.value
+                  const choice = providers[kind].find((entry) => entry.id === id)
+                  update({ provider: id, baseUrl: id === 'custom' ? saved?.[kind].baseUrl ?? '' : '',
+                    model: choice?.models[0]?.id ?? (id === saved?.[kind].provider ? saved[kind].model : ''),
+                    reasoning: '', key: '', clearKey: false })
+                }}>
+                <option value="" disabled>选择提供商</option>
+                <option value="custom">自定义 API</option>
+                {providers[kind].map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+              </select></label>
+              {provider && <label className="field"><span>模型</span><select aria-label="模型" value={value.model} disabled={saving}
+                onChange={(event) => update({ model: event.target.value, reasoning: '' })}>
+                {provider.models.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}</option>)}
+              </select></label>}
+              {value.provider === 'custom' && <>
+                <label className="field"><span>API 地址</span><input type="url" value={value.baseUrl}
+                  placeholder="https://example.com/v1" onChange={(event) => update({ baseUrl: event.target.value })} /></label>
+                <label className="field"><span>模型</span><input value={value.model}
+                  onChange={(event) => update({ model: event.target.value })} /></label>
+              </>}
+              {efforts.length > 0 && <label className="field"><span>思考强度</span><select aria-label="思考强度" value={value.reasoning} disabled={saving}
+                onChange={(event) => update({ reasoning: event.target.value })}>
+                {efforts.map((effort) => <option key={effort} value={effort}>{effortLabels[effort]}</option>)}
+              </select></label>}
               <label className="field"><span>API 密钥{hasKey ? '（已配置）' : ''}</span><input type="password" autoComplete="off"
-                value={value.key} disabled={value.clearKey} onChange={(event) => update({ key: event.target.value })} /></label>
+                value={value.key} disabled={!value.provider || value.clearKey} onChange={(event) => update({ key: event.target.value })} /></label>
               {hasKey && <label><input type="checkbox" checked={value.clearKey ?? false} onChange={(event) => update({ clearKey: event.target.checked })} /> 清除已保存密钥</label>}
             </fieldset>
           })}
-          <p className="muted">支持 OpenAI 兼容的 Chat Completions 接口。更换 API 地址时，请填写新地址对应的密钥。</p>
+
           <label className="field">
             <span>Python 路径（留空用内置运行时）</span>
             <input
@@ -208,7 +241,7 @@ export function SettingsApp() {
 
         <div className="card">
           <p className="eyebrow">关于</p>
-          <p className="muted">StoryMaker 故事图谱 · storyDB serve v2 · 支持 schema 24。迁移前会自动提示备份。</p>
+          <p className="muted">StoryMaker 故事图谱 · storyDB serve v2 · 支持 schema 25。迁移前会自动提示备份。</p>
           {health && (
             <p className="muted">
               服务 apiVersion {health.apiVersion ?? '?'} · serviceVersion {health.serviceVersion ?? '?'} · schemaVersion {health.schemaVersion ?? '?'}

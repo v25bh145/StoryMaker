@@ -222,6 +222,12 @@ function migrateV1(windows: unknown[]): PersistedGroup[] {
   return groups
 }
 
+export function normalizeSkillHistory(paths: unknown): string[] {
+  if (!Array.isArray(paths)) return []
+  return [...new Set(paths.filter((item): item is string => typeof item === 'string' && item.length <= 4096
+    && /^(?:[\\/]|[a-z]:[\\/])/i.test(item) && /\.(md|txt)$/i.test(item)))].slice(0, 50)
+}
+
 /** 解析并规整 workspace 快照；v1 自动迁移为 v2（组 + 标签）。未知字段忽略。 */
 export function parseWorkspace(raw: unknown, expectedVersion = WORKSPACE_VERSION): WorkspaceParseResult {
   let data: unknown = raw
@@ -312,6 +318,7 @@ export function parseWorkspace(raw: unknown, expectedVersion = WORKSPACE_VERSION
     groups,
     presets,
   }
+  if (Array.isArray(data.skillHistory)) workspace.skillHistory = normalizeSkillHistory(data.skillHistory)
   if (typeof data.savedAt === 'string') workspace.savedAt = data.savedAt
   if (isObject(data.desktop) && isFiniteNumber(data.desktop.width) && isFiniteNumber(data.desktop.height)) {
     const width = Math.round(data.desktop.width)

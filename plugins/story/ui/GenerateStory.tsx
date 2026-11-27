@@ -1,82 +1,113 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { call, messageOf, sdk } from './api'
-import { FIELD_LABELS, NODE_BY_TABLE, nodeLabel } from './copy'
-import { RELATION_LABELS } from './detail/Related'
+import { FIELD_LABELS, NODE_BY_TABLE } from './copy'
+import { ChangePreview, type Change, type PreviewEdits } from './detail/ChangePreview'
+import type { TableMeta } from './detail/Related'
+import type { GraphNode } from './graph/model'
+import { SummaryInput, type SummaryReference } from './detail/SummaryInput'
+import { StoryMemory, type MemoryOptions, type MemoryResult } from './StoryMemory'
+import { reviewIssueLabel } from './panels'
+import type { ReviewRow } from './types'
 import { SkillPicker } from './Skills'
 import { isStoryJobActive, jobSteps, useStoryJob } from './useStoryJob'
 
-interface Change {
-  table: string
-  action: 'insert' | 'update'
-  before: Record<string, unknown>
-  after: Record<string, unknown>
-  reason: string
-}
-
-export function GenerateStory({ dbPath, jobId, onJob }: { dbPath: string; jobId: string; onJob: (id: string) => void }) {
+type LegacyChange = Omit<Change, 'key' | 'type'> & { key?: string; type?: string; table: string }
+export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbPath: string; jobId: string; onJob: (id: string) => void; nodes?: GraphNode[]; suggestion?: { prompt: string } }) {
   const [prompt, setPrompt] = useState('')
+  const [memory, setMemory] = useState<MemoryOptions>({})
+  const [references, setReferences] = useState<SummaryReference[]>([])
   const [skills, setSkills] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [applied, setApplied] = useState<number>()
-  const { job, error: pollError, retry } = useStoryJob<{ changes: Change[] }>(jobId)
+  const [schema, setSchema] = useState<{ tables: TableMeta[]; nodeTypes: Record<string, { table: string }> }>()
+  const [submittedInput, setSubmittedInput] = useState('')
+  const [excluded, setExcluded] = useState<string[]>([])
+  const [edits, setEdits] = useState<PreviewEdits>({})
+  const previewHead = useRef<HTMLElement>(null)
+  const { job, error: pollError, retry } = useStoryJob<{ changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[] }>(jobId)
   const active = Boolean(jobId) && isStoryJobActive(job)
-  const changes = job?.state === 'succeeded' ? job.result?.changes : undefined
+  const changes = job?.state === 'succeeded' ? job.result?.changes.map((change, index): Change => ({
+    ...change, key: change.key ?? `legacy:${index}`, type: change.type ?? NODE_BY_TABLE[change.table] ?? change.table,
+  })) : undefined
+  const memoryArgs = { prompt: prompt.trim(), references: references.map(({ type, id }) => ({ type, id })) }
+  const input = JSON.stringify({ memoryArgs, memory, skills })
+  const stale = Boolean(submittedInput && submittedInput !== input)
+  const hasPreview = Boolean(changes?.length)
+  const selected = changes?.filter(({ key }) => !excluded.includes(key)).map(({ key }) => key) ?? []
+
+  useEffect(() => { if (suggestion) { setPrompt(suggestion.prompt); setReferences([]) } }, [suggestion])
+  useEffect(() => { setEdits({}); setExcluded([]); setApplied(undefined) }, [jobId])
+  useEffect(() => {
+    if (!hasPreview) return
+    let active = true
+    void call<NonNullable<typeof schema>>('story.schema', { path: dbPath }).then((result) => {
+      if (active) setSchema(result)
+    }).catch((cause) => { if (active) setError(messageOf(cause)) })
+    return () => { active = false }
+  }, [dbPath, hasPreview])
   const start = async () => {
     setBusy(true)
     setError('')
     try {
       const { job: started } = await call<{ job: { id: string } }>('story.jobs.start', {
-        kind: 'story_generate', path: dbPath, args: { prompt: prompt.trim() }, skillPaths: skills,
+        kind: 'story_generate', path: dbPath, args: { ...memoryArgs, memory }, skillPaths: skills,
       }, 30_000)
       setApplied(undefined)
+      setSubmittedInput(input)
       onJob(started.id)
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(false) }
   }
   const apply = async () => {
-    if (!changes?.length || busy) return
+    if (!changes?.length || !selected.length || busy || !schema || stale) return
     setBusy(true)
     setError('')
     try {
       const choice = await sdk.confirm({
-        title: '确认写入故事库', message: `将预览中的 ${changes.length} 项变更写入当前故事库？`,
+        title: '确认写入故事库', message: `将预览中的 ${selected.length} 项变更写入当前故事库？`,
         buttons: ['取消', '写入故事库'], cancelId: 0, defaultId: 0,
       })
       if (choice !== 1) return
-      const result = await call<{ applied: number }>('story.applyGenerated', { path: dbPath, jobId, confirm: true }, 60_000)
+      const result = await call<{ applied: number }>('story.applyGenerated', { path: dbPath, jobId, confirm: true, edits, ...(excluded.length ? { selected } : {}) }, 60_000)
       setApplied(result.applied)
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(false) }
   }
   return <section className="task-form generate-story" aria-label="提示词生成">
-    <label className="field"><span>创作提示</span>
-      <textarea rows={4} maxLength={12000} disabled={busy || active} value={prompt} onChange={(event) => setPrompt(event.target.value)}
-        placeholder="例如：续写两拍，新增一位证人，并让主角在第二拍得知证词。" />
-    </label>
+    <SummaryInput label="创作提示" value={prompt} nodes={nodes} disabled={busy || active}
+      placeholder="例如：续写两拍，让主角发现证词。键入 / 引用故事节点"
+      onChange={(value, selected) => { setPrompt(value); setReferences(selected) }} />
+    {prompt.length > 12000 && <p className="error-text" role="alert">创作提示最多 12,000 字符。</p>}
+    <StoryMemory dbPath={dbPath} nodes={nodes ?? []} args={memoryArgs} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
     <SkillPicker value={skills} onChange={setSkills} disabled={busy || active} />
     <div className="task-actions">
-      <button className="primary" disabled={!prompt.trim() || busy || active} onClick={() => void start()}>生成变更预览</button>
+      <button className="primary" disabled={(!prompt.trim() && !skills.length) || prompt.length > 12000 || busy || active} onClick={() => void start()}>生成变更预览</button>
       {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>取消生成</button>}
     </div>
     {active && <p className="task-current" role="status">{job?.phase || '等待执行'} <progress {...jobSteps(job)} aria-label="生成进度" /></p>}
+    {job?.state === 'succeeded' && !changes?.length && <p role="status">没有生成可应用的变更。</p>}
     {job?.state === 'cancelled' && <p role="status">生成已取消</p>}
     {job?.state === 'failed' && <p role="alert">{job.error?.message || '生成失败'}</p>}
     {pollError && <p role="alert">{pollError} <button onClick={retry}>重试查询</button></p>}
     {error && <p className="error-text" role="alert">{error}</p>}
     {applied !== undefined ? <p role="status">已写入 {applied} 项变更</p> : changes?.length ? <>
-      <h3>核对 {changes.length} 项变更</h3>
-      <ol className="generated-changes">
-        {changes.map((change, index) => <li key={index}>
-          <strong>{change.action === 'insert' ? '新增' : '更新'} · {NODE_BY_TABLE[change.table] ? nodeLabel(NODE_BY_TABLE[change.table]) : RELATION_LABELS[change.table] || change.table}</strong>
-          <p>{change.reason}</p>
-          <dl>{Object.entries(change.after).map(([field, value]) => <div key={field}>
-            <dt>{FIELD_LABELS[field] ?? field}</dt>
-            <dd>{field in change.before && change.before[field] !== value && <><del>{String(change.before[field] ?? '空')}</del> → </>}{String(value ?? '空')}</dd>
-          </div>)}</dl>
-        </li>)}
-      </ol>
-      <button className="primary" disabled={busy} onClick={() => void apply()}>确认并写入</button>
+      <header className="generate-preview-head" ref={previewHead} tabIndex={-1}>
+        <h3>核对 {changes.length} 项变更</h3>
+        <button className="primary" disabled={busy || !schema || !selected.length || stale} onClick={() => void apply()}>确认并写入</button>
+      </header>
+      {stale && <p role="status">提示或上下文已修改，请重新生成预览。</p>}
+      {Boolean(job?.result?.issues?.length) && <div className="continuity-item" role="status">
+        <strong>这些变更会引入连续性问题</strong>
+        {job?.result?.issues?.map((row) => <p key={`${row.issue}:${row.target_id}`}>{reviewIssueLabel(row.issue)} · {row.detail}</p>)}
+      </div>}
+      <ChangePreview key={jobId} changes={changes} edits={edits} onEdits={setEdits} labels={FIELD_LABELS}
+        tables={schema?.tables ?? []} nodes={nodes ?? []} nodeTypes={schema?.nodeTypes ?? {}} disabled={busy || !schema} showAll
+        selection={{ excluded, toggle: (key) => setExcluded((list) => list.includes(key) ? list.filter((item) => item !== key) : [...list, key]) }} />
+      <button className="generate-back-top" onClick={() => {
+        previewHead.current?.scrollIntoView({ block: 'start' })
+        previewHead.current?.focus({ preventScroll: true })
+      }}>返回变更顶部 ↑</button>
     </> : null}
   </section>
 }

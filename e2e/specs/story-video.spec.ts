@@ -48,10 +48,7 @@ test.describe('story 视频链路', () => {
       env: {
         STORYMAKER_STORY_PYTHON: PYTHON,
         STORYMAKER_STORY_SKIP_IMPORT: '1',
-        GLM_API_KEY: '',
-        STORYDB_VLM_API_KEY: '',
-        STORYDB_VLM_BASE_URL: '',
-        STORYDB_GLM_KEY_FILE: path.join(work, 'missing-glm.key'),
+        GLM_API_KEY: 'ignored-legacy-key',
         HOME: userDataDir,
         STORYDB_FAKE_VIDEO: '1',
       },
@@ -90,14 +87,13 @@ test.describe('story 视频链路', () => {
       env: {
         STORYMAKER_STORY_PYTHON: PYTHON,
         STORYMAKER_STORY_SKIP_IMPORT: '1',
-        GLM_API_KEY: 'e2e-fake-glm-key',
         STORYDB_FAKE_VIDEO: '1',
         STORYMAKER_TEST_STORY_DB: dbPath,
         HOME: userDataDir,
       },
     })
     try {
-      // 密钥走设置页（用户的正常路径）：设置一变，守护进程会用新 env 重起。
+      // 使用设置页提供每个任务的模型配置。
       await sm.request('plugin:story', 'story.settings.set', { vlm: { key: 'e2e-fake-vlm-key', baseUrl: 'https://model.example/v1', model: 'vision-test' } })
       await sm.request('plugin:story', 'story.service.ensure')
 

@@ -127,20 +127,20 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 - 一个窗口三栏 + 底部任务条：左项目（+打开书稿/打开库），中 `概览/人物/情节/拍/草稿/审阅/任务` 标签页，右详情。
 - 列表键集分页（游标 `ordinal`/`id`），一次 100 行；不做 offset。
-- 概览直接读 `v_overview`（14 列），审阅读 `v_review_queue`（7 列）；列名按 schema v24，v20 库实测 8 个视图全同列（调研附录 B-7）。
-- `user_version < 24` 时顶部一条提示："这本库是 v20，可升级"；动作 = `POST /api/projects/{id}/migrate`，**不自动迁**。
+- schema v25 的概览由服务查询故事表。审阅通过唯一内置视图 `v_review_queue` 读取，可按严重程度、记录类型、问题和文本筛选。
+- `user_version < 25` 时顶部一条提示："这本库是 v20，可升级"；动作 = `POST /api/projects/{id}/migrate`，**不自动迁**。
 - 任务条常驻，显示当前 job：kind、phase、`done/total`、调用数、耗时、取消按钮；多个作业时折叠成"N 个作业"。
 - 打开渲染产物：`ctx.windows.open('markdown', { state: { filePath } })`；要复用同一个标签就自己带 `dedupeKey: 'md:' + realpath`（`CONTEXT.md:102`），否则每次新开。
 
 ### 审阅编辑
 
-- `v_review_queue` 是 `UNION ALL` 只读视图（`schema.sql:926-950`），`target_table` 只可能是 `T1_2_entity`、`T2_1_beat`、`T2_4_foreshadow`、`T1_7_relation`——`T1_5_location_profile` **不在来源里**，地点缺描述不会入队。
-- 首期只开三个真实存在、并且占满队列的类型（决策 10=A）：
+- `v_review_queue` 是只读视图。v25 统一聚合图谱缺项、因果时间、事实揭示、伏笔终点与镜头重叠，来源记录可直接打开。AI 连续性校验的结果位于任务页，并包含证据拍和修复建议。
+- 审阅提供结束关系、回收伏笔和修改实体类型三个快捷动作。其他问题可定位到原记录编辑。
 
 | issue 类 | 可编辑动作 | 落表 |
 | --- | --- | --- |
-| `open_relation` | 指定关系端点或删除该行 | `T1_7_relation` |
-| `unpaid_foreshadow` | 标为已回收 / 改重要度 | `T2_4_foreshadow`（触发器维护终态） |
+| `open_relation` | 指定结束拍与公开度 | `T2_9_relation_beat` |
+| `unpaid_foreshadow` | 指定回收拍 | `T2_8_foreshadow_beat` |
 | `suspicious_kind` | 改实体 `kind` | `T1_2_entity` |
 | 其余（missing_field、placeholder、unmapped_scenes…） | 只读 + 定位跳转 | — |
 
@@ -166,7 +166,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 | `E_STORY_SERVE_DOWN` | 请求时连不上（已 crash） | 插件 |
 | `E_JOB_BUSY` | 同库已有写作业 | 服务层 |
 | `E_CANCELLED` | 作业被取消 | 服务层 |
-| `E_SCHEMA_OLD` | `user_version < 24` 且调了需要新列的接口 | 服务层 |
+| `E_SCHEMA_OLD` | `user_version < 25` 且调了需要新列的接口 | 服务层 |
 | `E_VLM_KEY` | 缺 `GLM_API_KEY`，视频作业在建作业前被拒 | 服务层 preflight |
 | `E_LLM_REQUEST` | 密钥缺失/请求失败（透传 storyDB 的 `LLMRequestError` + `details`） | storyDB |
 | `E_INVALID` | 参数/白名单校验失败 | 服务层 |

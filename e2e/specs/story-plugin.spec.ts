@@ -41,11 +41,11 @@ test.describe('story 插件服务', () => {
     try {
       const ensured = await sm.request<{ ok: boolean; health: { schema: number } }>('plugin:story', 'story.service.ensure')
       expect(ensured.ok).toBe(true)
-      expect(ensured.health.schema).toBe(24)
+      expect(ensured.health.schema).toBe(25)
 
       const health = await sm.request<{ ok: boolean; schema: number }>('plugin:story', 'story.service.health')
       expect(health.ok).toBe(true)
-      expect(health.schema).toBe(24)
+      expect(health.schema).toBe(25)
 
       const stateFile = path.join(userDataDir, 'story', 'serve.json')
       const mode = fs.statSync(stateFile).mode & 0o777

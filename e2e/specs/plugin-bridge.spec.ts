@@ -1,6 +1,9 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, folderWorkspace, test, StoryMakerApp } from '../support/fixtures'
+import { chromium, type Browser } from '@playwright/test'
+import { expect, folderWorkspace, repoRoot, test, StoryMakerApp } from '../support/fixtures'
 
 /** 预置一个以 `root` 为根的 folder 窗口，用来测「folder 里点文件 → 开 editor」。 */
 function seedWorkspace(root: string) {
@@ -8,6 +11,41 @@ function seedWorkspace(root: string) {
 }
 
 test.describe('插件桥', () => {
+  test('macOS 开发启动器加载内置插件并恢复插件窗口', async ({ tmpDir }) => {
+    test.skip(process.platform !== 'darwin', '校验 macOS 品牌化应用包的开发启动路径')
+    const file = path.join(tmpDir, 'launch.txt')
+    fs.writeFileSync(file, 'StoryMaker\n')
+    fs.writeFileSync(path.join(tmpDir, 'workspace.json'), JSON.stringify(seedWorkspace(tmpDir)))
+    const child = spawn(process.execPath, ['scripts/start.mjs', '--remote-debugging-port=0'], {
+      cwd: repoRoot,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, STORYMAKER_TEST: '1', STORYMAKER_USER_DATA: tmpDir },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    const exited = once(child, 'exit')
+    let stderr = ''
+    child.stderr.setEncoding('utf8').on('data', (data: string) => { stderr += data })
+    const endpoint = () => stderr.match(/DevTools listening on (ws:\/\/\S+)/)?.[1]
+    let browser: Browser | undefined
+    try {
+      await expect.poll(endpoint).toBeTruthy()
+      browser = await chromium.connectOverCDP(endpoint()!)
+      const context = browser.contexts()[0]!
+      const page = context.pages()[0] ?? await context.waitForEvent('page')
+      await page.waitForFunction(() => window.__sm?.store.getState().phase === 'ready')
+      const bootstrap = await page.evaluate(() => window.__sm!.store.getState().bootstrap)
+      expect(bootstrap?.isPackaged).toBe(false)
+      expect(bootstrap?.plugins).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'folder', enabled: true }),
+        expect.objectContaining({ id: 'story', enabled: true }),
+      ]))
+      await expect(page.frameLocator('[data-window-id="g1"] iframe:not([hidden])').getByTitle(file, { exact: true })).toBeVisible()
+    } finally {
+      await browser?.close()
+      child.kill('SIGTERM')
+      await exited
+    }
+  })
+
   test('在 folder 树里点文件 → 经总线让主进程开 editor 窗口', async ({ tmpDir }) => {
     const file = path.join(tmpDir, 'bridge.txt')
     fs.writeFileSync(file, '# bridge\n')

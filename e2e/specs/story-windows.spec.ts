@@ -97,7 +97,7 @@ test.describe('故事图谱/详情窗口底座', () => {
         { paths: [V23, V20, plain] },
       )
       expect(result.results.map((item) => item.kind)).toEqual(['story', 'story', 'sqlite'])
-      expect(result.results[0].schemaVersion).toBe(24)
+      expect(result.results[0].schemaVersion).toBe(25)
       expect(result.results[1].needsMigration).toBe(true)
       expect(result.results[0].title).toContain('重生归来')
     } finally {
@@ -144,7 +144,7 @@ test('story v2 代理：schema/rows/record 与 serve 一致', async () => {
     )
     expect(schema.apiVersion).toBe(2)
     expect(schema.tables.length).toBe(27)
-    expect(schema.views.length).toBe(8)
+    expect(schema.views).toHaveLength(1)
     const rows = await sm.request<{ rows: Array<Record<string, unknown>>; total: number }>(
       'plugin:story',
       'story.rows',
@@ -707,7 +707,7 @@ test('设置：从最近库迁移旧 schema', async () => {
     await expect.poll(async () => {
       const schema = await sm.request<{ schemaVersion: number }>('plugin:story', 'story.schema', { path: db })
       return schema.schemaVersion
-    }, { timeout: 60_000 }).toBe(24)
+    }, { timeout: 60_000 }).toBe(25)
   } finally {
     await sm.dispose()
   }
@@ -1080,20 +1080,59 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     sm = await StoryMakerApp.launch({
       userDataDir, env: {
         STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '1',
-        DEEPSEEK_API_KEY: 'local-test-token', DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
         NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
       },
     })
+    await sm.request('plugin:story', 'story.settings.set', {
+      llm: { key: 'local-test-token', model: 'model', baseUrl: `http://127.0.0.1:${address.port}` },
+    })
+    await sm.resizeMainWindow(900, 720)
     const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openDetail', {
       path: db, type: 'beat', draft: true,
     })
     const frame = sm.frame(groupId)
     const analysis = frame.locator('.beat-summary')
-    await frame.getByLabel('插入位置').selectOption({ index: 2 })
-    await frame.locator('.field[data-field="summary"] textarea').fill('/沈春草')
-    await frame.getByRole('group', { name: '引用故事节点' }).getByRole('button', { name: '沈春草 实体', exact: true }).click()
-    await expect(frame.locator('.field[data-field="summary"] textarea')).toHaveValue('沈春草')
-    await expect(frame.getByRole('group', { name: '已引用节点' })).toContainText('沈春草')
+    const insertAt = frame.getByLabel('插入位置')
+    await expect(insertAt).toHaveValue('')
+    const memory = frame.locator('.beat-summary .story-memory')
+    await memory.locator(':scope > summary').click()
+    await expect(memory.getByLabel('叙事位置')).toHaveCount(0)
+    await insertAt.selectOption('end')
+    await expect(memory.getByLabel('叙事位置')).toHaveCount(0)
+    const entry = memory.locator('.memory-entry').filter({ hasText: '彩礼风波' }).first()
+    await entry.locator(':scope > summary').click()
+    const rememberedSummary = entry.locator('dt:text-is("摘要") + dd')
+    await expect(rememberedSummary).toContainText('男子因彩礼与老妇起冲突')
+    const layout = await rememberedSummary.evaluate((description) => {
+      const range = document.createRange()
+      range.selectNodeContents(description)
+      return {
+        textWidth: description.getBoundingClientRect().width,
+        listWidth: description.closest('dl')!.getBoundingClientRect().width,
+        lines: new Set(Array.from(range.getClientRects(), (rect) => rect.top)).size,
+      }
+    })
+    expect(layout.textWidth).toBeGreaterThan(layout.listWidth * 0.6)
+    expect(layout.lines).toBeLessThanOrEqual(4)
+    await insertAt.selectOption({ index: 3 })
+    await expect(memory.getByLabel('叙事位置')).toHaveCount(0)
+    await memory.locator(':scope > summary').click()
+    const editor = frame.getByRole('textbox', { name: '摘要' })
+    const pickReference = async () => {
+      await editor.fill('/沈春草')
+      await frame.getByRole('group', { name: '引用故事节点' }).getByRole('button', { name: '沈春草 实体', exact: true }).click()
+    }
+    const chip = editor.getByRole('button', { name: '移除引用 沈春草' })
+    await pickReference()
+    await expect(chip).toBeVisible()
+    await chip.click()
+    await expect(editor).toHaveText('')
+    await pickReference()
+    await editor.press('End')
+    await editor.press('Backspace')
+    await expect(chip).toHaveCount(0)
+    await pickReference()
+    await expect(chip).toBeVisible()
     await expect(analysis.getByText('技能', { exact: true })).toHaveCount(0)
     await analysis.getByRole('button', { name: '分析摘要' }).click()
     await expect(analysis.getByLabel('摘要分析进度')).toBeVisible()
@@ -1109,7 +1148,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     expect((await search()).results).toHaveLength(0)
     await apply.click()
     await expect.poll(async () => (await search()).results.map((node) => node.label)).toContain(name)
-    await expect(frame.locator('.field[data-field="summary"] textarea')).toHaveValue('沈春草拆开了信。')
+    await expect(frame.getByRole('textbox', { name: '摘要' })).toHaveText('沈春草拆开了信。')
     const { rows } = await sm.request<{ rows: Array<{ id: number; title: string }> }>('plugin:story', 'story.rows', {
       path: db, table: 'T2_1_beat', order: 'ordinal', limit: 4,
     })

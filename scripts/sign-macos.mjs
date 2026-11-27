@@ -13,9 +13,9 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
-  RUNTIME_LAYOUT,
   codesignArgs,
   isMachO,
   notarytoolArgs,
@@ -23,7 +23,7 @@ import {
   verifyCodesignArgs,
 } from './lib/python-runtime.mjs'
 
-const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 function parseArgs(argv) {
   const options = { app: null, signOnly: false, keychain: undefined }
@@ -74,10 +74,9 @@ async function machoFiles(root) {
   return hits
 }
 
-async function signRuntime(identity, entitlements) {
-  const runtimeDir = path.join(ROOT, RUNTIME_LAYOUT.dir)
+async function signRuntime(runtimeDir, identity, entitlements) {
   if (!fs.existsSync(runtimeDir)) {
-    log(`没有 ${RUNTIME_LAYOUT.dir}，跳过运行时签名`)
+    log(`没有 ${runtimeDir}，跳过运行时签名`)
     return 0
   }
   const files = await machoFiles(runtimeDir)
@@ -90,23 +89,22 @@ async function signRuntime(identity, entitlements) {
   return files.length
 }
 
-async function main() {
-  const options = parseArgs(process.argv.slice(2))
-  const app = options.app ?? process.env.APP_PATH
+async function signMacApp(app, { signOnly = false } = {}) {
   if (!app || !fs.existsSync(app)) throw new Error('找不到 app 包：用 --app 指定，或让 electron-builder 传 APP_PATH')
   const identity = process.env.CSC_IDENTITY ?? '-'
   const entitlements = path.join(ROOT, 'build', 'entitlements.mac.plist')
 
-  const signed = await signRuntime(identity, fs.existsSync(entitlements) ? entitlements : undefined)
+  const signed = await signRuntime(path.join(app, 'Contents', 'Resources', 'python'), identity,
+    fs.existsSync(entitlements) ? entitlements : undefined)
   log(`签 app 包本身：${app}`)
   run('codesign', codesignArgs(app, { identity, entitlements: fs.existsSync(entitlements) ? entitlements : undefined }))
 
-  for (const target of options.signOnly ? [] : [app]) {
+  for (const target of signOnly ? [] : [app]) {
     run('codesign', verifyCodesignArgs(target, { deep: false }))
   }
   log(`运行时 ${signed} 个二进制 + app 包签名完成`)
 
-  if (options.signOnly) return
+  if (signOnly) return
   const { APPLE_ID: appleId, APPLE_TEAM_ID: teamId, APPLE_APP_PASSWORD: password } = process.env
   if (!appleId || !teamId || !password) {
     log('没有 APPLE_ID / APPLE_TEAM_ID / APPLE_APP_PASSWORD，跳过公证（本地构建正常，对外分发前必须补）')
@@ -121,7 +119,16 @@ async function main() {
   log('公证、staple、spctl 全部通过')
 }
 
-main().catch((error) => {
-  console.error(`[sign-macos] 失败：${error.message}`)
-  process.exit(1)
-})
+export default async function afterSign({ electronPlatformName, appOutDir, packager }) {
+  if (electronPlatformName === 'darwin') {
+    await signMacApp(path.join(appOutDir, `${packager.appInfo.productFilename}.app`))
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const options = parseArgs(process.argv.slice(2))
+  signMacApp(options.app ?? process.env.APP_PATH, options).catch((error) => {
+    console.error(`[sign-macos] 失败：${error.message}`)
+    process.exitCode = 1
+  })
+}

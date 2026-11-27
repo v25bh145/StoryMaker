@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, messageOf, sdk } from './api'
+import { nodeLabel } from './copy'
 import type {
   BeatRow,
   DraftDetail,
@@ -280,7 +281,10 @@ const ISSUE_LABELS: Record<string, string> = {
   emphasized_without_plant: '强调过但未埋设', beat_missing_summary: '拍缺摘要',
   beat_without_participants: '拍缺出场记录', payoff_without_plant: '回收过但未埋设',
   scene_without_shots: '场景缺镜头', overlapping_shot: '镜头时间重叠',
+  cause_after_effect: '因果时间冲突', missing_reveal_beat: '揭示拍失效',
+  duplicate_payoff: '伏笔重复收尾', payoff_before_plant: '伏笔提前收尾',
 }
+export const reviewIssueLabel = (issue: string) => ISSUE_LABELS[issue] ?? '其他问题'
 const SEVERITY_LABELS: Record<string, string> = { error: '优先处理', warn: '待检查', info: '提示' }
 
 export function Review({
@@ -296,11 +300,12 @@ export function Review({
   onLocate?: (row: ReviewRow) => void
   onRebuild?: () => void
 }) {
+  const [source, setSource] = useState('')
   const [issue, setIssue] = useState('')
   const [severity, setSeverity] = useState('')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
-  const page = usePage<ReviewRow>('story.review', projectPath, { paged: 1, limit: 100, issue, severity, q: search })
+  const page = usePage<ReviewRow>('story.review', projectPath, { paged: 1, limit: 100, issue, severity, source, q: search })
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(query.trim()), 180)
     return () => window.clearTimeout(timer)
@@ -316,11 +321,13 @@ export function Review({
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [removed, setRemoved] = useState<string[]>([])
 
+  const summaryRequest = useRef(0)
   const refreshSummary = useCallback(() => {
-    void call<{ items: ReviewSummaryRow[] }>('story.review.summary', { path: projectPath }, 20_000)
-      .then((payload) => setSummary(payload.items ?? []))
-      .catch(() => setSummary([]))
-  }, [projectPath])
+    const id = ++summaryRequest.current
+    void call<{ items: ReviewSummaryRow[] }>('story.review.summary', { path: projectPath, source }, 20_000)
+      .then((payload) => { if (summaryRequest.current === id) setSummary(payload.items ?? []) })
+      .catch(() => { if (summaryRequest.current === id) setSummary([]) })
+  }, [projectPath, source])
 
   useEffect(() => {
     refreshSummary()
@@ -375,6 +382,7 @@ export function Review({
       }))
       if (remaining === 0) setRemoved((current) => [...current, rowKey(row)])
       setEditing('')
+      page.reload()
       refreshSummary()
     } catch (caught) {
       setError(messageOf(caught))
@@ -398,7 +406,7 @@ export function Review({
 
   return (
     <div className="browser review-page">
-      <header className="page-head"><h2>审阅</h2><div className="list-tools">
+      <header className="page-head"><div><h2>审阅</h2><p className="muted">按优先级处理故事库中的结构与连续性问题。</p></div><div className="list-tools">
         <button onClick={refresh} disabled={page.loading}>刷新</button>
         {onRebuild && <button type="button" className="chip rebuild" onClick={onRebuild} title="重新构建时，源文本里未改变的段落可命中缓存">整次重建…</button>}
       </div></header>
@@ -409,8 +417,12 @@ export function Review({
         </button>)}
       </div>
       <div className="review-tools">
+        <label>记录类型 <select value={source} onChange={(event) => { setSource(event.target.value); setIssue(''); setEditing('') }}>
+          <option value="">全部记录</option>
+          {['entity', 'beat', 'fact', 'foreshadow', 'relation', 'scene', 'shot'].map((type) => <option key={type} value={type}>{nodeLabel(type)}</option>)}
+        </select></label>
         <label>问题类型 <select value={issue} onChange={(event) => { setIssue(event.target.value); setEditing('') }}>
-          <option value="">全部问题</option>{issues.map((value) => <option key={value} value={value}>{ISSUE_LABELS[value] ?? '其他问题'}</option>)}
+          <option value="">全部问题</option>{issues.map((value) => <option key={value} value={value}>{reviewIssueLabel(value)}</option>)}
         </select></label>
         <input type="search" aria-label="搜索审阅问题" placeholder="搜索问题描述" value={query} onChange={(event) => setQuery(event.target.value)} />
       </div>
@@ -429,7 +441,7 @@ export function Review({
                   onClick={() => onLocate ? onLocate(row) : onSelect({ kind: 'review', id: row.ref_id, label: row.issue })}
                 >
                   <span className="review-severity" data-severity={row.severity}>{SEVERITY_LABELS[row.severity] ?? '提示'}</span>
-                  <span className="row-main"><b>{ISSUE_LABELS[row.issue] ?? '其他问题'}</b><span>{row.detail.replace('kind=character 但', '标为人物，但')}</span></span>
+                  <span className="row-main"><b>{reviewIssueLabel(row.issue)} <small>{nodeLabel(row.source)} #{row.target_id}</small></b><span>{row.detail.replace('kind=character 但', '标为人物，但')}</span></span>
                 </button>
                 <div className="row-actions">
                   {editable(row) && <button type="button" className="link" onClick={() => void openEditor(row)}>{editing === key ? '收起' : '修改'}</button>}

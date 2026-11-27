@@ -1,3 +1,5 @@
+import { ArrangeFormatPicker, arrangeArgs, type ArrangeFormat } from './ArrangeFormat'
+import { pickTaskOutput } from './taskOutput'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { call, codeOf, hintOf, messageOf, sdk } from './api'
 import type { DraftRow, Page, Project } from './types'
@@ -27,6 +29,10 @@ const KIND_LABEL: Record<string, string> = {
   render: '渲染',
   template: '模板',
   fake: '假作业',
+  story_seed: '生成开场方案',
+  story_generate: '生成故事变更',
+  beat_summary: '从摘要整理拍',
+  continuity: '连续性校验',
 }
 
 const STATE_LABEL: Record<string, string> = {
@@ -160,7 +166,8 @@ export function JobsPanel(props: {
   onStarted: () => void
   onOpenSettings: () => void
 }) {
-  const [prompt, setPrompt] = useState('把这份草稿编排成分集剧本')
+  const [prompt, setPrompt] = useState('按情节推进组织各章或各集')
+  const [format, setFormat] = useState<ArrangeFormat>('novel')
   const [drafts, setDrafts] = useState<DraftRow[]>([])
   const [draftId, setDraftId] = useState<number | null>(null)
   const [overwrite, setOverwrite] = useState(false)
@@ -258,21 +265,24 @@ export function JobsPanel(props: {
     await start({
       kind: 'arrange',
       path: props.project.path,
-      args: { db_path: props.project.path, prompt: prompt.trim(), mode: 'text' },
+      args: { db_path: props.project.path, prompt: prompt.trim(), ...arrangeArgs[format] },
     })
-  }, [prompt, props.project, start])
+  }, [format, prompt, props.project, start])
 
   const render = useCallback(async () => {
     if (!props.project || draftId === null) {
       setNotice('先选一份草稿')
       return
     }
+    const outDir = await pickTaskOutput('render', props.project.path).catch((cause) => { setNotice(messageOf(cause)); return null })
+    if (!outDir) return
     await start({
       kind: 'render',
       path: props.project.path,
       args: {
         db_path: props.project.path,
         draft_ids: [draftId],
+        out_dir: outDir,
         prompt: prompt.trim() || '把这份草稿渲染成剧本',
       },
     })
@@ -280,7 +290,8 @@ export function JobsPanel(props: {
 
   const template = useCallback(async () => {
     if (!props.project) return
-    const out = props.project.path.replace(/\.db$/i, '') + '.template.db'
+    const out = await pickTaskOutput('template', props.project.path).catch((cause) => { setNotice(messageOf(cause)); return null })
+    if (!out) return
     await start({
       kind: 'template',
       path: props.project.path,
@@ -376,6 +387,7 @@ export function JobsPanel(props: {
       </div>
 
       <div className="jobs-form">
+        <ArrangeFormatPicker value={format} onChange={setFormat} disabled={disabled} />
         <label>
           意图 / 渲染要求
           <input value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：按三幕结构编排" />

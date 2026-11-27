@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Electron in-app window framework with pluginable windows, menus and a message bus",
   "scripts": {
-    "start": "electron apps/shell",
+    "start": "node scripts/start.mjs",
     "build": "pnpm run build:main && pnpm run build:renderer && pnpm run build:plugins",
     "build:main": "node scripts/build-main.mjs",
     "build:renderer": "vite build --config apps/shell/vite.config.ts",
@@ -13,6 +13,7 @@
     "prepare:python": "node scripts/prepare-python.mjs",
     "verify:python": "node scripts/verify-python.mjs",
     "dist": "node scripts/dist.mjs",
+    "dist:win": "node scripts/dist-windows.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

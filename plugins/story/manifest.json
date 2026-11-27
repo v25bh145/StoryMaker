@@ -59,7 +59,7 @@
       "title": "新建故事库",
       "entry": "dist/index.html",
       "singleton": true,
-      "launchable": false,
+      "launchable": true,
       "defaultSize": {
         "width": 660,
         "height": 640
@@ -67,8 +67,7 @@
       "minSize": {
         "width": 480,
         "height": 460
-      },
-      "standalone": true
+      }
     }
   ],
   "commands": [
@@ -111,14 +110,7 @@
     }
   ],
   "menus": {
-    "top": [
-      {
-        "menu": "file",
-        "command": "story.newProject",
-        "group": "new",
-        "order": 40
-      }
-    ],
+    "top": [],
     "context": [
       {
         "scope": "story-graph",

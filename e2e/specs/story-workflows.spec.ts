@@ -10,15 +10,16 @@ const storydb = path.resolve(repoRoot, '../storyDB')
 const python = process.env.STORYMAKER_TEST_STORY_PYTHON || path.join(storydb, '.venv/bin/python')
 const env = { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1' }
 
-async function fakeModel(reply: (system: string) => unknown | Promise<unknown>) {
+async function fakeModel(reply: (system: string, input: string) => unknown | Promise<unknown>) {
   const server = http.createServer(async (request, response) => {
     try {
       const chunks: Buffer[] = []
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
       const input = JSON.parse(Buffer.concat(chunks).toString())
-      const result = await reply(input.messages[0].content)
+      const result = await reply(input.messages[0].content, input.messages[1].content)
+      const content = typeof result === 'string' ? result : JSON.stringify(result)
       response.setHeader('content-type', 'application/json')
-      response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) }, finish_reason: 'stop' }] }))
+      response.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] }))
     } catch {
       response.writeHead(400).end()
     }
@@ -33,13 +34,19 @@ test('从拍列表生成，拖入文本技能，确认写入，再从列表删�
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-generate-'))
   const db = path.join(userDataDir, '故事.db')
   const skill = path.join(userDataDir, '编剧技能.txt')
+  const secondSkill = path.join(userDataDir, '节奏技能.md')
   fs.writeFileSync(skill, '写一个动作明确的拍。')
+  fs.writeFileSync(secondSkill, '集中写等待的动作。')
   execFileSync(python, ['-c', 'import sys; from storydb.serve.runners import run_init_story; run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})', db])
-  const model = await fakeModel(() => ({ operations: [
-    { op: 'insert', table: 'T2_1_beat', ref: 'beat', values: { title: '在车站等人', emotion: -2, tension: 7 }, reason: '补充等待情节' },
-    { op: 'insert', table: 'T1_2_entity', ref: 'actor', values: { name: '姜黎', kind: 'character' }, reason: '记录出场人物' },
-    { op: 'insert', table: 'T2_2_beat_entity', values: { beat_id: { ref: 'beat' }, entity_id: { ref: 'actor' } }, reason: '写入出场关联' },
-  ] }))
+  let modelInput = ''
+  const model = await fakeModel((_system, input) => {
+    modelInput = input
+    return { operations: [
+      { op: 'insert', table: 'T2_1_beat', ref: 'beat', values: { title: '在车站等人', emotion: -2, tension: 7 }, reason: '补充等待情节' },
+      { op: 'insert', table: 'T1_2_entity', ref: 'actor', values: { name: '姜黎', kind: 'character' }, reason: '记录出场人物' },
+      { op: 'insert', table: 'T2_2_beat_entity', values: { beat_id: { ref: 'beat' }, entity_id: { ref: 'actor' } }, reason: '写入出场关联' },
+    ] }
+  })
   const sm = await StoryMakerApp.launch({ userDataDir, env: { ...env, STORYMAKER_TEST_CONFIRM: '0,1' } })
   try {
     await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
@@ -48,22 +55,46 @@ test('从拍列表生成，拖入文本技能，确认写入，再从列表删�
     const beats = frame.getByRole('button', { name: '拍', exact: true })
     await beats.click()
     await frame.getByRole('button', { name: '由提示词生成' }).click()
-    await frame.getByLabel('创作提示').fill('让姜黎在车站等人。')
-    await frame.getByRole('region', { name: '提示词生成' }).getByText('提示技能', { exact: true }).click()
+    const prompt = frame.getByRole('textbox', { name: '创作提示' })
+    await prompt.fill('/主线')
+    await frame.getByRole('group', { name: '引用故事节点' }).getByRole('button', { name: '主线 时间线' }).click()
+    await expect(prompt.getByRole('button', { name: '移除引用 主线' })).toBeVisible()
+    await prompt.press('End')
+    await prompt.press('Space')
+    await prompt.press('A')
+    await frame.getByRole('region', { name: '提示词生成', exact: true }).getByText('提示技能', { exact: true }).click()
     const picker = frame.getByRole('button', { name: '选择技能文件…' })
     const box = (await picker.boundingBox())!
-    await sm.simulateExternalDrop([skill], box.x + box.width / 2, box.y + box.height / 2)
+    await sm.simulateExternalDrop([skill, secondSkill], box.x + box.width / 2, box.y + box.height / 2)
     await expect(frame.getByText('编剧技能.txt', { exact: false }).first()).toBeVisible()
+    const workspace = path.join(userDataDir, 'workspace.json')
+    await expect.poll(() => fs.existsSync(workspace) ? JSON.parse(fs.readFileSync(workspace, 'utf8')).skillHistory : undefined)
+      .toEqual([skill, secondSkill])
+    await frame.getByRole('button', { name: '移除技能 编剧技能.txt' }).click()
+    await frame.getByRole('button', { name: '移除技能 节奏技能.md' }).click()
+    const skills = frame.locator('.generate-story .skill-picker')
+    const history = skills.getByText('历史技能', { exact: true })
+    if (!await history.isVisible()) await skills.locator(':scope > summary').click()
+    await history.click()
+    await skills.getByRole('checkbox', { name: /编剧技能.txt/ }).check()
+    await skills.getByRole('checkbox', { name: /节奏技能.md/ }).check()
+    await skills.getByRole('button', { name: '添加所选历史技能' }).click()
     await frame.getByRole('button', { name: '生成变更预览' }).click()
     await expect(frame.getByRole('heading', { name: '核对 3 项变更' })).toBeVisible({ timeout: 25_000 })
+    expect(JSON.parse(modelInput)['显式引用']).toEqual([{ type: 'timeline', id: 1, label: '主线' }])
+    expect(JSON.parse(modelInput)['用户选用的技能']).toContain('写一个动作明确的拍。')
+    expect(JSON.parse(modelInput)['用户选用的技能']).toContain('集中写等待的动作。')
+    await frame.getByLabel('修改标题', { exact: true }).fill('在车站等证人')
+    await frame.getByRole('button', { name: /返回变更顶部/ }).click()
+    await expect(frame.locator('.generate-preview-head')).toBeFocused()
     await frame.getByRole('button', { name: '确认并写入' }).click()
     const summary = async () => (await sm.request<{ counts: { beats: number } }>('plugin:story', 'story.stats', { path: db })).counts.beats
     expect(await summary()).toBe(0)
     await frame.getByRole('button', { name: '确认并写入' }).click()
-    await expect(frame.getByRole('region', { name: '提示词生成' }).getByRole('status')).toHaveText('已写入 3 项变更')
+    await expect(frame.getByRole('region', { name: '提示词生成', exact: true }).getByRole('status')).toHaveText('已写入 3 项变更')
     await beats.click()
     await expect(frame.getByRole('img', { name: /情绪随列表/ })).toBeVisible()
-    const row = frame.getByRole('row', { name: /在车站等人/ })
+    const row = frame.getByRole('row', { name: /在车站等证人/ })
     await row.click({ button: 'right' })
     await frame.getByRole('button', { name: '删除节点…' }).click()
     const confirm = frame.getByRole('dialog', { name: '删除确认' })
@@ -92,18 +123,36 @@ persist(prototype_from_output(_template_output(), template=True), None, sys.argv
 data = _instance_output()
 del data["beats"][0]["story_time_order"]
 del data["edges"][0]["kind"]
+del data["foreshadows"][0]["importance"]
 print(json.dumps(data))
 `, source], { cwd: storydb, encoding: 'utf8' }))
   let release = () => {}
   const waiting = new Promise<void>((resolve) => { release = resolve })
-  const model = await fakeModel(async () => { await waiting; return fixture })
+  const invalid = structuredClone(fixture)
+  invalid.beats[0].characters.push({ key: '钻探队工友', role: 'actor' })
+  fixture.entities.push({
+    key: 'crew', name: '钻探队工友', kind: 'organization', description: '卸设备的钻探班组', importance: 2,
+  })
+  fixture.beats[0].characters.push({ key: 'crew', role: 'actor' })
+  let generationCalls = 0
+  const model = await fakeModel(async (system) => {
+    await waiting
+    if (system.startsWith('你是故事设计师')) {
+      generationCalls += 1
+      if (generationCalls === 1) return '仅返回正文说明'
+      if (generationCalls === 2) return invalid
+    }
+    return fixture
+  })
   const sm = await StoryMakerApp.launch({ userDataDir, env: {
     ...env, STORYMAKER_TEST_OPEN_FILE: source, STORYMAKER_TEST_SAVE_FILE: output,
   } })
   try {
     await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
     const folder = await sm.createWindow({ typeId: 'folder', geometry: { x: 20, y: 100, width: 360, height: 470 } })
-    await sm.command('story.newProject')
+    await sm.command('window.show:story-new')
+    await sm.command('window.show:story-new')
+    expect(await sm.windows({ typeId: 'story-new' })).toHaveLength(1)
     const [group] = await sm.windows({ typeId: 'story-new' })
     await sm.waitForReady(group.id)
     const frame = sm.frame(group.id)
@@ -117,12 +166,20 @@ print(json.dumps(data))
     await expect(frame.getByRole('progressbar', { name: '创建故事库进度' })).toBeVisible({ timeout: 20_000 })
     const target = (await sm.windows()).find((window) => window.id === folder.id)!
     await sm.dragWindowTo(group.id, target.geometry.x + 100, target.geometry.y + 12)
-    await expect(frame.getByLabel('创作要求')).toHaveValue('改成码头故事')
-    await expect(frame.getByRole('progressbar', { name: '创建故事库进度' })).toBeVisible()
+    await expect.poll(async () => (await sm.windows({ typeId: 'story-new' }))[0]?.id).toBe(folder.id)
+    const merged = (await sm.windows({ typeId: 'story-new' }))[0]
+    expect(merged.tabs.map((tab) => tab.typeId)).toEqual(['folder', 'story-new'])
+    await sm.waitForReady(merged.id)
+    const mergedFrame = sm.frame(merged.id)
+    await expect(mergedFrame.getByLabel('创作要求')).toHaveValue('改成码头故事')
+    await expect(mergedFrame.getByRole('progressbar', { name: '创建故事库进度' })).toBeVisible()
     release()
-    await expect(frame.getByRole('status')).toHaveText('故事库已创建', { timeout: 25_000 })
-    await expect(frame.getByRole('region', { name: '输出文件' })).toContainText(output)
+    await expect(mergedFrame.getByRole('status')).toHaveText('故事库已创建', { timeout: 25_000 })
+    await expect(mergedFrame.getByRole('region', { name: '输出文件' })).toContainText(output)
     expect(fs.existsSync(output)).toBe(true)
+    expect(generationCalls).toBe(3)
+    const importance = execFileSync(python, ['-c', 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT importance FROM T2_4_foreshadow").fetchone()[0])', output], { encoding: 'utf8' })
+    expect(importance.trim()).toBe('3')
   } finally {
     release()
     await sm.dispose()
@@ -133,7 +190,10 @@ print(json.dumps(data))
 test('设置聚合插件页面并保存主题，开发者工具以独立窗口打开', async () => {
   const sm = await StoryMakerApp.launch()
   try {
+    await sm.command('window.show:settings')
     await sm.command('app.settings')
+    expect(await sm.windows({ typeId: 'settings' })).toHaveLength(1)
+    const folder = await sm.createWindow({ typeId: 'folder', geometry: { x: 20, y: 90, width: 360, height: 470 } })
     const [settings] = await sm.windows({ typeId: 'settings' })
     expect(settings.tabs.map((tab) => tab.typeId)).toEqual(['settings', 'story-settings', 'tasks-settings'])
     const frame = sm.frame(settings.id)
@@ -143,11 +203,235 @@ test('设置聚合插件页面并保存主题，开发者工具以独立窗口�
     await expect.poll(() => sm.page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark')
     await expect(frame.locator('html')).toHaveCSS('color-scheme', 'dark')
     expect(JSON.parse(fs.readFileSync(path.join(sm.userDataDir, 'theme.json'), 'utf8'))).toBe('dark')
-    const prior = settings.geometry
+    const storyTab = settings.tabs.find((tab) => tab.typeId === 'story-settings')!
+    await sm.command(`window.focus-tab:${storyTab.id}`)
+    const llm = frame.getByRole('group', { name: 'LLM · 文本' })
+    const vlm = frame.getByRole('group', { name: 'VLM · 视觉' })
+    await llm.getByLabel('提供商').selectOption('openai')
+    await expect(llm.getByLabel('模型', { exact: true })).toHaveValue('gpt-5.4-mini')
+    await llm.getByLabel('思考强度').selectOption('high')
+    await vlm.getByLabel('提供商').selectOption('deepseek')
+    await expect(vlm.getByLabel('模型', { exact: true })).toHaveValue('deepseek-flash')
+    await vlm.getByLabel('思考强度').selectOption('none')
+    await frame.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(frame.getByText('已保存。新任务将使用已保存的模型配置。')).toBeVisible()
+    const { settings: configured } = await sm.request<{ settings: {
+      llm: { provider: string; model: string; reasoning: string }, vlm: { provider: string; model: string; reasoning: string }
+    } }>('plugin:story', 'story.settings.get')
+    expect(configured.llm).toMatchObject({ provider: 'openai', model: 'gpt-5.4-mini', reasoning: 'high' })
+    expect(configured.vlm).toMatchObject({ provider: 'deepseek', model: 'deepseek-flash', reasoning: 'none' })
+    const target = (await sm.windows()).find((item) => item.id === folder.id)!
+    await sm.command(`window.focus-tab:${storyTab.id}`)
+    await sm.dragWindowTo(settings.id, target.geometry.x + 100, target.geometry.y + 12)
+    await expect.poll(async () => (await sm.windows({ typeId: 'settings' }))[0]?.id).toBe(folder.id)
+    await sm.command('app.settings')
+    const [merged] = await sm.windows({ typeId: 'settings' })
+    expect(merged.tabs.map((tab) => tab.typeId)).toEqual(['folder', 'settings', 'story-settings', 'tasks-settings'])
+    const prior = merged.geometry
     await sm.app.evaluate(({ BrowserWindow, Menu }) => {
       Menu.getApplicationMenu()!.getMenuItemById('app.devTools')!.click(undefined, BrowserWindow.getAllWindows()[0]!, {} as Electron.Event)
     })
     await expect.poll(() => sm.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.webContents.isDevToolsOpened()))).toBe(true)
     expect((await sm.windows({ typeId: 'settings' }))[0].geometry).toEqual(prior)
   } finally { await sm.dispose() }
+})
+
+test('详情依拍序切换，渲染与抽模板分别选择输出位置', async () => {
+  test.skip(!fs.existsSync(python), '缺少 storyDB Python')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-destinations-'))
+  const db = path.join(userDataDir, '故事.db')
+  const render = path.join(userDataDir, '渲染输出')
+  const template = path.join(userDataDir, '自选模板.db')
+  fs.mkdirSync(render)
+  execFileSync(python, ['-c', `
+import sys
+from storydb.db.database import open_db
+from storydb.serve.runners import run_init_story
+run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})
+with open_db(sys.argv[1]) as db, db.transaction():
+    db.execute("INSERT INTO T2_1_beat(id,ordinal,title) VALUES (3,10,'先发生'), (1,20,'后发生')")
+`, db])
+  const sm = await StoryMakerApp.launch({ userDataDir, env: {
+    ...env, STORYMAKER_TEST_FOLDERS: render, STORYMAKER_TEST_SAVE_FILE: template,
+  } })
+  try {
+    const graph = await sm.request<{ groupId: string; windowId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const detail = await sm.request<{ groupId: string }>('plugin:story', 'story.openDetail', { path: db, type: 'beat', id: 3 })
+    const frame = sm.frame(detail.groupId)
+    await expect(frame.getByRole('button', { name: '上一个' })).toBeDisabled()
+    await frame.getByRole('button', { name: '下一个' }).click()
+    await expect(frame.locator('[data-field="title"] input, [data-field="title"] textarea')).toHaveValue('后发生')
+    await expect(frame.getByRole('button', { name: '下一个' })).toBeDisabled()
+    await frame.getByRole('button', { name: '上一个' }).click()
+    await expect(frame.locator('[data-field="title"] input, [data-field="title"] textarea')).toHaveValue('先发生')
+
+    await sm.command(`window.focus-tab:${graph.windowId}`)
+    const graphFrame = sm.frame(graph.groupId)
+    await graphFrame.getByRole('button', { name: '任务', exact: true }).click()
+    const submit = graphFrame.getByRole('button', { name: '提交任务' })
+    await graphFrame.getByRole('button', { name: '渲染', exact: true }).click()
+    await expect(submit).toBeDisabled()
+    await graphFrame.getByRole('button', { name: '选择输出目录…' }).click()
+    await expect(graphFrame.locator('code').filter({ hasText: render })).toBeVisible()
+    await graphFrame.getByRole('button', { name: '抽模板', exact: true }).click()
+    await expect(submit).toBeDisabled()
+    await graphFrame.getByRole('button', { name: '选择输出文件…' }).click()
+    await expect(graphFrame.locator('code').filter({ hasText: template })).toBeVisible()
+    await expect(submit).toBeEnabled()
+  } finally { await sm.dispose() }
+})
+
+test('任务页按小说编排场景，按短剧编排镜头', async () => {
+  test.skip(!fs.existsSync(python), '缺少 storyDB Python')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-arrange-'))
+  const db = path.join(userDataDir, '故事.db')
+  execFileSync(python, ['-c', `
+import sys
+from storydb.db.database import open_db
+from storydb.serve.runners import run_init_story
+run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})
+with open_db(sys.argv[1]) as db, db.transaction():
+    db.execute("INSERT INTO T2_1_beat(ordinal,title,summary) VALUES (1,'见面','两人见面'), (2,'发现','发现线索'), (3,'误会','误会解除')")
+`, db])
+  const plans: Array<{ mode: string; form: string }> = []
+  const model = await fakeModel((_system, input) => {
+    const payload = JSON.parse(input)
+    if (payload.constraints?.mode) {
+      const { mode, form } = payload.constraints
+      plans.push({ mode, form })
+      return {
+        draft: { title: '测试编排', logline: '两人碰面', form: 'script' },
+        episodes: [{ title: '来信', logline: '查到真相', hook: '一封信', reversal: '证据是假的',
+          cliffhanger: '来者是谁', duration_sec: 120, beat_ordinals: [1, 2, 3] }],
+      }
+    }
+    if (payload.remaining_beats) {
+      const ordinals = payload.remaining_beats.map((beat: { ordinal: number }) => beat.ordinal)
+      return { slugline: '内 书房 夜', int_ext: '内', time_of_day: '夜', summary: '两人查找线索',
+        beat_ordinals: payload.scene_constraints.mode === 'video' ? ordinals.slice(0, 1) : ordinals }
+    }
+    const shot = { duration_ms: 4000, shot_size: '特写', camera_pos: '正对', camera_mov: '定',
+      camera_zoom: '全景深', camera_angle: '平', effect: '无', description: '人物打开信封。' }
+    return { scenes: payload.scenes.map(({ scene_ordinal }: { scene_ordinal: number }) => ({
+      scene_ordinal, shots: Array(8).fill(shot),
+    })) }
+  })
+  const sm = await StoryMakerApp.launch({ userDataDir, env })
+  try {
+    await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    await frame.getByRole('button', { name: '任务', exact: true }).click()
+    await frame.getByRole('button', { name: '由提示词生成' }).click()
+    await frame.getByRole('textbox', { name: '创作提示' }).fill('/主线')
+    await expect(frame.getByRole('group', { name: '引用故事节点' }).getByRole('button', { name: '主线 时间线' })).toBeVisible()
+    await frame.getByRole('navigation', { name: '任务类型' }).getByRole('button', { name: '编排', exact: true }).click()
+    const submit = frame.getByRole('button', { name: '提交任务' })
+    await frame.getByLabel('编排意图').fill('按视角编排小说')
+    await submit.click()
+    await expect(frame.getByText('任务已完成', { exact: true })).toBeVisible()
+    await frame.getByLabel('编排体裁').selectOption('short_drama')
+    await frame.getByLabel('编排意图').fill('把三拍编成一集短剧')
+    await submit.click()
+    await expect(frame.getByText('任务已完成', { exact: true })).toBeVisible()
+    await expect.poll(() => plans).toEqual([{ mode: 'text', form: 'novel' }, { mode: 'video', form: 'script' }])
+    const counts = execFileSync(python, ['-c', `
+import json, sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    print(json.dumps(db.execute("""
+        SELECT d.form, count(DISTINCT s.id), count(h.id)
+        FROM T3_5_draft d
+        JOIN T3_1_episode e ON e.draft_id = d.id
+        JOIN T3_2_scene s ON s.episode_id = e.id
+        LEFT JOIN T3_4_shot h ON h.scene_id = s.id
+        GROUP BY d.id ORDER BY d.id
+    """).fetchall()))
+`, db], { encoding: 'utf8' })
+    expect(JSON.parse(counts)).toEqual([['novel', 1, 0], ['script', 3, 24]])
+  } finally {
+    await sm.dispose()
+    model.close()
+  }
+})
+
+test('一句话开场可编辑后落库，任务检查提供证据并可预览删除', async () => {
+  test.skip(!fs.existsSync(python), '缺少 storyDB Python')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-creative-'))
+  const db = path.join(userDataDir, '雾港.db')
+  const skill = path.join(userDataDir, '开场.md')
+  fs.writeFileSync(skill, '用一封信驱动冲突。')
+  const calls: Array<Record<string, unknown>> = []
+  const model = await fakeModel((_system, input) => {
+    const body = JSON.parse(input)
+    calls.push(body)
+    if (body['创作设想']) return {
+      openings: ['雾中的信', '迟来的信', '无人认领的信'].map((title) => ({
+        title, scene: '码头', summary: `${title}改变了送信人的计划。`,
+        characters: [{ name: '林遥', description: '寻找寄信人的邮差' }],
+        beats: [{ title: '取信', description: '地址被抹去，邮差发现寄信人的线索。' }],
+      })),
+    }
+    if (body['待检查拍']) return {
+      findings: [{ kind: 'timeline_conflict', beatId: 1, evidenceBeatIds: [1], detail: '时间未交代', suggestion: '明确何时取信' }],
+    }
+    return { operations: [{ op: 'delete', table: 'T2_1_beat', pk: { id: 1 }, reason: '按用户要求清理该拍' }] }
+  })
+  const sm = await StoryMakerApp.launch({ userDataDir, env: {
+    ...env, STORYMAKER_TEST_SAVE_FILE: db, STORYMAKER_TEST_CONFIRM: '1',
+  } })
+  try {
+    expect(await sm.app.evaluate(({ app }) => app.getName())).toBe('StoryMaker')
+    await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
+    await sm.command('window.show:story-new')
+    const [newProject] = await sm.windows({ typeId: 'story-new' })
+    await sm.waitForReady(newProject.id)
+    const seed = sm.frame(newProject.id)
+    await seed.getByRole('button', { name: '从一句话创建' }).click()
+    await seed.getByLabel('一句话设想').fill('邮差在码头捡到一封寄给明天的信。')
+    await seed.getByText('提示技能', { exact: true }).click()
+    const picker = seed.getByRole('button', { name: '选择技能文件…' })
+    const box = (await picker.boundingBox())!
+    await sm.simulateExternalDrop([skill], box.x + box.width / 2, box.y + box.height / 2)
+    await expect(seed.getByText('开场.md', { exact: false }).first()).toBeVisible()
+    await seed.getByRole('button', { name: '生成开场方案' }).click()
+    await expect(seed.getByRole('heading', { name: '选择并编辑开场' })).toBeVisible()
+    expect(calls[0]?.['用户选用的技能']).toContain('用一封信驱动冲突')
+    expect(fs.existsSync(db)).toBe(false)
+    await seed.getByRole('button', { name: '迟来的信' }).click()
+    await seed.getByLabel('故事标题').fill('改稿后的信')
+    await expect(seed.getByLabel('拍摘要')).toHaveValue('地址被抹去，邮差发现寄信人的线索。')
+    await seed.getByLabel('目标', { exact: true }).fill(' ')
+    await seed.getByRole('button', { name: '保存位置…' }).click()
+    await seed.getByRole('button', { name: '确认开场并创建故事库' }).click()
+    await expect(seed.getByText('故事库已创建')).toBeVisible()
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    await frame.getByRole('button', { name: '任务', exact: true }).click()
+    const panel = frame.locator('.tasks-card')
+    const height = await panel.evaluate((element) => element.getBoundingClientRect().height)
+    await frame.getByRole('button', { name: '连续性校验', exact: true }).click()
+    expect(await panel.evaluate((element) => element.getBoundingClientRect().height)).toBe(height)
+    await frame.getByRole('button', { name: '运行连续性校验' }).click()
+    await expect(frame.getByText('时间未交代')).toBeVisible()
+    await frame.getByRole('button', { name: '采用建议生成变更' }).click()
+    const prompt = frame.getByRole('textbox', { name: '创作提示' })
+    await expect(prompt).toContainText('明确何时取信')
+    await frame.getByText('上下文控制', { exact: true }).click()
+    const position = frame.getByLabel('叙事位置')
+    await expect(position).toHaveValue('')
+    await position.selectOption('end')
+    await position.selectOption('')
+    await expect(frame.locator('.memory-entry summary strong').filter({ hasText: '林遥' })).toBeVisible()
+    await prompt.fill('删除第一拍和相关关联')
+    await frame.getByRole('button', { name: '生成变更预览' }).click()
+    await expect(frame.getByRole('heading', { name: '核对 1 项变更' })).toBeVisible()
+    await expect(frame.getByText('级联删除 1 行', { exact: false }).first()).toBeVisible()
+    await frame.getByRole('button', { name: '确认并写入' }).click()
+    await expect(frame.getByText('已写入 1 项变更')).toBeVisible()
+    const data = await sm.request<{ rows: Array<{ title: string }> }>('plugin:story', 'story.rows', { path: db, table: 'T0_1_meta' })
+    expect(data.rows[0]?.title).toBe('改稿后的信')
+  } finally {
+    await sm.dispose()
+    model.close()
+  }
 })

@@ -70,7 +70,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
     if (!schema) return null
     return [...schema.tables, ...schema.views].find((item) => item.name === table) ?? null
   }, [schema, table])
-  const oldSchema = (schema?.schemaVersion ?? 24) < (schema?.currentSchemaVersion ?? 24)
+  const oldSchema = (schema?.schemaVersion ?? 25) < (schema?.currentSchemaVersion ?? 25)
   const readonly = oldSchema || !meta || meta.readonly || !schema?.tables.some((item) => item.name === table)
   const dirty = edits.size > 0 || inserts.length > 0 || deletes.size > 0
   const dirtyCount = edits.size + inserts.length + deletes.size

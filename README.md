@@ -28,6 +28,7 @@ pnpm start            # 启动应用
 | --- | --- |
 | `pnpm start` | 启动应用（需先 build） |
 | `pnpm run build` | 依次构建 main/preload、shell 渲染层、插件 UI |
+| `pnpm run dist:win` | 构建 Windows x64 的 NSIS 安装包，内置 Python 和 StoryDB |
 | `pnpm test` | Vitest 单元测试（总线、when、几何、注册表、workspace、文本判定） |
 | `pnpm run typecheck` | `tsc --noEmit` |
 | `pnpm run test:e2e` | Playwright 端到端测试：每个用例拉起真实 Electron（需先 `pnpm run build`） |
@@ -38,6 +39,10 @@ pnpm start            # 启动应用
 > 没有 HMR：改完源码要 `pnpm run build`，再把应用**完全退出**（⌘Q）重新 `pnpm start`。只关窗口不会重载主进程和渲染层。
 >
 > 文件夹窗口关掉后，可以从菜单「窗口 → 文件夹窗口」（⌘⇧F）重新打开，不必重启应用。
+
+## Windows 安装包
+
+安装 Node、pnpm 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)，并将 `storyDB` 放在本仓库旁边。也可用 `STORYMAKER_STORYDB_SOURCE` 指向它的源码目录。运行 `pnpm install` 和 `pnpm run dist:win` 后，安装包位于 `dist/StoryMaker-Setup-<版本>-x64.exe`。构建会下载并校验 Windows Python，再将 StoryDB、FFmpeg 和 Windows 依赖一起打包。安装后可以直接使用内置运行时。
 
 ## 结构
 
@@ -54,7 +59,7 @@ e2e/                        # Playwright 端到端测试（support/ 放驱动与
 docs/adr/                   # 架构决策记录
 ```
 
-插件在运行时从 `<userData>/plugins/<id>/` 加载；开发模式下也会扫描仓库的 `plugins/`，并支持 `--plugin-dir=<path>` 与 `STORYMAKER_PLUGIN_DIR`。每个插件包包含 `manifest.json`、`main.js`（主进程侧，可用完整 Node）和构建后的 UI 入口。
+插件在运行时从应用内置的 `plugins/` 和 `<userData>/plugins/<id>/` 加载。开发模式使用仓库里的 `plugins/`。也可用 `--plugin-dir=<path>` 或 `STORYMAKER_PLUGIN_DIR` 指定额外目录。每个插件包包含 `manifest.json`、`main.js`（主进程侧，可用完整 Node）和构建后的 UI 入口。
 
 ## 与 SPEC 的一处偏离
 

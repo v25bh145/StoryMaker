@@ -167,6 +167,7 @@ export interface WorkspaceSnapshot {
   focusedId: string | null
   groups: PersistedGroup[]
   presets: LayoutPreset[]
+  skillHistory?: string[]
 }
 
 /* ------------------------------- manifest ------------------------------- */
