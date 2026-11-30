@@ -120,7 +120,8 @@ function resolvePython(options = {}) {
     candidates.push({
       source: 'bundled',
       command: path.join(root, 'python', 'bin', exe),
-      args: [],
+      // Windows 的重定向管道默认使用系统代码页，宿主按 UTF-8 读取。
+      args: platform === 'win32' ? ['-X', 'utf8'] : [],
     })
   }
 

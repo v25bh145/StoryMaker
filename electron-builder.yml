@@ -1,7 +1,7 @@
 # electron-builder 配置：把 python 运行时塞进 resources，签名与公证走 afterSign。
 #
 # 打包前先跑 `pnpm run prepare:python`（真下载要加 --download）。
-# 发布命令通过 pnpm dlx 运行固定版本的 electron-builder。
+# 发布命令通过 npx 运行固定版本的 electron-builder。
 appId: dev.storymaker.app
 productName: StoryMaker
 copyright: Copyright © 2026 StoryMaker
@@ -53,7 +53,6 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  identity: null # 由 CSC_IDENTITY 决定；为空时签成 ad-hoc，只够本机跑
 win:
   icon: build/storymaker-icon.png
   target:

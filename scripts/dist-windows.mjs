@@ -91,7 +91,9 @@ try {
   run(uv, ['--version'])
   prepareRuntime()
   pnpm(['run', 'build'])
-  pnpm(['dlx', 'electron-builder@26.18.0', '--win', 'nsis', '--x64', '--publish', 'never'])
+  // pnpm dlx 的嵌套路径可能超出 NSIS 编译器可处理的长度。
+  run('npx', ['--yes', 'electron-builder@26.18.0', '--win', 'nsis', '--x64', '--publish', 'never'],
+    { shell: process.platform === 'win32' })
 } catch (error) {
   console.error(`[dist:win] ${error.message}`)
   process.exitCode = 1

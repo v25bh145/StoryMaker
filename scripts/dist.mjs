@@ -6,7 +6,7 @@
  * 一句 ENOENT：
  *   1. resources/python/RELEASE.json 在不在（没跑过 prepare:python）
  *   2. macOS 签名与公证凭据是否齐全
- * electron-builder 由 pnpm 运行固定版本，无需装进项目开发依赖。
+ * electron-builder 由 npx 运行固定版本，无需装进项目开发依赖。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -38,12 +38,15 @@ function main() {
   if (!fs.existsSync(path.join(ROOT, RUNTIME_LAYOUT.dir, RUNTIME_LAYOUT.ffmpeg))) {
     log('警告：没有 bin/ffmpeg，视频作业会在 preflight 阶段被拒。')
   }
-  if (!process.env.CSC_IDENTITY) log('没有 CSC_IDENTITY：会签成 ad-hoc，只够本机跑，不能分发。')
+  const signingIdentity = process.env.CSC_IDENTITY || process.env.CSC_NAME || (process.env.CSC_LINK ? null : '-')
+  if (signingIdentity === '-') log('没有 macOS 签名证书：使用 ad-hoc 签名。')
   if (!process.env.APPLE_ID || !process.env.APPLE_APP_PASSWORD) {
     log('没有 APPLE_ID / APPLE_APP_PASSWORD：跳过公证。')
   }
 
-  const result = spawnSync('pnpm', ['dlx', 'electron-builder@26.18.0', '--mac', 'dmg', '--arm64', '--publish', 'never'], {
+  const args = ['--yes', 'electron-builder@26.18.0', '--mac', 'dmg', '--arm64', '--publish', 'never']
+  if (signingIdentity) args.push(`--config.mac.identity=${signingIdentity}`)
+  const result = spawnSync('npx', args, {
     stdio: 'inherit',
     cwd: ROOT,
   })
