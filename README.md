@@ -28,6 +28,7 @@ pnpm start            # 启动应用
 | --- | --- |
 | `pnpm start` | 启动应用（需先 build） |
 | `pnpm run build` | 依次构建 main/preload、shell 渲染层、插件 UI |
+| `pnpm run dist` | 将已构建的应用和 Python 运行时打包为 macOS arm64 的 DMG |
 | `pnpm run dist:win` | 构建 Windows x64 的 NSIS 安装包，内置 Python 和 StoryDB |
 | `pnpm test` | Vitest 单元测试（总线、when、几何、注册表、workspace、文本判定） |
 | `pnpm run typecheck` | `tsc --noEmit` |
@@ -40,7 +41,9 @@ pnpm start            # 启动应用
 >
 > 文件夹窗口关掉后，可以从菜单「窗口 → 文件夹窗口」（⌘⇧F）重新打开，不必重启应用。
 
-## Windows 安装包
+## 安装包
+
+在 Apple Silicon Mac 上，先运行 `pnpm run build` 和 `pnpm run prepare:python --download`，再运行 `pnpm run dist`。DMG 位于 `dist/StoryMaker-<版本>-arm64.dmg`。
 
 安装 Node、pnpm 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)，并将 `storyDB` 放在本仓库旁边。也可用 `STORYMAKER_STORYDB_SOURCE` 指向它的源码目录。运行 `pnpm install` 和 `pnpm run dist:win` 后，安装包位于 `dist/StoryMaker-Setup-<版本>-x64.exe`。构建会下载并校验 Windows Python，再将 StoryDB、FFmpeg 和 Windows 依赖一起打包。安装后可以直接使用内置运行时。
 

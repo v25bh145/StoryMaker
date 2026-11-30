@@ -5,16 +5,17 @@
  * 体检三件事，缺哪个就把话说清楚，而不是让 electron-builder 在半路报
  * 一句 ENOENT：
  *   1. resources/python/RELEASE.json 在不在（没跑过 prepare:python）
- *   2. electron-builder 装没装（不在 devDependencies 里，发布环境才装）
- *   3. CSC_IDENTITY / 公证凭据在不在（没有就只签 ad-hoc，本机可用但发不出去）
+ *   2. macOS 签名与公证凭据是否齐全
+ * electron-builder 由 pnpm 运行固定版本，无需装进项目开发依赖。
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 import { RUNTIME_LAYOUT, validateRelease } from './lib/python-runtime.mjs'
 
-const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 function log(message) {
   console.log(`[dist] ${message}`)
@@ -42,16 +43,11 @@ function main() {
     log('没有 APPLE_ID / APPLE_APP_PASSWORD：跳过公证。')
   }
 
-  const probe = spawnSync('npx', ['--no-install', 'electron-builder', '--version'], { encoding: 'utf8' })
-  if (probe.status !== 0) {
-    log('electron-builder 没装。发布环境请先 `pnpm add -D electron-builder`（本仓故意不把它放进日常依赖）。')
-    process.exit(1)
-  }
-  const result = spawnSync('npx', ['--no-install', 'electron-builder', '--mac', '--arm64'], {
+  const result = spawnSync('pnpm', ['dlx', 'electron-builder@26.18.0', '--mac', 'dmg', '--arm64', '--publish', 'never'], {
     stdio: 'inherit',
     cwd: ROOT,
-    env: { ...process.env, APP_PATH: process.env.APP_PATH ?? '' },
   })
+  if (result.error) log(result.error.message)
   process.exit(result.status ?? 1)
 }
 
