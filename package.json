@@ -1,6 +1,6 @@
 {
   "name": "storymaker",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Electron in-app window framework with pluginable windows, menus and a message bus",

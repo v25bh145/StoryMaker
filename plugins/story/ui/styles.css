@@ -683,7 +683,9 @@ button.ghost {
 .skill-items > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .skill-history { margin-top: 8px; }
 .skill-history-list { display: grid; gap: 4px; max-height: 160px; overflow: auto; margin-block: 6px; overflow-wrap: anywhere; }
-.skill-history-list label { display: flex; align-items: baseline; gap: 5px; }
+.skill-history-list > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.skill-history-list label { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.skill-history-list button { flex-shrink: 0; }
 
 .story-memory { margin: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .story-memory > summary, .memory-entry > summary { cursor: pointer; }

@@ -466,12 +466,23 @@ export class ShellRuntime {
       this.scheduleSave()
       return { ok: true }
     })
+    const updateSkillHistory = (history: string[]) => {
+      this.#skillHistory = history
+      this.scheduleSave()
+      const snapshot = [...history]
+      for (const tab of Object.values(this.store.getState().tabs)) {
+        if (tab.pluginId === 'story') hub.emit('main', `win:${tab.id}`, 'story.skills.changed', snapshot)
+      }
+      return snapshot
+    }
     hub.handle('main', 'story.skills.history', () => [...this.#skillHistory])
     hub.handle('main', 'story.skills.remember', (payload) => {
       const paths = normalizeSkillHistory((payload as { paths?: unknown } | null)?.paths)
-      this.#skillHistory = normalizeSkillHistory([...paths, ...this.#skillHistory])
-      this.scheduleSave()
-      return [...this.#skillHistory]
+      return updateSkillHistory(normalizeSkillHistory([...paths, ...this.#skillHistory]))
+    })
+    hub.handle('main', 'story.skills.forget', (payload) => {
+      const path = (payload as { path?: unknown } | null)?.path
+      return updateSkillHistory(this.#skillHistory.filter((item) => item !== path))
     })
     hub.handle('main', 'layout.snapshot', async () => this.snapshot())
     hub.handle('main', 'layout.presets.list', async () => this.presets)

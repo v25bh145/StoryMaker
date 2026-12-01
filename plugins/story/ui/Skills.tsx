@@ -1,7 +1,9 @@
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { messageOf, sdk } from './api'
 
 const textFile = (path: string) => /\.(md|txt)$/i.test(path)
+const fileName = (path: string) => path.split(/[\\/]/).at(-1)
+const fileLabel = (path: string) => path.split(/[\\/]/).slice(-2).join(' / ')
 
 export function useSkillDrop() {
   useEffect(() => {
@@ -33,6 +35,23 @@ export function SkillPicker({ value, onChange, disabled }: { value: string[]; on
   const [history, setHistory] = useState<string[]>([])
   const [selectedHistory, setSelectedHistory] = useState<string[]>([])
   const id = useId()
+  const applyHistory = useCallback((paths: string[]) => {
+    setHistory(paths)
+    setSelectedHistory((selected) => selected.filter((path) => paths.includes(path)))
+  }, [])
+  useEffect(() => sdk.onEvent('story.skills.changed', (payload) => {
+    if (Array.isArray(payload)) applyHistory(payload)
+  }), [applyHistory])
+  const historyToAdd = selectedHistory.filter((path) => history.includes(path) && !value.includes(path))
+  const refreshHistory = () => {
+    void sdk.request<string[]>('main', 'story.skills.history').then(applyHistory).catch((cause) => setError(messageOf(cause)))
+  }
+  const forget = async (path: string) => {
+    setError('')
+    try {
+      applyHistory(await sdk.request<string[]>('main', 'story.skills.forget', { path }))
+    } catch (cause) { setError(messageOf(cause)) }
+  }
   const addPaths = (paths: string[]) => {
     const supported = paths.filter(textFile)
     const next = [...new Set([...value, ...supported])]
@@ -40,7 +59,7 @@ export function SkillPicker({ value, onChange, disabled }: { value: string[]; on
     const accepted = next.slice(0, 8)
     onChange(accepted)
     void sdk.request<string[]>('main', 'story.skills.remember', { paths: supported.filter((path) => accepted.includes(path)) })
-      .then(setHistory).catch((cause) => setError(messageOf(cause)))
+      .then(applyHistory).catch((cause) => setError(messageOf(cause)))
   }
   useEffect(() => {
     const button = document.getElementById(id)
@@ -57,29 +76,35 @@ export function SkillPicker({ value, onChange, disabled }: { value: string[]; on
     } catch (cause) { setError(messageOf(cause)) }
   }
   return <details className="skill-picker" open={value.length > 0 || undefined} onToggle={(event) => {
-    if (event.currentTarget.open) void sdk.request<string[]>('main', 'story.skills.history').then(setHistory).catch((cause) => setError(messageOf(cause)))
+    if (event.currentTarget.open) refreshHistory()
   }}>
     <summary>提示技能 {value.length > 0 ? `· ${value.length} 项` : ''}</summary>
     <div className="skill-items">{value.map((path) => <div key={path} title={path}>
-      <span>{path.split(/[\\/]/).slice(-2).join(' / ')}</span>
-      <button type="button" disabled={disabled} aria-label={`移除技能 ${path.split(/[\\/]/).at(-1)}`}
+      <span>{fileLabel(path)}</span>
+      <button type="button" disabled={disabled} aria-label={`移除技能 ${fileName(path)}`}
         onClick={() => onChange(value.filter((item) => item !== path))}>移除</button>
     </div>)}</div>
     <button type="button" id={id} data-skill-drop disabled={disabled || value.length >= 8} onClick={() => void add()}>选择技能文件…</button>
     <span className="muted skill-drop-hint">也可拖入 .md 或 .txt 文件</span>
-    {history.some((path) => !value.includes(path)) && <details className="skill-history" onToggle={(event) => {
-      if (event.currentTarget.open) void sdk.request<string[]>('main', 'story.skills.history').then(setHistory).catch((cause) => setError(messageOf(cause)))
+    {history.length > 0 && <details className="skill-history" onToggle={(event) => {
+      if (event.currentTarget.open) refreshHistory()
     }}>
       <summary>历史技能</summary>
       <div className="skill-history-list">
-        {history.filter((path) => !value.includes(path)).map((path) => <label key={path} title={path}>
-          <input type="checkbox" disabled={disabled || value.length >= 8} checked={selectedHistory.includes(path)}
-            onChange={(event) => setSelectedHistory((current) => event.target.checked ? [...current, path] : current.filter((item) => item !== path))} />
-          {path.split(/[\\/]/).slice(-2).join(' / ')}
-        </label>)}
+        {history.map((path) => {
+          const active = value.includes(path)
+          return <div key={path} title={path}>
+            <label>
+              <input type="checkbox" disabled={disabled || active || value.length >= 8} checked={active || selectedHistory.includes(path)}
+                onChange={(event) => setSelectedHistory((current) => event.target.checked ? [...current, path] : current.filter((item) => item !== path))} />
+              {fileLabel(path)}
+            </label>
+            <button type="button" disabled={disabled} aria-label={`删除历史技能 ${fileName(path)}`} onClick={() => void forget(path)}>删除</button>
+          </div>
+        })}
       </div>
-      <button type="button" disabled={disabled || !selectedHistory.length || value.length >= 8} onClick={() => {
-        addPaths(selectedHistory.filter((path) => history.includes(path)))
+      <button type="button" disabled={disabled || !historyToAdd.length || value.length >= 8} onClick={() => {
+        addPaths(historyToAdd)
         setSelectedHistory([])
       }}>添加所选历史技能</button>
     </details>}
