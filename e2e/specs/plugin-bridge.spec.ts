@@ -13,9 +13,10 @@ function seedWorkspace(root: string) {
 test.describe('插件桥', () => {
   test('macOS 开发启动器加载内置插件并恢复插件窗口', async ({ tmpDir }) => {
     test.skip(process.platform !== 'darwin', '校验 macOS 品牌化应用包的开发启动路径')
-    const file = path.join(tmpDir, 'launch.txt')
+    const root = fs.realpathSync(tmpDir)
+    const file = path.join(root, 'launch.txt')
     fs.writeFileSync(file, 'StoryMaker\n')
-    fs.writeFileSync(path.join(tmpDir, 'workspace.json'), JSON.stringify(seedWorkspace(tmpDir)))
+    fs.writeFileSync(path.join(root, 'workspace.json'), JSON.stringify(seedWorkspace(root)))
     const child = spawn(process.execPath, ['scripts/start.mjs', '--remote-debugging-port=0'], {
       cwd: repoRoot,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, STORYMAKER_TEST: '1', STORYMAKER_USER_DATA: tmpDir },
@@ -38,7 +39,8 @@ test.describe('插件桥', () => {
         expect.objectContaining({ id: 'folder', enabled: true }),
         expect.objectContaining({ id: 'story', enabled: true }),
       ]))
-      await expect(page.frameLocator('[data-window-id="g1"] iframe:not([hidden])').getByTitle(file, { exact: true })).toBeVisible()
+      const folder = page.frameLocator('[data-window-id="g1"] iframe:not([hidden])')
+      await expect(folder.getByText('launch.txt', { exact: true })).toBeVisible()
     } finally {
       await browser?.close()
       child.kill('SIGTERM')

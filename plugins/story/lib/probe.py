@@ -10,14 +10,15 @@ import os
 import sqlite3
 import sys
 import time
-from urllib.parse import quote
+from pathlib import Path
 
-SCHEMA_VERSION = 23
+from storydb.db.database import SCHEMA_VERSION, sqlite_file_uri
+
 STORY_TABLES = {"T0_1_meta", "T1_2_entity", "T2_1_beat"}
 
 
 def _connect(path: str) -> sqlite3.Connection:
-    uri = "file:" + quote(os.path.abspath(path)) + "?mode=ro&immutable=1"
+    uri = sqlite_file_uri(Path(path)) + "?mode=ro&immutable=1"
     con = sqlite3.connect(uri, uri=True, timeout=0.5)
     deadline = time.monotonic() + 0.5
 

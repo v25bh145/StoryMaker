@@ -33,7 +33,7 @@ test.describe('退出守卫', () => {
     }
   })
 
-  test('保存全部并退出：先落盘再关闭', async ({ tmpDir }) => {
+  test('关闭原生窗口时执行退出守卫：先落盘再关闭', async ({ tmpDir }) => {
     const sm = await StoryMakerApp.launch({ env: { STORYMAKER_TEST_CONFIRM: '1' } })
     const file = path.join(tmpDir, 'quit-save.txt')
     fs.writeFileSync(file, 'hello', 'utf8')
@@ -46,9 +46,41 @@ test.describe('退出守卫', () => {
       await expect.poll(async () => (await sm.contextOf(editor.id))['focus.dirty']).toBe(true)
 
       const closed = sm.app.waitForEvent('close')
-      await sm.app.evaluate(({ app }) => app.quit())
+      await sm.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close())
       await closed
       expect(fs.readFileSync(file, 'utf8')).toBe('hello world')
+    } finally {
+      await sm.dispose()
+    }
+  })
+
+  test('关闭 Markdown 标签后立即退出：只恢复仍打开的标签', async ({ tmpDir }) => {
+    const create = async (sm: StoryMakerApp, name: string) => {
+      const filePath = path.join(tmpDir, name)
+      fs.writeFileSync(filePath, '# Markdown\n', 'utf8')
+      const window = await sm.createWindow({ typeId: 'markdown', params: { filePath }, dedupeKey: `md:${filePath}` })
+      await sm.waitForReady(window.id)
+      return window.tabId
+    }
+    const userDataDir = path.join(tmpDir, 'profile')
+    const sm = await StoryMakerApp.launch({ userDataDir })
+    try {
+      const removed = await create(sm, 'closed.md')
+      const kept = await create(sm, 'open.md')
+      expect(await sm.saveNow()).toBe(true)
+      await sm.closeWindow(removed)
+      const workspace = JSON.parse(fs.readFileSync(path.join(userDataDir, 'workspace.json'), 'utf8'))
+      expect(workspace.groups.flatMap((group: { tabs: Array<{ id: string }> }) => group.tabs.map(({ id }) => id))).not.toContain(removed)
+      const closed = sm.app.waitForEvent('close')
+      await sm.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close())
+      await closed
+      const restarted = await StoryMakerApp.launch({ userDataDir })
+      try {
+        const groups = await restarted.windows({ typeId: 'markdown' })
+        expect(groups.flatMap(({ tabs }) => tabs.map(({ id }) => id))).toEqual([kept])
+      } finally {
+        await restarted.dispose()
+      }
     } finally {
       await sm.dispose()
     }

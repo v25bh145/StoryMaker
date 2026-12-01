@@ -299,6 +299,11 @@ const createMainWindow = (): BrowserWindow => {
   window.once('ready-to-show', () => {
     if (!testBackground) window.show()
   })
+  window.on('close', (event) => {
+    if (finished) return
+    event.preventDefault()
+    app.quit()
+  })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event, url) => {
     const current = window.webContents.getURL()

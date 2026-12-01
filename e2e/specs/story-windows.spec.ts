@@ -493,7 +493,8 @@ test('folder：.db 批量探测并标记故事库', async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-folder-db-'))
   const folder = path.join(userDataDir, 'books')
   fs.mkdirSync(folder)
-  fs.copyFileSync(V23, path.join(folder, 'story.db'))
+  const filename = '故事 #1 %.db'
+  fs.copyFileSync(V23, path.join(folder, filename))
   fs.writeFileSync(path.join(folder, 'plain.db'), 'not sqlite')
   const workspace = folderWorkspace({ roots: [folder] })
   const sm = await StoryMakerApp.launch({
@@ -503,8 +504,12 @@ test('folder：.db 批量探测并标记故事库', async () => {
   })
   try {
     const frame = sm.frame('g1')
-    await expect(frame.locator(`.tree-row[data-path="${path.join(folder, 'story.db')}"] .entry-tag`)).toContainText('故事库', { timeout: 20_000 })
+    const row = frame.locator(`.tree-row[data-path="${path.join(folder, filename)}"]`)
+    await expect(row.locator('.entry-tag')).toContainText('故事库', { timeout: 20_000 })
     await expect(frame.locator(`.tree-row[data-path="${path.join(folder, 'plain.db')}"] .entry-tag`)).toContainText('二进制')
+    await row.click()
+    await expect.poll(() => countTabs(sm, 'story-graph')).toBe(1)
+    expect(await countTabs(sm, 'editor')).toBe(0)
   } finally {
     await sm.dispose()
   }
@@ -524,8 +529,12 @@ test('独立的新建故事库窗口可创建并打开空白库', async () => {
     await sm.waitForReady(group!.id)
     const settings = sm.frame(group!.id)
     await expect(settings.getByRole('button', { name: '打开已有库…' })).toBeVisible()
+    await expect(settings.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
     await settings.getByRole('button', { name: '新建故事库…', exact: true }).click()
-    await expect.poll(async () => countTabs(sm, 'story-new')).toBe(1)
+    await expect.poll(async () => ({
+      windows: await countTabs(sm, 'story-new'),
+      errors: await settings.locator('.error-text').allTextContents(),
+    })).toEqual({ windows: 1, errors: [] })
     const [create] = await sm.windows({ typeId: 'story-new' })
     await sm.waitForReady(create!.id)
     const frame = sm.frame(create!.id)
@@ -1054,6 +1063,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
   const db = path.join(userDataDir, 'summary.db')
   fs.copyFileSync(V23, db)
   const name = '验收用送信人'
+  let modelInput = ''
   const result = {
     beat: { title: '送来的信' },
     summary: '[[entity:1|沈春草]]拆开了信。',
@@ -1061,8 +1071,10 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     related: [{ table: 'T2_2_beat_entity', create: [{ entity_id: '@person' }], update: [], delete: [] }],
   }
   const api = createServer((request, response) => {
-    request.resume()
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => chunks.push(chunk))
     request.once('end', () => {
+      modelInput = JSON.parse(Buffer.concat(chunks).toString()).messages[1].content
       setTimeout(() => {
         response.setHeader('Content-Type', 'application/json')
         response.end(JSON.stringify({
@@ -1116,6 +1128,14 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     expect(layout.lines).toBeLessThanOrEqual(4)
     await insertAt.selectOption({ index: 3 })
     await expect(memory.getByLabel('叙事位置')).toHaveCount(0)
+    const list = memory.getByRole('region', { name: '节点列表' })
+    const pinned = memory.getByRole('region', { name: '已固定节点' })
+    await list.getByLabel('节点类型').selectOption('beat')
+    await list.getByRole('searchbox').fill('彩礼风波')
+    await list.getByRole('button', { name: '修改', exact: true }).click()
+    await list.getByLabel('标题', { exact: true }).fill('仅本次分析使用的拍名')
+    await list.getByRole('button', { name: '保存上下文修改' }).click()
+    await expect(pinned).toContainText('仅本次分析使用的拍名')
     await memory.locator(':scope > summary').click()
     const editor = frame.getByRole('textbox', { name: '摘要' })
     const pickReference = async () => {
@@ -1139,6 +1159,9 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     await expect(analysis.getByRole('status')).toContainText('分析摘要')
     const apply = analysis.getByRole('button', { name: '应用变更…' })
     await expect(apply).toBeVisible()
+    expect(JSON.parse(modelInput)['本次故事记忆'].entries).toContainEqual(expect.objectContaining({
+      type: 'beat', label: '仅本次分析使用的拍名',
+    }))
     await analysis.getByLabel('修改标题', { exact: true }).fill('确认前改过的标题')
     const involvement = analysis.locator('.summary-change').filter({ hasText: '新增出场与参与' })
     await involvement.locator('summary').click()

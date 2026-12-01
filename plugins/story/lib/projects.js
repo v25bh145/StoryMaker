@@ -21,7 +21,7 @@ function decodeProjectId(projectId) {
   const padded = text.replace(/-/g, '+').replace(/_/g, '/')
   const pad = padded.length % 4 === 0 ? '' : '='.repeat(4 - (padded.length % 4))
   const decoded = Buffer.from(padded + pad, 'base64').toString('utf8')
-  if (!decoded.startsWith('/') || decoded.includes('\uFFFD')) {
+  if (!path.isAbsolute(decoded) || decoded.includes('\uFFFD')) {
     throw storyError('E_INVALID', `项目标识解不出来：${text}`)
   }
   return decoded

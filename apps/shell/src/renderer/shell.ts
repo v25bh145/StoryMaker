@@ -1190,9 +1190,10 @@ export class ShellRuntime {
           if (!result || result.allow === false) return
         } catch (error) {
           // 问不到就别关：里面可能有没保存的内容。插件没就绪（E_TARGET_NOT_READY）除外。
-          if ((error as BusError | undefined)?.code === 'E_TARGET_NOT_READY') continue
-          this.toast('error', '窗口没有响应，关闭已取消')
-          return
+          if ((error as BusError | undefined)?.code !== 'E_TARGET_NOT_READY') {
+            this.toast('error', '窗口没有响应，关闭已取消')
+            return
+          }
         }
       }
       if (this.getTab(tab.id)) closable.push(tab)
@@ -1241,8 +1242,8 @@ export class ShellRuntime {
     const focused = this.focusedGroup()
     if (focused) this.focusWindow(focused.id, { raise: false, silent: true })
     this.scheduleMenuRebuild()
-    this.scheduleSave()
     this.#mirrorWindows()
+    await this.saveNow()
   }
 
   patchTab(id: string, patch: Partial<TabView>): void {
@@ -3595,6 +3596,10 @@ export class ShellRuntime {
   }
 
   async saveNow(): Promise<boolean> {
+    if (this.#saveTimer) {
+      clearTimeout(this.#saveTimer)
+      this.#saveTimer = null
+    }
     try {
       const result = await window.host.saveWorkspace(this.snapshot())
       if (!result.ok) {
@@ -3612,10 +3617,6 @@ export class ShellRuntime {
   }
 
   async flush(): Promise<void> {
-    if (this.#saveTimer) {
-      clearTimeout(this.#saveTimer)
-      this.#saveTimer = null
-    }
     try {
       await this.saveNow()
     } finally {
@@ -3635,8 +3636,7 @@ export class ShellRuntime {
         window.host.quitResponse({ requestId, ...payload })
       }
       if (dirty.length === 0) {
-        await this.saveNow()
-        respond({ ok: true })
+        respond({ ok: await this.saveNow() })
         return
       }
 
@@ -3677,8 +3677,7 @@ export class ShellRuntime {
         return
       }
 
-      await this.saveNow()
-      respond({ ok: true })
+      respond({ ok: await this.saveNow() })
     } finally {
       this.#quitInFlight = false
     }

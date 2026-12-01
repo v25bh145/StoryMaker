@@ -155,7 +155,7 @@ export function App(): ReactElement {
 
   const openFile = useCallback(async (entry: Entry) => {
     if (entry.kind !== 'file') return
-    if (entry.storyDb) {
+    if (entry.storyDb || (!entry.text && /\.db$/i.test(entry.name))) {
       try {
         await sdk.request('plugin:story', 'story.openGraph', { path: entry.path })
       } catch (error) {
@@ -189,6 +189,10 @@ export function App(): ReactElement {
     for (const entry of entries) {
       if (entry.kind !== 'file') continue
       try {
+        if (/\.db$/i.test(entry.path)) {
+          await sdk.request('plugin:story', 'story.openGraph', { path: entry.path })
+          continue
+        }
         const real = await sdk.request<string>('plugin:folder', 'folder.realpath', { path: entry.path })
         const markdown = isMarkdownFile(entry.path)
         await sdk.request('main', 'window.create', {

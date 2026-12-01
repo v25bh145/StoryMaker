@@ -10,9 +10,13 @@ const cache = new Map()
 
 function runProbe(python, paths, timeoutMs = PROBE_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const script = path.join(__dirname, 'probe.py')
+    const archive = process.resourcesPath && path.join(process.resourcesPath, 'app.asar')
+    const directory = archive && __dirname.startsWith(`${archive}${path.sep}`)
+      ? `${archive}.unpacked${__dirname.slice(archive.length)}`
+      : __dirname
+    const script = path.join(directory, 'probe.py')
     const child = spawn(python.command, [...(python.args ?? []), script], {
-      cwd: __dirname,
+      cwd: directory,
       env: process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -63,6 +67,9 @@ function runProbe(python, paths, timeoutMs = PROBE_TIMEOUT_MS) {
       } catch (error) {
         finish(Object.assign(new Error(`探测输出不是 JSON：${text.slice(0, 200)}`), { code: 'E_STORY', cause: error }))
       }
+    })
+    child.stdin.on('error', (error) => {
+      if (error.code !== 'EPIPE') finish(Object.assign(error, { code: 'E_STORY' }))
     })
     child.stdin.end(JSON.stringify({ paths }))
   })

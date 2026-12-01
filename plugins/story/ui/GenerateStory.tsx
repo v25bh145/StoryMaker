@@ -79,7 +79,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
       placeholder="例如：续写两拍，让主角发现证词。键入 / 引用故事节点"
       onChange={(value, selected) => { setPrompt(value); setReferences(selected) }} />
     {prompt.length > 12000 && <p className="error-text" role="alert">创作提示最多 12,000 字符。</p>}
-    <StoryMemory dbPath={dbPath} nodes={nodes ?? []} args={memoryArgs} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
+    <StoryMemory dbPath={dbPath} nodes={nodes} args={memoryArgs} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
     <SkillPicker value={skills} onChange={setSkills} disabled={busy || active} />
     <div className="task-actions">
       <button className="primary" disabled={(!prompt.trim() && !skills.length) || prompt.length > 12000 || busy || active} onClick={() => void start()}>生成变更预览</button>

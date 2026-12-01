@@ -169,7 +169,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   useEffect(() => { void load() }, [load])
   useEffect(() => {
     let cancelled = false
-    void call<{ tables: Array<{name: string}>; views: Array<{name: string}> }>('story.schema', { path: dbPath })
+    void call<{ tables: Array<{name: string}>; views: Array<{name: string}> }>('story.schema', { path: dbPath }, 30_000)
       .then(({ tables, views }) => { if (!cancelled) setRawTables([...tables, ...views].map(({ name }) => name)) })
       .catch((cause) => { if (!cancelled) setError(messageOf(cause)) })
     return () => { cancelled = true }

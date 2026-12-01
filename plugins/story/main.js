@@ -42,6 +42,12 @@ const DETAIL_TYPES = new Set([
   'plotline', 'theme', 'world_rule', 'state_change', 'foreshadow', 'shot', 'scene', 'episode', 'draft',
 ])
 
+function checkMemoryEdits(args, features = []) {
+  if (Object.keys(args?.memory?.edits ?? {}).length && !features.includes('storyMemoryEdits')) {
+    throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以使用上下文修改。')
+  }
+}
+
 function userDataDir(ctx) {
   if (typeof ctx.paths?.userData === 'string' && ctx.paths.userData) return ctx.paths.userData
   if (process.env.STORYMAKER_STORY_STATE_DIR) return process.env.STORYMAKER_STORY_STATE_DIR
@@ -583,9 +589,9 @@ module.exports = {
     const v2 = (topic, fn) =>
       handle(topic, async (payload) => {
         const target = projectPath(payload)
-        const { api } = await ensureApiV2()
+        const { api, health } = await ensureApiV2()
         const encoded = payload.projectId || encodeProjectId(target)
-        return fn(api, encoded, payload, target)
+        return fn(api, encoded, payload, target, health)
       })
 
     v2('story.schema', (api, id) => api.get(`/api/projects/${id}/schema`))
@@ -663,7 +669,10 @@ module.exports = {
       broadcastDbChanged(target, ['beat'])
       return result
     })
-    v2('story.memory', (api, id, payload) => api.post(`/api/projects/${id}/memory`, payload.args))
+    v2('story.memory', (api, id, payload, _target, health) => {
+      checkMemoryEdits(payload.args, health.features)
+      return api.post(`/api/projects/${id}/memory`, payload.args)
+    })
     v2('story.applySeed', async (api, id, payload, target) => {
       const result = await api.post(`/api/projects/${id}/story-seed/apply`, {
         jobId: payload.jobId, confirm: payload.confirm, index: payload.index, opening: payload.opening,
@@ -836,6 +845,7 @@ module.exports = {
       if (instructions) request.args.skill_instructions = instructions
       const api = await client()
       const features = (await api.health()).features ?? []
+      checkMemoryEdits(request.args, features)
       const feature = { story_seed: 'storySeed', continuity: 'continuityReview' }[request.kind]
       if (feature && !features.includes(feature)) throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以运行此任务。')
       const models = jobModels(settings)

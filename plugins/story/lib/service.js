@@ -13,7 +13,7 @@ const { spawn } = require('node:child_process')
 const { storyError } = require('./errors')
 const { createClient } = require('./api')
 
-const DEFAULT_HEALTH_TIMEOUT_MS = 8_000
+const DEFAULT_HEALTH_TIMEOUT_MS = process.platform === 'win32' ? 20_000 : 8_000
 const DEFAULT_POLL_MS = 100
 const DEFAULT_RESTART_DELAYS = [1_000, 3_000, 9_000]
 const DISPOSE_BUDGET_MS = 1_200

@@ -475,6 +475,7 @@ export function JobsPanel(props: {
               {job.error && job.error.message ? (
                 <span className="job-error">
                   <code>{job.error.code}</code> {job.error.message}
+                  {job.error.code === 'E_LLM_CONTEXT' ? '。可缩小本次处理范围，或在设置中选择上下文更长的模型。' : null}
                 </span>
               ) : null}
             </div>
