@@ -19,6 +19,7 @@ const { StoryService } = require('./lib/service')
 const { parseSseChunk, createAggregator } = require('./lib/events')
 const { createPublisher } = require('./lib/progress')
 const { firstMarkdown } = require('./lib/artifacts')
+const { completedSince } = require('./lib/completion')
 const { jobOutputs } = require('./lib/job-outputs')
 const { addProject, removeProject, encodeProjectId } = require('./lib/projects')
 const { probePaths } = require('./lib/probe')
@@ -99,6 +100,8 @@ module.exports = {
     let service = null
     let stream = null
     const handledJobs = new Set()
+    // SSE 连上时会把历史作业当快照重放一遍；只有这个时刻之后完成的作业才算「刚完成」。
+    const sessionStartedAt = Date.now()
     let creationRequest = null
     let disposed = false
 
@@ -188,6 +191,9 @@ module.exports = {
         if (handledJobs.has(job.id)) continue
         handledJobs.add(job.id)
         if (job.state !== 'succeeded') continue
+        // 启动/重连时 SSE 会重放最多 50 条历史作业；对历史作业做副作用会让每次开应用
+        // 都重新打开上次渲染的 Markdown（用户关掉窗口也没用，作业历史还在）。
+        if (!completedSince(job, sessionStartedAt)) continue
         try {
           if ((['build_text', 'build_video', 'init_story'].includes(job.kind) ||
             (job.kind === 'template' && job.result?.db_path)) && job.dbPath) {

@@ -63,7 +63,9 @@ export function NewProject() {
   useEffect(() => {
     if (restored) sdk.saveState({ mode, source, title, kind, prompt, skills, output, jobId, requestId, created, seedEdit, seedInputs })
   }, [restored, mode, source, title, kind, prompt, skills, output, jobId, requestId, created, seedEdit, seedInputs])
-  const { job, error: pollError, retry } = useStoryJob<{ openings?: Opening[]; db_path?: string }>(jobId)
+  const { job, error: pollError, retry } = useStoryJob<{
+    openings?: Opening[]; db_path?: string; warnings?: { code: string; message: string }[]
+  }>(jobId)
   const running = Boolean(jobId && isStoryJobActive(job))
   const disabled = !restored || submitting || running
   const pickSource = async () => {
@@ -114,6 +116,8 @@ export function NewProject() {
     finally { setSubmitting(false) }
   }
   const done = mode === 'seed' ? Boolean(created) : job?.state === 'succeeded'
+  const visionLimited = mode === 'video' && job?.state === 'failed' && job.error?.code === 'E_VLM_RATE_LIMIT'
+  const visionWarning = mode === 'video' && job?.result?.warnings?.find(({ code }) => code === 'video.vision')
   const status = done ? '故事库已创建' : job?.state === 'succeeded' ? '已生成开场预览' : job?.state === 'cancelled' ? '已取消' : job?.state === 'failed' ? job.error?.message || '创建失败' : running ? job?.phase || '等待执行…' : ''
   return <div className="app new-story">
     <header className="bar"><h1>新建故事库</h1></header>
@@ -133,15 +137,20 @@ export function NewProject() {
         {mode !== 'blank' && <SkillPicker value={skills} onChange={setSkills} disabled={disabled} />}
         <div className="project-file"><button disabled={disabled} onClick={() => void pickOutput()}>保存位置…</button><span title={output}>{output || '选择一个新的数据库文件'}</span></div>
         <div className="row">
-          <button className="primary" disabled={disabled || (mode !== 'seed' && !output) || (mode === 'blank' ? !title.trim() : mode === 'seed' ? !prompt.trim() : !source) || (mode === 'template' && !prompt.trim() && !skills.length)} onClick={() => void start()}>{submitting ? '正在提交…' : mode === 'seed' ? '生成开场方案' : '创建故事库'}</button>
+          <button className="primary" disabled={disabled || (mode !== 'seed' && !output) || (mode === 'blank' ? !title.trim() : mode === 'seed' ? !prompt.trim() : !source) || (mode === 'template' && !prompt.trim() && !skills.length)} onClick={() => void start()}>{submitting ? '正在提交…' : mode === 'seed' ? '生成开场方案' : visionLimited ? '重试导入视频' : '创建故事库'}</button>
           {done && <button onClick={() => void call('story.openGraph', { path: created || job?.result?.db_path || output }).catch((cause) => setError(messageOf(cause)))}>打开故事库</button>}
           {running && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>取消任务</button>}
+          {visionLimited && <button type="button" onClick={() => {
+            void sdk.request('main', 'settings.open', { section: 'story-settings' }).catch((cause) => setError(messageOf(cause)))
+          }}>打开模型设置</button>}
           <span role="status">{status}</span>
         </div>
         {mode === 'seed' && !created && job?.state === 'succeeded' && job.result?.openings && (seedInputs === draftKey
           ? <OpeningPreview key={jobId} openings={job.result.openings} disabled={submitting} canConfirm={Boolean(output)} initialEdit={seedEdit}
               onEdit={setSeedEdit} onConfirm={(index, opening) => void confirmOpening(index, opening)} />
           : <p role="status">创作设想、体裁或技能已修改，请重新生成方案。</p>)}
+        {running && mode === 'video' && job?.progress?.note && <p className="muted">{job.progress.note}</p>}
+        {visionWarning && <p className="banner">{visionWarning.message}</p>}
         <JobOutputs paths={job?.outputs} />
         {running && <progress {...jobSteps(job)} aria-label="创建故事库进度" />}
         {(error || pollError) && <div className="error-text">{error || pollError}{pollError && <button onClick={retry}>重试查询</button>}</div>}

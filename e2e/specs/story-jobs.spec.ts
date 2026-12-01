@@ -113,4 +113,49 @@ test.describe('story 任务 API', () => {
       await sm.close()
     }
   })
+
+  test('重启不重放历史作业：关掉的 Markdown 不会再自己弹出来', async () => {
+    test.skip(!hasPython, `找不到测试用的 Python：${PYTHON}`)
+    const db = copyDb(V23)
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-jobs-replay-out-'))
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-jobs-replay-'))
+    const env = { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_STORY_DB: db, STORYMAKER_TEST_STORY_FAKE: '1' }
+
+    let jobId = ''
+    const first = await StoryMakerApp.launch({ userDataDir, env })
+    try {
+      await first.request('plugin:story', 'story.service.ensure')
+      const created = await first.request<{ job: { id: string } }>('plugin:story', 'story.debug.fake', { steps: 2, sleep: 0.01, out_dir: outDir })
+      jobId = created.job.id
+      await expect.poll(async () => (await first.windows({ typeId: 'markdown' })).length, { timeout: 30_000 }).toBe(1)
+      // 和用户一样：关掉窗口，保存工作区——关掉的标签不应该再被恢复。
+      const opened = (await first.windows({ typeId: 'markdown' }))[0]
+      await first.closeWindow(opened.id)
+      await expect.poll(async () => (await first.windows({ typeId: 'markdown' })).length, { timeout: 10_000 }).toBe(0)
+      await first.saveNow()
+      const saved = first.readWorkspace()
+      expect(saved?.groups.some((group) => group.tabs.some((tab) => tab.typeId === 'markdown'))).toBe(false)
+    } finally {
+      await first.close()
+    }
+
+    const second = await StoryMakerApp.launch({ userDataDir, env })
+    try {
+      await second.request('plugin:story', 'story.service.ensure')
+      // 等服务把上次的作业作为快照重放进聚合器；历史作业不该触发任何窗口。
+      await expect
+        .poll(
+          async () => {
+            const payload = (await second.request('plugin:story', 'story.progress.snapshot')) as { snapshot: { jobs: { id: string }[] } }
+            return payload.snapshot.jobs.some((item) => item.id === jobId)
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 1_500))
+      expect((await second.windows({ typeId: 'markdown' })).length).toBe(0)
+    } finally {
+      await second.close()
+    }
+  })
 })

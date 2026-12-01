@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 import { call, messageOf, sdk } from '../api'
 import { nodeLabel } from '../copy'
 import { DetailApp, type DetailState } from '../detail/App'
+import { NewNodeSelect } from './NewNodeSelect'
 import './tracks.css'
 
 type Row = Record<string, unknown>
@@ -11,6 +12,7 @@ type Span = { start: number; end: number }
 type Clip = Span & { id: number; type: Kind; label: string; sceneId?: number }
 type Drag = { clip: Clip; edge: 'start' | 'end' | 'move'; startX: number; moved: boolean; span: Span }
 const MIN_MS = 100
+const creationTypes = ['beat', 'shot', 'scene', 'episode', 'draft'] as const
 const kinds: Kind[] = ['beat', 'scene', 'shot']
 const keyOf = (clip: { type: string; id: number }) => `${clip.type}:${clip.id}`
 const clock = (ms: number) => {
@@ -74,8 +76,8 @@ function lanesFor(clips: Clip[]) {
   return lanes.length ? lanes : [[]]
 }
 
-export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
-  rows: Record<string, Row[]>; dbPath: string
+export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved }: {
+  rows: Record<string, Row[]>; dbPath: string; loading: boolean
   onDirty: (dirty: boolean) => void
   onReload: () => void
   onShotsSaved: (spans: Record<number, Span>) => void
@@ -91,7 +93,6 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
   const [draft, setDraft] = useState<Record<string, Span>>({})
   const [detailDirty, setDetailDirty] = useState(false)
   const [dragGhost, setDragGhost] = useState<{ key: string; span: Span }>()
-  const [creation, setCreation] = useState<Creation>('beat')
   const [insertion, setInsertion] = useState<'before' | 'after' | 'end'>('after')
   const [busy, setBusy] = useState(false)
   const [readyEpisode, setReadyEpisode] = useState<number>()
@@ -102,13 +103,23 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
   const draftBase = useRef<Record<string, Span | null>>({})
   const clipDirtyRef = useRef(false)
   const registerSave = useCallback((save: (() => Promise<boolean>) | null) => { detailSave.current = save }, [])
+  const drafts = rows.draft ?? []
   const episodes = rows.episode ?? []
-  const current = episodes.find((row) => Number(row.id) === episode) ?? episodes[0]
+  const episodesWithShots = useMemo(() => {
+    const sceneIds = new Set((rows.shot ?? []).map((row) => Number(row.scene_id)))
+    return new Set((rows.scene ?? []).filter((row) => sceneIds.has(Number(row.id))).map((row) => Number(row.episode_id)))
+  }, [rows.shot, rows.scene])
+  const preferred = drafts.find((row) => Number(row.id) === preferredDraft)
+  const withShots = episodes.find((row) => episodesWithShots.has(Number(row.id)))
+  const draftId = preferred ? Number(preferred.id) : withShots ? Number(withShots.draft_id)
+    : drafts.length ? Number(drafts[0].id) : undefined
+  const chapters = episodes.filter((row) => Number(row.draft_id) === draftId)
+  const current = chapters.find((row) => Number(row.id) === episode)
+    ?? chapters.find((row) => episodesWithShots.has(Number(row.id))) ?? chapters[0]
   const episodeId = current ? Number(current.id) : undefined
   const clipDirty = Object.keys(draft).length > 0
   clipDirtyRef.current = clipDirty
   const dirty = clipDirty || detailDirty
-  const drafts = new Map((rows.draft ?? []).map((row) => [row.id, row.title]))
   const scale = zoom / 1000
 
   useEffect(() => {
@@ -125,6 +136,12 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
     })
     return () => { active = false; off() }
   }, [dbPath, episodeId])
+
+  useEffect(() => {
+    if (rows.shot === undefined) return
+    if (preferredDraft == null && draftId != null) setPreferredDraft(draftId)
+    if (episode == null && episodeId != null) setEpisode(episodeId)
+  }, [rows.shot, preferredDraft, draftId, episode, episodeId])
 
   useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   useEffect(() => () => { onDirty(false) }, [onDirty])
@@ -213,19 +230,20 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
     setPlayhead(clip.start)
     setInspector({ dbPath, type: clip.type, id: clip.id })
   }
-  const changeChapter = async (next: number) => {
-    if (dirty && !await confirmDiscard('要放弃轨道和详情的修改，并切换章节吗？')) return
+  const changeSelection = async (nextDraft: number | undefined, nextEpisode?: number) => {
+    if (dirty && !await confirmDiscard('要放弃轨道和详情的修改，并切换草稿或章节吗？')) return
     setDraft({})
     draftBase.current = {}
     setDetailDirty(false)
     setSelected(undefined)
     setInspector(undefined)
     setPlayhead(0)
-    setEpisode(next)
+    setPreferredDraft(nextDraft)
+    setEpisode(nextEpisode)
     if (scroll.current) scroll.current.scrollLeft = 0
   }
 
-  const create = async () => {
+  const create = async (creation: Creation) => {
     if (!await canChangeInspector()) return
     const currentClip = selectedClip
     const contextScene = clips.find((clip) => clip.type === 'scene' && clip.start <= playhead && clip.end > playhead)
@@ -244,13 +262,13 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
       return
     }
     if (creation === 'shot' && !hasScene) { setError('请先新建或选择场景。'); return }
-    if (creation === 'episode' && current?.draft_id == null && !rows.draft?.length) {
+    if (creation === 'episode' && draftId == null) {
       setError('请先新建草稿。')
       return
     }
     const initial = creation === 'scene' ? { episode_id: episodeId }
       : creation === 'shot' ? { scene_id: sceneId, start_ms: at, end_ms: at + length }
-      : creation === 'episode' ? { draft_id: preferredDraft ?? current?.draft_id ?? rows.draft?.[0]?.id }
+      : creation === 'episode' ? { draft_id: draftId }
       : {}
     const track = (creation === 'scene' || creation === 'beat') && episodeId != null
       ? { episodeId, start: at, end: at + length } : undefined
@@ -261,8 +279,15 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
   }
 
   const onSaved = useCallback((id: number) => {
-    if (inspector?.draft && inspector.type === 'draft') setPreferredDraft(id)
-    if (inspector?.draft && inspector.type === 'episode' && !clipDirtyRef.current) setEpisode(id)
+    if (inspector?.draft && !clipDirtyRef.current) {
+      if (inspector.type === 'draft') {
+        setPreferredDraft(id)
+        setEpisode(undefined)
+      } else if (inspector.type === 'episode') {
+        setPreferredDraft(Number(inspector.initial?.draft_id))
+        setEpisode(id)
+      }
+    }
     setDetailDirty(false)
     onReload()
   }, [inspector, onReload])
@@ -334,18 +359,24 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
   return <section className="tracks-page">
     <header className="page-head tracks-head">
       <h2>轨道</h2><div className="list-tools">
-        <select aria-label="轨道章节" value={episodeId ?? ''} disabled={busy || !episodes.length} onChange={(event) => void changeChapter(Number(event.target.value))}>
-          {episodes.map((row) => <option key={String(row.id)} value={String(row.id)}>
-            {String(drafts.get(row.draft_id) || '草稿')} · 第 {String(row.no)} 章 {String(row.title ?? '')}
+        <select aria-label="轨道草稿" value={draftId ?? ''} disabled={busy || !drafts.length}
+          onChange={(event) => void changeSelection(Number(event.target.value))}>
+          {!drafts.length && <option value="">暂无草稿</option>}
+          {drafts.map((row) => <option key={String(row.id)} value={String(row.id)}>
+            {String(row.title || '未命名草稿')} · #{String(row.id)}
           </option>)}
         </select>
-        <select aria-label="新增记录类型" value={creation} onChange={(event) => setCreation(event.target.value as Creation)}>
-          {(['beat', 'shot', 'scene', 'episode', 'draft'] as const).map((type) => <option key={type} value={type}>{nodeLabel(type)}</option>)}
+        <select aria-label="轨道章节" value={episodeId ?? ''} disabled={busy || !chapters.length}
+          onChange={(event) => void changeSelection(draftId, Number(event.target.value))}>
+          {!chapters.length && <option value="">暂无章节</option>}
+          {chapters.map((row) => <option key={String(row.id)} value={String(row.id)}>
+            第 {String(row.no)} 章 {String(row.title ?? '')}
+          </option>)}
         </select>
-        {selected?.type === creation && <select aria-label="新增位置" value={insertion} onChange={(event) => setInsertion(event.target.value as typeof insertion)}>
+        {selectedClip && <select aria-label="新增位置" value={insertion} onChange={(event) => setInsertion(event.target.value as typeof insertion)}>
           <option value="before">所选前</option><option value="after">所选后</option><option value="end">末尾</option>
         </select>}
-        <button disabled={busy} onClick={() => void create()}>新增{nodeLabel(creation)}</button>
+        <NewNodeSelect types={creationTypes} label="轨道新增节点" disabled={busy || (loading && !rows.draft)} onSelect={(type) => void create(type)} />
       </div>
     </header>
     {error && <div className="banner error" role="alert">{error}</div>}
@@ -404,7 +435,7 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
         </div>
       </div>
     </section>}
-    {(timedScenes.length === 0 || untimedScenes.length > 0) && <section className="track-empty">
+    {(!loading || rows.shot !== undefined) && (timedScenes.length === 0 || untimedScenes.length > 0) && <section className="track-empty">
       <h3>{episodeId == null ? '暂无章节' : !chapterScenes.length ? '本章暂无场景' : timedScenes.length === 0 ? '本章场景暂无镜头' : '暂无镜头的场景'}</h3>
       <p>{episodeId == null ? '新建草稿和章节后即可添加场景。' : '添加镜头后，这些场景会出现在时间轨上。'}</p>
       {untimedScenes.length > 0 && <div className="track-scenes">{untimedScenes.map((row) => <button key={String(row.id)}
@@ -414,7 +445,6 @@ export function Tracks({ rows, dbPath, onDirty, onReload, onShotsSaved }: {
           setDetailDirty(false)
           setSelected(undefined)
           setInspector({ dbPath, type: 'scene', id: Number(row.id) })
-          setCreation('shot')
         })()}>{String(row.slugline || `场景 ${row.ordinal}`)}</button>)}</div>}
     </section>}
     {!inspector && timedScenes.length > 0 && <section className="track-scene-index" aria-label="本章场景">

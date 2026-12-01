@@ -1,3 +1,4 @@
+import { NewNodeSelect } from './NewNodeSelect'
 import { useDeleteRecord } from '../DeleteRecord'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { call, messageOf } from '../api'
@@ -155,14 +156,9 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           {query && <button type="button" onClick={() => { setQuery(''); setResults(null); searchInput.current?.focus() }}>清除</button>}
         </form>
         {center && <select aria-label="关联范围" value={hops} onChange={(event) => setHops(Number(event.target.value))}><option value={1}>直接关联</option><option value={2}>两层关联</option></select>}
-        {!center && <>
-          <select aria-label="新增节点" value="" onChange={(event) => {
-            void call('story.openDetail', { path: dbPath, type: event.target.value, draft: true }).catch((cause) => setError(messageOf(cause)))
-          }}>
-            <option value="" disabled>＋ 新增节点</option>
-            {NODE_TYPES.map((type) => <option key={type} value={type}>{nodeLabel(type)}</option>)}
-          </select>
-        </>}
+        {!center && <NewNodeSelect types={NODE_TYPES} onSelect={(type) => {
+          void call('story.openDetail', { path: dbPath, type, draft: true }).catch((cause) => setError(messageOf(cause)))
+        }} />}
       </header>
       {error && <div className="banner error">{error}<button onClick={() => setError('')}>关闭</button></div>}
       <div className="graph-workspace">

@@ -62,10 +62,11 @@ const PAGE_ROWS: Partial<Record<Page, readonly string[]>> = {
 async function allRows(dbPath: string, table: string, order: string) {
   const rows: Row[] = []
   const limit = 500
-  for (let offset = 0; ; offset += limit) {
+  for (let offset = 0; ;) {
     const batch = await call<{ rows: Row[]; total: number }>('story.rows', { path: dbPath, table, order, limit, offset }, 30_000)
     rows.push(...batch.rows)
-    if (offset + batch.rows.length >= batch.total || batch.rows.length === 0) return rows
+    offset += batch.rows.length
+    if (offset >= batch.total || batch.rows.length === 0) return rows
   }
 }
 
@@ -128,10 +129,15 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
           if (!cancelled) setStats(summary)
           return
         }
-        const entries = await Promise.all(ROW_SOURCE.filter(([key]) => keys?.includes(key)).map(async ([key, table, order]) => {
-          if (key === 'shot' && !data.counts.byType.shot) return [key, []] as const
-          return [key, await allRows(dbPath, table, order)] as const
-        }))
+        const sources = ROW_SOURCE.filter(([key]) => keys?.includes(key))
+        const optional = new Set(['shot', 'sceneBeat'])
+        const schema = sources.some(([key]) => optional.has(key))
+          ? await call<{ tables: { name: string }[] }>('story.schema', { path: dbPath }) : undefined
+        if (cancelled) return
+        const tables = new Set(schema?.tables.map(({ name }) => name))
+        const entries = await Promise.all(sources.map(async ([key, table, order]) => [
+          key, optional.has(key) && !tables.has(table) ? [] : await allRows(dbPath, table, order),
+        ] as const))
         if (!cancelled) setRows((previous) => ({ ...previous, ...Object.fromEntries(entries) }))
       } catch (cause) {
         if (!cancelled) setPageError(messageOf(cause))
@@ -290,7 +296,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
             <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => void openRaw(match.table, match)} />
           </div>
           {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('beat')} onGenerate={openGenerator} onDelete={removal.open} />}
-          {page === 'tracks' && <Tracks rows={rows} dbPath={dbPath} onDirty={onDirty} onReload={load} onShotsSaved={handleSavedShots} />}
+          {page === 'tracks' && <Tracks rows={rows} dbPath={dbPath} loading={pageLoading || loading} onDirty={onDirty} onReload={load} onShotsSaved={handleSavedShots} />}
           {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} onDelete={removal.open} />}
           {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('world_rule')} onDelete={removal.open} />}
           {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} onDelete={removal.open} />}
@@ -457,27 +463,32 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
   const [collapsed, setCollapsed] = useState(() => new Set(DEFAULT_COLLAPSED))
   const [menu, setMenu] = useState<ListMenu | null>(null)
   const children = useMemo(() => PARENT_FIELDS.map((field, index) => {
-    const groups = new Map<unknown, Row[]>()
+    const groups = new Map<number, Row[]>()
     for (const row of rows[ARRANGE_TYPES[index + 1]!] ?? []) {
-      const parent = row[field]
+      const parent = Number(row[field])
       if (!groups.has(parent)) groups.set(parent, [])
       groups.get(parent)!.push(row)
     }
     return groups
   }), [rows])
 
+  const episodeShotCount = (id: number) => (children[1]?.get(id) ?? [])
+    .reduce((count, scene) => count + (children[2]?.get(Number(scene.id))?.length ?? 0), 0)
+
   const drawRows = (list: Row[], depth: number) => list.map((row) => {
     const type = ARRANGE_TYPES[depth]!
     const id = Number(row.id)
     const key = `${type}:${id}`
-    const nested = children[depth]?.get(row.id) ?? []
+    const nested = children[depth]?.get(id) ?? []
     const folded = collapsed.has(key) !== collapsed.has(type)
     const target = { type, id }
     const label = type === 'draft' ? text(row.title) : type === 'episode' ? `第 ${text(row.no)} 章 ${text(row.title)}`
       : type === 'scene' ? text(row.slugline) || `第 ${text(row.ordinal)} 场` : `镜头 ${text(row.ordinal)}`
     const summary = type === 'shot'
       ? [row.shot_size, row.camera_mov, row.camera_angle, `${text(row.time_ms)} ms`].filter(Boolean).join(' · ')
-      : `${nested.length} ${['章', '场', '镜'][depth]}`
+      : type === 'scene' ? `${nested.length} 镜`
+      : type === 'episode' ? `${nested.length} 场 · ${episodeShotCount(id)} 镜`
+      : `${nested.length} 章 · ${nested.reduce((count, chapter) => count + episodeShotCount(Number(chapter.id)), 0)} 镜`
     return <Fragment key={key}>
       <tr className={`tree-row ${type}`} onClick={() => onOpen(target)} onContextMenu={(event) => setMenu(menuAt(event, target))}>
         <td><div className="tree-cell" style={{ paddingLeft: depth * 18 }}>

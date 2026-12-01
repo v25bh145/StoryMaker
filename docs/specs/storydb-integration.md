@@ -130,7 +130,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 - schema v25 的概览由服务查询故事表。审阅通过唯一内置视图 `v_review_queue` 读取，可按严重程度、记录类型、问题和文本筛选。
 - `user_version < 25` 时顶部一条提示："这本库是 v20，可升级"；动作 = `POST /api/projects/{id}/migrate`，**不自动迁**。
 - 任务条常驻，显示当前 job：kind、phase、`done/total`、调用数、耗时、取消按钮；多个作业时折叠成"N 个作业"。
-- 打开渲染产物：`ctx.windows.open('markdown', { state: { filePath } })`；要复用同一个标签就自己带 `dedupeKey: 'md:' + realpath`（`CONTEXT.md:102`），否则每次新开。
+- 打开渲染产物：`ctx.windows.open('markdown', { state: { filePath } })`；要复用同一个标签就自己带 `dedupeKey: 'md:' + realpath`（`CONTEXT.md:102`），否则每次新开。只在**本次运行中完成**的作业上打开：SSE 每次连上都会先推最多 50 条历史作业快照，历史作业不触发任何副作用（`lib/completion.js`），否则每次启动都会把上次渲染的稿子重新弹出来。
 
 ### 审阅编辑
 

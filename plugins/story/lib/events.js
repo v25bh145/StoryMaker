@@ -68,6 +68,9 @@ function normalizeJob(raw) {
     usage,
     calls: Number(raw.calls ?? (usage && usage.calls) ?? 0),
     startedAt: raw.startedAt ? Date.parse(raw.startedAt) || null : null,
+    // 快照里的「完成时间」单独留着：updatedAt 还兼着排序/UI 陈旧性，不能拿它判断
+    // 一件作业是这次启动后跑的，还是历史快照里翻出来的。
+    finishedAt: raw.finishedAt ? Date.parse(raw.finishedAt) || null : null,
     error: raw.error ?? null,
     result: raw.result && typeof raw.result === 'object' ? raw.result : null,
     warnings: Array.isArray(raw.warnings) ? raw.warnings : null,
@@ -128,6 +131,7 @@ function createAggregator(options = {}) {
       usage: null,
       calls: 0,
       startedAt: null,
+      finishedAt: null,
       error: null,
       warnings: null,
       updatedAt,
@@ -165,6 +169,7 @@ function createAggregator(options = {}) {
       current.state = 'failed'
     }
 
+    if (TERMINAL.has(current.state)) current.finishedAt = current.finishedAt ?? updatedAt
     current.updatedAt = updatedAt
     jobs.set(id, current)
     return true

@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, folderWorkspace, test, StoryMakerApp } from '../support/fixtures'
+import { expect, folderWorkspace, repoRoot, test, StoryMakerApp } from '../support/fixtures'
 
 const PYTHON = process.env.STORYMAKER_TEST_STORY_PYTHON ?? '/Users/v25bh145/Documents/storyDB/.venv/bin/python'
 const V23 = '/Users/v25bh145/Documents/storyDB/example/ai短剧-示例/重生归来：嫁给煞神做靠山 1.db'
@@ -686,9 +686,7 @@ test('设置：打开已有故事库直接开图谱', async () => {
     await openExisting.click()
     await expect.poll(async () => (await sm.windows({ typeId: 'story-graph' })).length, { timeout: 60_000 }).toBeGreaterThan(0)
     const graph = (await sm.windows({ typeId: 'story-graph' }))[0]!
-    const graphTab = graph.tabs.find((tab) => tab.typeId === 'story-graph')!
-    const graphFrame = sm.page.frames().find((item) => item.url().includes(`windowId=${graphTab.id}`))!
-    await expect(graphFrame.locator('.graph-canvas')).toBeVisible({ timeout: 30_000 })
+    await expect(sm.frame(graph.id).locator('.graph-canvas')).toBeVisible({ timeout: 30_000 })
   } finally {
     await sm.dispose()
   }
@@ -1330,8 +1328,7 @@ test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', as
     await frame.getByRole('button', { name: '轨道', exact: true }).click()
     const detail = frame.getByLabel('内嵌节点详情')
     const create = async (type: string, label: string, field?: string) => {
-      await frame.getByLabel('新增记录类型').selectOption(type)
-      await frame.getByRole('button', { name: `新增${label}`, exact: true }).click()
+      await frame.getByLabel('轨道新增节点', { exact: true }).selectOption(type)
       if (field) await detail.locator(`.field[data-field="${field}"] input`).fill(`轨道${label}`)
       await detail.getByRole('button', { name: '保存', exact: true }).click()
       await expect(detail.locator('.detail-foot')).toContainText('已保存')
@@ -1349,11 +1346,54 @@ test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', as
     await expect(frame.locator('.beat-track .track-clip')).toContainText('轨道拍')
     const shot = frame.locator('.shot-track .track-clip').first()
     await shot.click()
-    await frame.getByLabel('新增记录类型').selectOption('shot')
     await frame.getByLabel('新增位置').selectOption('before')
-    await frame.getByRole('button', { name: '新增镜头', exact: true }).click()
+    await frame.getByLabel('轨道新增节点', { exact: true }).selectOption('shot')
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     await expect(frame.locator('.shot-track .track-clip')).toHaveCount(2)
     expect(await countTabs(sm, 'story-detail')).toBe(0)
+  } finally { await sm.dispose() }
+})
+
+test('秒速五厘米的镜头跨分页显示，并可按草稿切换轨道章节', async ({ tmpDir }) => {
+  const fixture = path.resolve(repoRoot, '../storyDB/example/秒速五厘米/秒速五厘米.db')
+  test.skip(!fs.existsSync(PYTHON) || !fs.existsSync(fixture), '缺少 storyDB Python 或秒速五厘米示例库')
+  const { execFileSync } = await import('node:child_process')
+  const db = path.join(tmpDir, '秒速五厘米.db')
+  const counts = JSON.parse(execFileSync(PYTHON, ['-c', `
+import json, sqlite3, sys
+from pathlib import Path
+with sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as original, sqlite3.connect(sys.argv[2]) as copy:
+    original.backup(copy)
+    shots = copy.execute("""SELECT d.id, e.id, count(sh.id)
+        FROM T3_5_draft d JOIN T3_1_episode e ON e.draft_id=d.id
+        JOIN T3_2_scene s ON s.episode_id=e.id JOIN T3_4_shot sh ON sh.scene_id=s.id
+        GROUP BY d.id, e.id ORDER BY e.no, e.id""").fetchall()
+    print(json.dumps({"timed": shots, "untimed": copy.execute("SELECT min(id) FROM T3_5_draft").fetchone()[0]}))
+`, fixture, db], { encoding: 'utf8' })) as { timed: [number, number, number][]; untimed: number }
+  const [timedDraft, timedEpisode, chapterShots] = counts.timed[0]!
+  const draftShots = counts.timed.filter(([draft]) => draft === timedDraft).reduce((sum, [,, count]) => sum + count, 0)
+  expect(draftShots).toBeGreaterThan(500)
+
+  const sm = await StoryMakerApp.launch({ env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
+  try {
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    await frame.getByRole('button', { name: '轨道', exact: true }).click()
+    const drafts = frame.getByLabel('轨道草稿')
+    const chapters = frame.getByLabel('轨道章节')
+    await expect(drafts).toHaveValue(String(timedDraft))
+    await expect(chapters).toHaveValue(String(timedEpisode))
+    await expect(chapters.locator('option')).toHaveCount(counts.timed.filter(([draft]) => draft === timedDraft).length)
+    await expect(frame.locator('.shot-track .track-clip')).toHaveCount(chapterShots)
+    await drafts.selectOption(String(counts.untimed))
+    await expect(chapters.locator(`option[value="${timedEpisode}"]`)).toHaveCount(0)
+    await expect(frame.getByText('本章场景暂无镜头')).toBeVisible()
+    await frame.getByRole('button', { name: '编排', exact: true }).click()
+    const draft = frame.locator('tr.draft').filter({ has: frame.locator('td.num', { hasText: new RegExp(`^${timedDraft}$`) }) })
+    await expect(draft.locator('.tree-summary')).toContainText(`${draftShots} 镜`)
+    const scenes = frame.locator('tr.scene')
+    const timedScene = scenes.filter({ has: frame.locator('.tree-summary', { hasText: /^[1-9]\d* 镜$/ }) }).first()
+    await timedScene.getByRole('button', { name: /^展开 / }).click()
+    await expect(frame.locator('tr.shot').first()).toBeVisible()
   } finally { await sm.dispose() }
 })

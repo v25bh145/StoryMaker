@@ -9,7 +9,7 @@ export interface StoryJob<Result> {
   cancelRequested?: boolean
   result?: Result
   outputs?: string[]
-  error?: { message?: string }
+  error?: { code?: string; message?: string }
 }
 
 export function isStoryJobActive(job: StoryJob<unknown> | null) {

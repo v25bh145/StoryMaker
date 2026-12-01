@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, test, StoryMakerApp } from '../support/fixtures'
+import { expect, repoRoot, test, StoryMakerApp } from '../support/fixtures'
 
 /**
  * 视频链路。
@@ -136,4 +138,54 @@ test.describe('story 视频链路', () => {
       await sm.close()
     }
   })
+})
+
+test('新建故事库的视频导入遇到持续限流时保留重试入口', async ({ tmpDir }) => {
+  const ffmpeg = path.join(repoRoot, 'resources/python/bin', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
+  test.skip(!fs.existsSync(PYTHON) || !fs.existsSync(ffmpeg), '需要 storyDB Python 与 ffmpeg')
+  const source = path.join(tmpDir, 'clip.mp4')
+  const output = path.join(tmpDir, 'video.db')
+  execFileSync(ffmpeg, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=24:d=2', '-c:v', 'libx264', source])
+  fs.writeFileSync(path.join(tmpDir, 'clip.srt'), '1\n00:00:00,000 --> 00:00:01,500\n台词测试。\n')
+
+  let calls = 0
+  const model = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      calls++
+      res.writeHead(429, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { code: '1305' } }))
+    })
+  })
+  await new Promise<void>((resolve) => model.listen(0, '127.0.0.1', resolve))
+  try {
+    const { port } = model.address() as { port: number }
+    const sm = await StoryMakerApp.launch({ env: {
+      STORYMAKER_STORY_PYTHON: PYTHON,
+      STORYMAKER_STORY_SKIP_IMPORT: '1',
+      STORYMAKER_TEST_OPEN_FILE: source,
+      STORYMAKER_TEST_SAVE_FILE: output,
+      PATH: [path.dirname(ffmpeg), process.env.PATH].filter(Boolean).join(path.delimiter),
+    } })
+    try {
+      const config = { key: 'test-key', baseUrl: `http://127.0.0.1:${port}/v1`, model: 'vision-test' }
+      await sm.request('plugin:story', 'story.settings.set', { llm: config, vlm: config })
+      await sm.command('window.show:story-new')
+      const [group] = await sm.windows({ typeId: 'story-new' })
+      await sm.waitForReady(group!.id)
+      const frame = sm.frame(group!.id)
+      await frame.getByRole('button', { name: '导入视频', exact: true }).click()
+      await frame.getByRole('button', { name: '选择源文件…' }).click()
+      await frame.getByRole('button', { name: '保存位置…' }).click()
+      await frame.getByRole('button', { name: '创建故事库', exact: true }).click()
+      await expect(frame.getByText(/秒后串行重试/)).toBeVisible({ timeout: 20_000 })
+      await expect(frame.getByRole('status')).toContainText('视觉模型 vision-test 持续限流', { timeout: 30_000 })
+      await expect(frame.getByRole('button', { name: '重试导入视频' })).toBeEnabled()
+      await expect(frame.getByRole('button', { name: '打开故事库' })).toHaveCount(0)
+      expect(calls).toBe(4)
+      expect(fs.existsSync(output)).toBe(false)
+      await frame.getByRole('button', { name: '打开模型设置' }).click()
+      await expect.poll(async () => (await sm.windows({ typeId: 'story-settings' })).length).toBe(1)
+    } finally { await sm.dispose() }
+  } finally { model.close() }
 })

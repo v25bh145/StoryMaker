@@ -71,4 +71,22 @@ describe('createAggregator', () => {
     expect(agg.snapshot().jobs).toEqual([])
     expect(agg.seq).toBe(0)
   })
+
+  it('快照作业保留历史完成时间，实时完成的作业补上完成时间', () => {
+    let clock = 10_000
+    const agg = createAggregator({ now: () => clock })
+    agg.apply({
+      type: 'snapshot',
+      jobs: [{ id: 'old', state: 'succeeded', finishedAt: '2026-11-27T05:49:08.123Z' }],
+    })
+    expect(agg.snapshot().jobs[0].finishedAt).toBe(Date.parse('2026-11-27T05:49:08.123Z'))
+
+    agg.apply({ seq: 1, type: 'started', jobId: 'live' })
+    clock += 10
+    agg.apply({ seq: 2, type: 'finished', jobId: 'live' })
+    expect(agg.snapshot().jobs.find((job) => job.id === 'live')).toMatchObject({
+      state: 'succeeded',
+      finishedAt: 10_010,
+    })
+  })
 })
