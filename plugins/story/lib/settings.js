@@ -1,11 +1,24 @@
 'use strict'
 
-const { catalog, providerChoices, LEGACY_PROVIDER } = require('./model-catalog')
+const { catalog, modelLimits, providerChoices, LEGACY_PROVIDER } = require('./model-catalog')
 
 const DEFAULT_MAX_WORKERS = 2
 const MODELS = { llm: { legacyKey: 'deepseekKey' }, vlm: { legacyKey: 'glmKey' } }
 
 const asString = (value) => typeof value === 'string' ? value.trim() : ''
+const tokenCount = (value) => {
+  const count = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  return Number.isSafeInteger(count) && count > 0 ? count : undefined
+}
+
+function savedLimits(value) {
+  const contextTokens = tokenCount(value.contextTokens)
+  const maxOutputTokens = tokenCount(value.maxOutputTokens)
+  return {
+    ...(contextTokens ? { contextTokens } : {}),
+    ...(maxOutputTokens ? { maxOutputTokens } : {}),
+  }
+}
 
 function normalizeSettings(raw) {
   const input = raw && typeof raw === 'object' ? raw : {}
@@ -23,7 +36,7 @@ function normalizeSettings(raw) {
       baseUrl: entry?.[kind] ? entry.baseUrl : baseUrl,
       model: model || entry?.[kind]?.[0]?.id || '',
       key,
-      ...(entry?.[kind] ? { provider: provenance, reasoning: asString(saved.reasoning) } : {}),
+      ...(entry?.[kind] ? { provider: provenance, reasoning: asString(saved.reasoning) } : savedLimits(saved)),
     }
   }
   return {
@@ -71,7 +84,18 @@ async function fetchModels(settings, { kind, baseUrl, key, clearKey } = {}) {
   if (!Array.isArray(payload?.data)) {
     throw Object.assign(new Error('API 未返回可读取的模型列表'), { code: 'E_MODELS' })
   }
-  return { models: [...new Set(payload.data.map((entry) => asString(entry?.id)).filter(Boolean))].sort() }
+  const models = new Map()
+  for (const entry of payload.data) {
+    const id = asString(entry?.id)
+    if (!id) continue
+    const previous = models.get(id) || {}
+    const contextTokens = [entry.context_window, entry.context_length, entry.max_context_length,
+      entry.context_tokens, entry.contextTokens, entry.top_provider?.context_length].map(tokenCount).find(Boolean)
+    const maxOutputTokens = [entry.max_output_tokens, entry.max_completion_tokens, entry.max_tokens,
+      entry.maxOutputTokens, entry.top_provider?.max_completion_tokens].map(tokenCount).find(Boolean)
+    models.set(id, { ...previous, ...savedLimits({ contextTokens, maxOutputTokens }) })
+  }
+  return { models: [...models.keys()].sort().map((id) => ({ id, ...modelLimits(id), ...models.get(id) })) }
 }
 
 function mergeSettings(current, patch) {
@@ -99,10 +123,13 @@ function mergeSettings(current, patch) {
       throw Object.assign(new Error('请填写自定义 API 地址'), { code: 'E_INVALID' })
     }
     if (baseUrl) customEndpoint(baseUrl)
+    const name = asString(model.model ?? initial.model)
+    const previousLimits = initial.baseUrl === baseUrl && initial.model === name ? initial : {}
     next[kind] = {
       baseUrl,
-      model: asString(model.model ?? initial.model),
+      model: name,
       key: asString(model.key ?? patch[legacyKey] ?? (initial.baseUrl === baseUrl ? initial.key : '')),
+      ...savedLimits({ ...previousLimits, ...model }),
     }
     if (baseUrl && !next[kind].model) {
       throw Object.assign(new Error('自定义 API 地址需要填写模型名称'), { code: 'E_INVALID' })
@@ -120,7 +147,8 @@ function jobModels(settings) {
   return Object.fromEntries(Object.keys(MODELS).flatMap((kind) => {
     const { baseUrl, model, key, provider, reasoning } = normalized[kind]
     if (!baseUrl || !model || !key) return []
-    return [[kind, { baseUrl, model, apiKey: key, ...(provider ? { provider } : {}), ...(reasoning ? { reasoning } : {}) }]]
+    return [[kind, { baseUrl, model, apiKey: key, ...(provider ? { provider } : {}), ...(reasoning ? { reasoning } : {}),
+      ...modelLimits(model), ...savedLimits(normalized[kind]) }]]
   }))
 }
 
@@ -129,7 +157,8 @@ function publicView(settings) {
   const models = {}
   for (const kind of Object.keys(MODELS)) {
     const { baseUrl, model, provider, reasoning, key } = normalized[kind]
-    models[kind] = { baseUrl, model, provider: provider || (baseUrl ? 'custom' : ''), reasoning: reasoning || '', hasKey: Boolean(key) }
+    models[kind] = { baseUrl, model, provider: provider || (baseUrl ? 'custom' : ''), reasoning: reasoning || '', hasKey: Boolean(key),
+      ...modelLimits(model), ...savedLimits(normalized[kind]) }
   }
   return { ...models, pythonPath: normalized.pythonPath, port: normalized.port, maxWorkers: normalized.maxWorkers }
 }

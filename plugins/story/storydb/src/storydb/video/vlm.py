@@ -1,7 +1,6 @@
 """P4：单镜视觉证据（GLM-4.6V-Flash，OpenAI 兼容）。"""
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import re
@@ -9,38 +8,20 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ..errors import LLMContextError, LLMOutputError, LLMRequestError
-from ..llm.request_options import apply_output_cap, configure_request, context_error_details
+from ..llm.request_options import apply_output_cap, configure_request, context_error_details, output_budget
 from .models import CharacterMention, ShotEvidence
 
 logger = logging.getLogger("storydb.video")
 
 DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
 DEFAULT_MODEL = "glm-4.6v-flash"
-
-_SHOT_PROMPT = """你是影视拉片员。看这一张镜头关键帧，结合给出的台词，输出严格 JSON（不要 markdown 代码块）。
-
-镜头时长：{duration} 秒。本镜台词（可能为空）：{dialogue}
-
-输出字段：
-- shot_size：景别，只能是 "特写"、"近景"、"中景"、"远景" 之一
-- camera_angle：角度，只能是 "平"、"俯"、"仰" 之一
-- camera_pos：相机中心位置，自由短语（如「画面左侧，齐胸」「过肩，偏右」）
-- camera_mov：运动，只能是 "定"、"拉"、"推" 之一（单帧看不出时按构图判断，拿不准填 "定"）
-- camera_zoom：对焦，如「前景清晰背景虚化」「全景深」
-- effect：转场/滤镜/花字等特效，没有就 null
-- description：一句话画面描述（谁在哪、做什么、什么情绪），不超过 40 字
-- location：{{"name": "地点短名", "int_ext": "内"|"外"|"内外", "time_of_day": "日"|"夜"|"晨"|"黄昏"|"不定", "appearance": {{"颜色": "...", "形状": "...", "大小": "...", "透明度": "...", "气味": "...", "粗糙": "...", "轻重": "...", "软硬": "...", "声音": "...", "温度": "...", "材质": "...", "光泽": "..."}}}}
-- characters：数组，每个出场人物一个对象：{{"name": "剧中称呼或代称（不知道真名就用「女子」「男人」「老者」）", "appearance": {{"容貌": "...", "体型": "...", "衣着": "...", "姿态": "...", "动作": "..."}}, "emotion": "神态与心理，一句话"}}
-
-规则：只写画面能看出来的；看不清的字段填 null 或空字符串，不要编造。人物 appearance 要具体到可辨认（发型、脸型、疤痕、衣服款式与颜色）。
-"""
-
 
 class VLMError(LLMRequestError):
     pass
@@ -80,6 +61,8 @@ class GLMClient:
         models: Sequence[str] | None = None,
         provider: str | None = None,
         reasoning: str | None = None,
+        context_tokens: int | None = None,
+        max_output_tokens: int | None = None,
         timeout_sec: float = 120.0,
         max_retries: int = 3,
     ):
@@ -88,6 +71,8 @@ class GLMClient:
         self.model = model
         self.provider = provider
         self.reasoning = reasoning
+        self.context_tokens = context_tokens
+        self.max_output_tokens = max_output_tokens
         self.models = list(models) if models else [model]
         self.timeout_sec = timeout_sec
         self.max_retries = max_retries
@@ -104,6 +89,10 @@ class GLMClient:
     @property
     def last_finish_reason(self) -> str:
         return getattr(self._response, "finish_reason", "stop")
+
+    @property
+    def last_max_tokens(self) -> int | None:
+        return getattr(self._response, "max_tokens", None)
 
     def _post(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -143,17 +132,17 @@ class GLMClient:
     ) -> str:
         last: VLMError | None = None
         for model in self.models:
-            cap = {"glm-4v-flash": 1024}.get(model, max_tokens)
+            cap = min(self.max_output_tokens or max_tokens, 1024) if model == "glm-4v-flash" else self.max_output_tokens
             payload = {
                 "model": model,
                 "messages": messages,
                 "temperature": temperature,
-                "max_tokens": min(max_tokens, cap),
+                "max_tokens": output_budget(messages, max_tokens, max_output_tokens=cap, context_tokens=self.context_tokens),
             }
             if self.provider is None and self.base_url == DEFAULT_BASE_URL and model.startswith(("glm-4.6v", "glm-4.1v")):
                 payload["thinking"] = {"type": "disabled"}
             provider = self.provider or ("glm" if self.base_url == DEFAULT_BASE_URL else None)
-            reasoning = "none" if structured_retry and provider in {"deepseek", "glm", "qwen"} else self.reasoning
+            reasoning = "none" if structured_retry and provider in {"deepseek", "glm", "qwen", "openai"} else self.reasoning
             configure_request(payload, provider, reasoning)
             for attempt in range(self.max_retries + 1):
                 try:
@@ -179,6 +168,7 @@ class GLMClient:
                     self._response.model = model
                     self._response.usage = dict(data.get("usage") or {})
                     self._response.finish_reason = str(choices[0].get("finish_reason") or "stop")
+                    self._response.max_tokens = payload.get("max_completion_tokens", payload.get("max_tokens"))
                     return str(content or "")
                 except VLMError as exc:
                     last = exc
@@ -197,25 +187,15 @@ class GLMClient:
         raise last or VLMError("VLM 调用失败")
 
     def shot_evidence(self, keyframe: str, *, duration_ms: int, dialogue: str) -> ShotEvidence:
-        path = Path(keyframe)
-        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-        prompt = _SHOT_PROMPT.format(
-            duration=round(duration_ms / 1000, 1),
-            dialogue=dialogue or "（无）",
-        )
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}},
-                    {"type": "text", "text": prompt},
-                ],
-            }
-        ]
-        text = self.chat(messages, max_tokens=2000)
-        data = parse_json(text)
-        data["_model"] = self.last_model
-        return evidence_from_json(data)
+        from ..extract.runner import TaskRunner
+        from ..llm.glm import GLMLLM
+        from ..prompts import PromptRegistry
+        from ..types import VideoBuildOptions
+        from .semantics import shot_evidence
+
+        runner = TaskRunner(GLMLLM(self), PromptRegistry(), VideoBuildOptions())
+        evidence = shot_evidence(runner, Path(keyframe), duration_ms=duration_ms, dialogue=dialogue)
+        return replace(evidence, raw={**evidence.raw, "_model": self.last_model})
 
 
 def evidence_from_json(data: Mapping[str, Any]) -> ShotEvidence:

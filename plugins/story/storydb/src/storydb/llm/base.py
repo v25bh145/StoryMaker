@@ -50,6 +50,7 @@ class LLMResponse:
     tier: str = ""
     task: str = ""
     finish_reason: str = ""
+    max_tokens: int | None = None
 
 
 class LLM(Protocol):

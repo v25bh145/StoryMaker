@@ -83,8 +83,10 @@ it('目录模型使用对应提供商的地址、密钥和思考强度', () => {
   expect(next.llm).toMatchObject({ key: '' })
   const configured = settings.mergeSettings(next, { llm: { key: 'openai-key' } })
   expect(settings.jobModels(configured)).toEqual({
-    llm: { baseUrl: 'https://api.openai.com/v1', apiKey: 'openai-key', model: 'gpt-5.4-mini', provider: 'openai', reasoning: 'high' },
-    vlm: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: GLM, model: 'glm-4.6v-flash', provider: 'glm', reasoning: 'none' },
+    llm: { baseUrl: 'https://api.openai.com/v1', apiKey: 'openai-key', model: 'gpt-5.4-mini', provider: 'openai', reasoning: 'high',
+      contextTokens: 400000, maxOutputTokens: 128000 },
+    vlm: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: GLM, model: 'glm-4.6v-flash', provider: 'glm', reasoning: 'none',
+      contextTokens: 131072, maxOutputTokens: 32768 },
   })
   expect(() => settings.mergeSettings(next, { vlm: { reasoning: 'high' } })).toThrow('所选提供商不支持')
 })

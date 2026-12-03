@@ -1,14 +1,7 @@
 PYTHON ?= python3
 WHEEL_DIR := dist
 
-.PHONY: test check build clean
-
-## 离线测试：FakeLLM，不联网、不花钱
-test:
-	$(PYTHON) -m pytest
-
-## 测试 + 构建 wheel
-check: test build
+.PHONY: build clean
 
 ## 构建纯 Python wheel；产物在 dist/
 build:

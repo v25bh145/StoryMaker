@@ -8,7 +8,7 @@ import logging
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Sequence, TypeVar
 
 from ..errors import LLMContextError, LLMError, LLMOutputError, PromptError, ValidationError
@@ -23,6 +23,26 @@ logger = logging.getLogger("storydb.llm")
 _REASONING_PREFIX = re.compile(r"^<think>.*?</think>\s*", re.IGNORECASE | re.DOTALL)
 _JSON_FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.IGNORECASE | re.DOTALL | re.MULTILINE)
 _JSON_START = re.compile(r'\{(?=\s*["}])|\[(?=\s*(?:[\[\]{"\-0-9]|true|false|null))')
+_MAX_CONTINUATIONS = 8
+_TRUNCATED = {"length", "max_tokens", "max_output_tokens", "model_context_window_exceeded"}
+_CONTINUE = (
+    "上一个输出被截断。把上一条 assistant 消息视为已经保存的 JSON 前缀，"
+    "从最后一个字符后接着写，只返回余下的原始字符（也可能从字符串或数值中间开始）。"
+    "不要重复已输出的任何字符，不要重新打开 JSON，不要加解释或 Markdown 围栏。"
+)
+
+
+def _join_continuation(prefix: str, suffix: str) -> str:
+    fence = _JSON_FENCE.fullmatch(suffix.strip())
+    if fence:
+        suffix = fence[1]
+    if suffix.lstrip().startswith(prefix.lstrip()):
+        return prefix + suffix.lstrip()[len(prefix.lstrip()):]
+    # Remove a substantial exact overlap without consuming repeated JSON punctuation.
+    for size in range(min(2048, len(prefix), len(suffix)), 11, -1):
+        if prefix.endswith(suffix[:size]):
+            return prefix + suffix[size:]
+    return prefix + suffix
 
 
 def parse_json_text(text: str) -> Any:
@@ -128,6 +148,7 @@ class TaskRunner:
         ``validate`` 是领域校验：抛 ``ValueError`` 时与 schema 错误一样触发修复轮。
         ``normalize`` 将任务接受的输出变体转为 schema 要求的结构。
         ``max_repair_output_chars`` 限制修复请求回传的上一轮输出长度。
+        ``retry_truncated`` 控制输出为空时是否再尝试一次；有内容时总是先续写。
         ``compact_payload`` 只在上下文超限时调用，由业务决定可缩减的辅助输入。
         """
         prompt = self.prompts.get(task)
@@ -181,57 +202,70 @@ class TaskRunner:
                 self.cache_misses += 1
 
         base_messages = list(messages)
+        continuation_base = base_messages
         last_error: Exception | None = None
         attempts = max(0, self.options.max_repair_attempts) + 1
         output_limit = getattr(self.llm, "max_tokens_for", None)
         requested_tokens = max_tokens or (output_limit(task) if callable(output_limit) else None)
-        retry_tokens = max_tokens
+        retry_tokens = requested_tokens
         structured_retry = False
-        for attempt in range(attempts):
+        repair = 0
+        attempt = 0
+        continuation_count = 0
+        empty_retry = False
+        prefix = ""
+        while repair < attempts:
+            attempt += 1
             started = time.monotonic()
             payload_chars = _text_chars(messages)
             logger.info(
                 "llm %s start attempt=%d messages=%d chars=%d",
                 task,
-                attempt + 1,
+                attempt,
                 len(messages),
                 payload_chars,
             )
             # 一次真实调用 = 一个观测点；取消就在下一次 emit 处生效。
-            observe.emit_call(task, scope, cached=False, attempt=attempt + 1)
-            response = None
+            observe.emit_call(task, scope, cached=False, attempt=attempt)
+            chunk = response = None
             try:
-                response = self._complete(task, prompt.version, messages, retry_tokens, structured_retry=structured_retry)
+                chunk = self._complete(
+                    task, messages, retry_tokens, structured_retry=structured_retry, json_mode=not prefix,
+                )
+                response = replace(chunk, text=_join_continuation(prefix, chunk.text)) if prefix else chunk
                 logger.info(
                     "llm %s done attempt=%d elapsed=%.1fs completion=%s finish=%s",
                     task,
-                    attempt + 1,
+                    attempt,
                     time.monotonic() - started,
                     response.usage.completion_tokens,
                     response.finish_reason or "stop",
                 )
-                data = self._decode(response, prompt.schema, normalize=normalize, output_limit=retry_tokens or requested_tokens)
+                data = self._decode(response, prompt.schema, normalize=normalize, output_limit=chunk.max_tokens or retry_tokens)
                 if not isinstance(data, dict):
                     raise LLMOutputError(
                         f"{task} 的输出必须是 JSON object",
-                        details={"task": task, "attempt": attempt + 1},
+                        details={"task": task, "attempt": attempt},
                     )
                 if validate is not None:
                     validate(data)
             except LLMContextError as exc:
                 if self.journal is not None:
-                    self.journal.record_attempt(ctx, attempt + 1, response=response, error=exc)
+                    self.journal.record_attempt(ctx, attempt, response=chunk, error=exc)
                 last_error = exc
+                if prefix:
+                    break
                 # Keep the original source and user instructions. A previous answer is optional.
                 shorter = messages[:2] + [message for message in messages[2:] if message["role"] != "assistant"]
-                if attempt + 1 >= attempts or (len(shorter) == len(messages) and retry_tokens == max_tokens):
+                repair += 1
+                if repair >= attempts or len(shorter) == len(messages):
                     break
                 messages = shorter
-                retry_tokens = max_tokens
+                retry_tokens = requested_tokens
                 continue
             except (LLMOutputError, ValueError, ValidationError) as exc:
                 if self.journal is not None:
-                    self.journal.record_attempt(ctx, attempt + 1, response=response, error=exc)
+                    self.journal.record_attempt(ctx, attempt, response=chunk, error=exc)
                 if isinstance(exc, LLMOutputError):
                     last_error = exc
                     message = exc.message
@@ -242,22 +276,37 @@ class TaskRunner:
                         message += "：" + "；".join(str(item) for item in findings[:8])
                     last_error = LLMOutputError(
                         message,
-                        details={"task": task, "attempt": attempt + 1},
+                        details={"task": task, "attempt": attempt},
                     )
-                if attempt + 1 >= attempts or (not retry_truncated and last_error.details.get("finish_reason") == "length"):
-                    break
-                logger.warning("llm %s attempt=%d output rejected: %.380s", task, attempt + 1, message)
-                structured_retry |= bool(last_error.details.get("regenerate"))
                 if last_error.details.get("finish_reason") == "length":
-                    current_limit = retry_tokens or requested_tokens
-                    context_limit = getattr(self.llm, "context_tokens_for", None)
-                    context = context_limit(task) if callable(context_limit) else None
-                    ceiling = 65_536
-                    if context:
-                        prompt_tokens = response.usage.prompt_tokens if response is not None else 0
-                        ceiling = min(ceiling, context - prompt_tokens - 512 if prompt_tokens else context // 2)
-                    if current_limit is not None and current_limit < ceiling:
-                        retry_tokens = min(current_limit * 2, ceiling)
+                    if response is None or continuation_count >= _MAX_CONTINUATIONS:
+                        break
+                    structured_retry = True
+                    retry_tokens = response.max_tokens or retry_tokens
+                    if not response.text.strip():
+                        if not retry_truncated or empty_retry:
+                            break
+                        empty_retry = True
+                        continue
+                    if response.text == prefix:
+                        break
+                    if not prefix:
+                        continuation_base = messages
+                    prefix = response.text
+                    continuation_count += 1
+                    messages = [*continuation_base, {"role": "assistant", "content": prefix},
+                                {"role": "user", "content": _CONTINUE}]
+                    logger.info("llm %s output continuation=%d scope=%s", task, continuation_count, scope or "-")
+                    continue
+                repair += 1
+                if repair >= attempts:
+                    break
+                logger.warning("llm %s attempt=%d output rejected: %.380s", task, attempt, message)
+                if prefix:
+                    messages = [*messages[:-1], {"role": "user", "content": f"{_CONTINUE} 上一个续写片段无效，请从同一个位置重新续写。"}]
+                    continue
+                structured_retry |= bool(last_error.details.get("regenerate"))
+                retry_tokens = requested_tokens
                 messages = list(base_messages)
                 regenerate = (
                     response is None
@@ -278,11 +327,11 @@ class TaskRunner:
                 continue
             except Exception as exc:
                 if self.journal is not None:
-                    self.journal.record_attempt(ctx, attempt + 1, response=response, error=exc)
+                    self.journal.record_attempt(ctx, attempt, response=chunk, error=exc)
                     self.journal.save_failure(ctx, exc)
                 raise
             if self.journal is not None:
-                self.journal.record_attempt(ctx, attempt + 1, response=response)
+                self.journal.record_attempt(ctx, attempt, response=chunk)
                 self.journal.save_success(ctx, data)
             return data
         assert last_error is not None
@@ -354,11 +403,11 @@ class TaskRunner:
     def _complete(
         self,
         task: str,
-        version: int,
         messages: list[dict[str, Any]],
         max_tokens: int | None = None,
         *,
         structured_retry: bool = False,
+        json_mode: bool = True,
     ) -> LLMResponse:
         try:
             response = self.llm.complete(
@@ -367,6 +416,7 @@ class TaskRunner:
                     messages=tuple(messages),
                     max_tokens=max_tokens,
                     structured_retry=structured_retry,
+                    json_mode=json_mode,
                 )
             )
         except LLMError:
@@ -376,7 +426,6 @@ class TaskRunner:
         with self._lock:
             self.usage = self.usage + response.usage
         observe.emit("usage_delta", usage=response.usage.to_dict())
-        _ = version
         return response
 
     def _decode(
@@ -384,7 +433,7 @@ class TaskRunner:
         normalize: Callable[[Any], Any] | None = None,
         output_limit: int | None = None,
     ) -> Any:
-        if (response.finish_reason or "").lower() in {"length", "max_tokens", "max_output_tokens"}:
+        if (response.finish_reason or "").lower() in _TRUNCATED:
             raise LLMOutputError(
                 "LLM 输出因达到 max_tokens 被截断（finish_reason=length）",
                 details={

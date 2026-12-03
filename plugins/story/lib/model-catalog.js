@@ -2,7 +2,29 @@
 
 const LEGACY_PROVIDER = { llm: 'deepseek', vlm: 'glm' }
 const think = (...efforts) => ['', ...efforts]
-const model = (id, thinking = []) => ({ id, thinking })
+// Values are the context window and maximum output from the providers' model documentation.
+const limits = {
+  // https://api-docs.deepseek.com/api/list-models/
+  'deepseek-flash': [1048576, 393216],
+  'deepseek-v4-pro': [1048576, 393216],
+  // https://developers.openai.com/api/docs/models/gpt-5.4-mini
+  'gpt-5.4-mini': [400000, 128000],
+  // https://docs.bigmodel.cn/cn/guide/start/concept-param
+  'glm-4.6v': [131072, 32768],
+  'glm-4.6v-flash': [131072, 32768],
+  // https://help.aliyun.com/zh/model-studio/text-generation-model/
+  'qwen3.8-max': [1000000, 131072],
+  'qwen-plus': [1000000, 32768],
+  'qwen3-vl-plus': [262144, 32768],
+}
+
+function modelLimits(id) {
+  const name = id.split('/').at(-1).toLowerCase()
+  const known = Object.hasOwn(limits, name) ? limits[name] : null
+  return known ? { contextTokens: known[0], maxOutputTokens: known[1] } : {}
+}
+
+const model = (id, thinking = []) => ({ id, thinking, ...modelLimits(id) })
 const catalog = {
   deepseek: {
     label: 'DeepSeek', baseUrl: 'https://api.deepseek.com',
@@ -33,4 +55,4 @@ function providerChoices() {
   ]))
 }
 
-module.exports = { catalog, providerChoices, LEGACY_PROVIDER }
+module.exports = { catalog, modelLimits, providerChoices, LEGACY_PROVIDER }

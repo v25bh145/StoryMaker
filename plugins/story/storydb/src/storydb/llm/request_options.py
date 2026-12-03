@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Mapping, Sequence
+
+from ..errors import LLMContextError
 
 
 _CONTEXT_CODES = {"context_length_exceeded", "context_window_exceeded", "input_too_long", "prompt_too_long"}
@@ -47,6 +49,40 @@ def apply_output_cap(payload: dict, limit: int) -> bool:
         payload[field] = limit
         return True
     return False
+
+
+def output_budget(
+    messages: Sequence[Mapping[str, Any]], requested: int, *,
+    max_output_tokens: int | None = None, context_tokens: int | None = None,
+) -> int:
+    """Clamp the pass budget to the model's output and remaining context limits."""
+    budget = min(requested, max_output_tokens) if max_output_tokens else requested
+    if context_tokens is None:
+        return budget
+
+    def text_tokens(text: str) -> int:
+        # Estimate for OpenAI-compatible services that do not expose their tokenizer.
+        if text.isascii():
+            return (len(text) + 2) // 3
+        ascii_chars = sum(char.isascii() for char in text)
+        return (ascii_chars + 2) // 3 + (len(text.encode("utf-8")) - ascii_chars + 1) // 2
+
+    estimated = 3
+    for message in messages:
+        estimated += 6
+        content = message.get("content")
+        if isinstance(content, str):
+            estimated += text_tokens(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, Mapping):
+                    # Image tokenization is provider-specific. Never count the base64 payload as text.
+                    estimated += 2048 if part.get("type") == "image_url" else text_tokens(str(part.get("text") or ""))
+    remaining = context_tokens - estimated
+    if remaining < 1:
+        raise LLMContextError("估算的输入 token 已占满模型上下文", details={"context_tokens": context_tokens})
+    reserve = min(256, remaining // 20)
+    return min(budget, remaining - reserve)
 
 
 def configure_request(payload: dict, provider: str | None, reasoning: str | None) -> None:

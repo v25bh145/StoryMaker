@@ -48,8 +48,6 @@ pip install -e .
 
 需要 Python 3.11+。核心依赖只有 `jsonschema`。
 
-从本目录运行 `pip install -e '.[serve,video,dev]'` 和 `python -m pytest` 可执行完整测试。测试数据在临时目录生成，模型调用使用替身或本地测试服务。
-
 ## 快速开始
 
 ```python
@@ -269,9 +267,7 @@ src/storydb/
   template/              工具 5
   mcp/                   可选 MCP 适配层
 src/storydb/db/schema.sql  27 表 + 8 视图 + 28 触发器（v24）
-docs/11-toolkit-architecture.md  设计契约
 scripts/                 视频构建与 20 项审计脚本
-tests/                   离线测试（FakeLLM，不联网）
 ```
 
 ## MCP（可选）
@@ -287,5 +283,3 @@ python -m storydb.mcp --transport streamable-http --port 8765    # HTTP：http:/
 ## 与旧 demo 的关系
 
 旧 `core.py`、`cli.py`、`ingest.py`、`paths.py`、`skills/`、CLI 启动脚本与旧设计文档已经删除；仓库只保留工具集实现。`corpus.py` 仅作为 EPUB 解析的内部工具保留。
-
-设计细节、错误契约、流水线阶段与决策记录见 [docs/11-toolkit-architecture.md](docs/11-toolkit-architecture.md)。

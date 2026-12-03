@@ -677,8 +677,14 @@ button.ghost {
 .skill-items { max-height:150px; overflow:auto; display:grid; gap:3px; margin:6px 0; }
 .skill-items label { display:flex; align-items:center; gap:6px; }
 
-.model-settings { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 10px 12px; }
+.model-settings { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 10px 12px; min-width: 0; }
 .model-settings legend { font-weight: 650; padding-inline: 5px; }
+.model-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.model-limits input { min-width: 0; }
+.custom-model-picker { margin-bottom: 8px; }
+.custom-model-picker summary { cursor: pointer; width: fit-content; }
+.custom-model-picker ul { list-style: none; padding: 4px; margin: 4px 0; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.custom-model-picker button { width: 100%; text-align: start; overflow-wrap: anywhere; }
 .skill-drop-hint { margin-inline-start: 8px; }
 .skill-items > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .skill-history { margin-top: 8px; }

@@ -48,7 +48,11 @@ test('自定义 API 模型可以从服务列表选择或自行填写', async () 
   const api = http.createServer((request, response) => {
     requests.push({ url: request.url, authorization: request.headers.authorization })
     response.writeHead(200, { 'Content-Type': 'application/json' })
-    response.end(JSON.stringify({ data: [{ id: 'provider-model' }, { id: 'provider-model' }] }))
+    response.end(JSON.stringify({ data: [
+      { id: 'provider-model', context_window: 65536, max_output_tokens: 8192 },
+      { id: 'provider-model' },
+      { id: 'gpt-5.4-mini' },
+    ] }))
   })
   await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve))
   try {
@@ -65,15 +69,30 @@ test('自定义 API 模型可以从服务列表选择或自行填写', async () 
       const fetch = model.getByRole('button', { name: '获取模型' })
       await fetch.scrollIntoViewIfNeeded()
       await fetch.click()
-      await expect(model.getByRole('status')).toHaveText('已获取 1 个模型')
-      await expect(model.locator('datalist option')).toHaveAttribute('value', 'provider-model')
-      await expect(model.getByLabel('模型', { exact: true })).toHaveAttribute('list', 'llm-custom-models')
+      await expect(model.getByRole('status')).toHaveText('已获取 2 个模型')
+      const picker = model.getByText('选择已获取的模型', { exact: true })
+      await picker.click()
+      const choice = model.getByRole('button', { name: 'provider-model', exact: true })
+      const anchor = (await picker.boundingBox())!
+      const option = (await choice.boundingBox())!
+      expect(option.y).toBeGreaterThanOrEqual(anchor.y + anchor.height)
+      expect(option.y - anchor.y).toBeLessThan(120)
+      await choice.click()
+      await expect(model.getByLabel('模型', { exact: true })).toHaveValue('provider-model')
+      await expect(model.getByLabel('上下文窗口（token）')).toHaveValue('65536')
+      await expect(model.getByLabel('最大输出（token）')).toHaveValue('8192')
+      await picker.click()
+      await model.getByRole('button', { name: 'gpt-5.4-mini', exact: true }).click()
+      await expect(model.getByLabel('最大输出（token）')).toHaveValue('128000')
       await model.getByLabel('模型', { exact: true }).fill('manual-model')
+      await expect(model.getByLabel('最大输出（token）')).toHaveValue('')
+      await model.getByLabel('最大输出（token）').fill('4096')
       await story.getByRole('button', { name: '保存', exact: true }).click()
       await expect(story.getByText('已保存。新任务将使用已保存的模型配置。')).toBeVisible()
       await expect(model.getByLabel('模型', { exact: true })).toHaveValue('manual-model')
+      await expect(model.getByLabel('最大输出（token）')).toHaveValue('4096')
       await model.getByRole('button', { name: '获取模型' }).click()
-      await expect(model.getByRole('status')).toHaveText('已获取 1 个模型')
+      await expect(model.getByRole('status')).toHaveText('已获取 2 个模型')
       expect(requests).toEqual(Array.from({ length: 2 }, () => ({ url: '/v1/models', authorization: 'Bearer test-key' })))
     } finally {
       await sm.dispose()

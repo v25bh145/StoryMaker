@@ -6,6 +6,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -13,7 +14,7 @@ from ..config import AppConfig, TierConfig, load_config
 from ..errors import ConfigError, LLMContextError, LLMOutputError, LLMRequestError
 from ..types import Usage
 from .base import LLMRequest, LLMResponse
-from .request_options import apply_output_cap, configure_request, context_error_details
+from .request_options import apply_output_cap, configure_request, context_error_details, output_budget
 
 _TEMPLATE_STORY_TASKS = {"template.instantiate", "template.diagnose"}
 _DEEPSEEK_LONG_OUTPUT_MODELS = {"deepseek-flash", "deepseek-v4-pro"}
@@ -34,6 +35,8 @@ class DeepSeekLLM:
         model: str | None = None,
         provider: str | None = None,
         reasoning: str | None = None,
+        context_tokens: int | None = None,
+        max_output_tokens: int | None = None,
         timeout_sec: float | None = None,
         max_retries: int | None = None,
         sleep: Callable[[float], None] = time.sleep,
@@ -49,6 +52,8 @@ class DeepSeekLLM:
         self.model_override = model
         self.provider = provider
         self.reasoning = reasoning
+        self.context_tokens = context_tokens
+        self.max_output_tokens = max_output_tokens
         self._timeout_overridden = timeout_sec is not None
         self.timeout_sec = float(
             timeout_sec if timeout_sec is not None else self.profile.timeout_sec
@@ -88,12 +93,13 @@ class DeepSeekLLM:
         )
 
     def _output_limit(self, task: str, tier: TierConfig) -> int:
-        if self._long_template_request(task, tier):
-            return max(tier.max_tokens, _TEMPLATE_OUTPUT_TOKENS)
-        return tier.max_tokens
+        target = max(tier.max_tokens, _TEMPLATE_OUTPUT_TOKENS) if self._long_template_request(task, tier) else tier.max_tokens
+        return min(target, self.max_output_tokens) if self.max_output_tokens else target
 
     def context_tokens_for(self, task: str) -> int:
         """返回任务所在 tier 的上下文预算；配置缺失时回退 128K。"""
+        if self.context_tokens is not None:
+            return self.context_tokens
         try:
             _, tier = self._tier(task)
         except LLMRequestError:
@@ -109,6 +115,8 @@ class DeepSeekLLM:
             "tier": tier_name,
             "temperature": tier.temperature,
             "max_tokens": self._output_limit(task, tier),
+            "context_tokens": self.context_tokens_for(task),
+            "max_output_tokens": self.max_output_tokens,
             "base_url": self.base_url,
             "provider": self.provider,
             "reasoning": self.reasoning,
@@ -130,7 +138,10 @@ class DeepSeekLLM:
         model = self.model_override or tier.model
         temperature = tier.temperature if request.temperature is None else request.temperature
         long_template = self._long_template_request(request.task, tier)
-        max_tokens = self._output_limit(request.task, tier) if request.max_tokens is None else request.max_tokens
+        max_tokens = output_budget(
+            request.messages, request.max_tokens or self._output_limit(request.task, tier),
+            max_output_tokens=self.max_output_tokens, context_tokens=self.context_tokens_for(request.task),
+        )
         timeout = self.timeout_sec if request.timeout_sec is None else request.timeout_sec
         if long_template and request.timeout_sec is None and not self._timeout_overridden:
             timeout = max(timeout, _TEMPLATE_TIMEOUT_SEC)
@@ -160,6 +171,8 @@ class DeepSeekLLM:
                 provider = "deepseek"
             if provider in {"deepseek", "glm", "qwen"}:
                 reasoning = "none"
+            if not request.json_mode and provider == "openai":
+                reasoning = "none"
         configure_request(payload, provider, reasoning)
         last_error: LLMRequestError | None = None
         for attempt in range(self.max_retries + 1):
@@ -170,7 +183,8 @@ class DeepSeekLLM:
                     if not apply_output_cap(payload, exc.details.get("max_output_tokens", 0)):
                         raise
                     body = self._post(self._url(), payload, timeout)
-                return self._parse(body, model=model, tier=tier_name, task=request.task)
+                response = self._parse(body, model=model, tier=tier_name, task=request.task)
+                return replace(response, max_tokens=payload.get("max_completion_tokens", payload.get("max_tokens")))
             except LLMRequestError as exc:
                 last_error = exc
                 if not exc.details.get("retryable") or attempt >= self.max_retries:

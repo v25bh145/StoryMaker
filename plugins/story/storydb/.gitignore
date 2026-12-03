@@ -10,9 +10,9 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
-# 密钥：只提交 .env.example
+# 本地环境变量和示例配置
 .env
-.env.local
+.env.*
 
 # 构建产物
 dist/
@@ -26,9 +26,13 @@ build/
 
 # 抽取缓存与中间文本（可随时重建）
 tmp/
+temp/
 
-# 示例书目与成品库不入库，只保留目录结构
-example/**
-!example/.gitkeep
-!example/*/.gitkeep
+# 本地示例书目与成品库
+/example/
+/examples/
 *.epub
+
+# 本地设计稿、测试及测试提示词
+/docs/
+/tests/

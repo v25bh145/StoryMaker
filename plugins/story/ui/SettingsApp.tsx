@@ -3,10 +3,16 @@ import { useStoryLocale } from './locale'
 import { call, codeOf, messageOf, sdk } from './api'
 
 type ModelKind = 'llm' | 'vlm'
-interface ModelForm { provider: string; baseUrl: string; model: string; reasoning: string; key: string; clearKey?: boolean }
-interface ModelSettings extends Omit<ModelForm, 'key'> { hasKey: boolean }
-interface Provider { id: string; label: string; models: Array<{ id: string; thinking: string[] }> }
+interface ModelLimits { contextTokens?: number; maxOutputTokens?: number }
+interface ListedModel extends ModelLimits { id: string }
+interface ModelForm { provider: string; baseUrl: string; model: string; reasoning: string; key: string; clearKey?: boolean; contextTokens?: string; maxOutputTokens?: string }
+interface ModelSettings extends Omit<ModelForm, 'key' | keyof ModelLimits>, ModelLimits { hasKey: boolean }
+interface Provider { id: string; label: string; models: Array<ListedModel & { thinking: string[] }> }
 const emptyModel = { provider: '', baseUrl: '', model: '', reasoning: '', key: '' }
+const limitFields = ['contextTokens', 'maxOutputTokens'] as const
+const limitForm = (limits?: ModelLimits) => ({
+  contextTokens: limits?.contextTokens?.toString() ?? '', maxOutputTokens: limits?.maxOutputTokens?.toString() ?? '',
+})
 const effortLabels: Record<string, [string, string]> = {
   '': ['模型默认', 'Model default'], none: ['关闭', 'Off'], enabled: ['开启', 'On'],
   low: ['低', 'Low'], medium: ['中', 'Medium'], high: ['高', 'High'], xhigh: ['很高', 'Very high'], max: ['最高', 'Maximum'],
@@ -17,7 +23,7 @@ export function SettingsApp() {
   const [values, setValues] = useState({ llm: emptyModel as ModelForm, vlm: emptyModel as ModelForm, pythonPath: '', maxWorkers: 2 })
   const [saved, setSaved] = useState<{ llm: ModelSettings; vlm: ModelSettings }>()
   const [providers, setProviders] = useState<Record<ModelKind, Provider[]>>({ llm: [], vlm: [] })
-  const [modelLists, setModelLists] = useState<Partial<Record<ModelKind, { models?: string[]; loading?: boolean; error?: string }>>>({})
+  const [modelLists, setModelLists] = useState<Partial<Record<ModelKind, { models?: ListedModel[]; loading?: boolean; error?: string }>>>({})
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<[string, string]>()
   const [error, setError] = useState<{ code: string; message: string } | null>(null)
@@ -32,7 +38,9 @@ export function SettingsApp() {
     const { llm, vlm, pythonPath, maxWorkers } = payload.settings
     setSaved({ llm, vlm })
     setProviders(payload.modelProviders)
-    const form = ({ provider, baseUrl, model, reasoning }: ModelSettings) => ({ provider, baseUrl, model, reasoning, key: '' })
+    const form = ({ provider, baseUrl, model, reasoning, ...limits }: ModelSettings) => ({
+      provider, baseUrl, model, reasoning, key: '', ...limitForm(limits),
+    })
     setValues({ llm: form(llm), vlm: form(vlm), pythonPath, maxWorkers })
   }, [])
 
@@ -101,11 +109,16 @@ export function SettingsApp() {
   }, [openRecent, t])
 
   const fetchModels = async (kind: ModelKind) => {
-    const { baseUrl, key, clearKey } = values[kind]
+    const { baseUrl, key, clearKey, model } = values[kind]
     setModelLists((current) => ({ ...current, [kind]: { loading: true } }))
     try {
-      const { models } = await call<{ models: string[] }>('story.settings.models', { kind, baseUrl, key, clearKey }, 15_000)
+      const { models } = await call<{ models: ListedModel[] }>('story.settings.models', { kind, baseUrl, key, clearKey }, 15_000)
       setModelLists((current) => ({ ...current, [kind]: { models } }))
+      const selected = model ? models.find((entry) => entry.id === model) : models.length === 1 ? models[0] : undefined
+      if (selected) setValues((current) => {
+        const discovered = Object.fromEntries(limitFields.flatMap((field) => selected[field] ? [[field, String(selected[field])]] : []))
+        return { ...current, [kind]: { ...current[kind], model: selected.id, ...discovered } }
+      })
     } catch (cause) {
       setModelLists((current) => ({ ...current, [kind]: { error: messageOf(cause) } }))
     }
@@ -116,13 +129,21 @@ export function SettingsApp() {
     setMessage(undefined)
     setSaving(true)
     try {
+      for (const kind of ['llm', 'vlm'] as const) {
+        if (values[kind].provider === 'custom' && limitFields.some((field) => {
+          const value = values[kind][field]
+          return value && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1)
+        })) {
+          throw new Error(t('Token 上限必须是正整数。', 'Token limits must be positive integers.'))
+        }
+      }
       await call(
         'story.settings.set',
         {
           settings: {
             ...Object.fromEntries((['llm', 'vlm'] as const).map((kind) => {
-              const { provider, baseUrl, model, reasoning, key, clearKey } = values[kind]
-              return [kind, provider ? { provider, model, reasoning, ...(provider === 'custom' ? { baseUrl } : {}),
+              const { provider, baseUrl, model, reasoning, key, clearKey, contextTokens, maxOutputTokens } = values[kind]
+              return [kind, provider ? { provider, model, reasoning, ...(provider === 'custom' ? { baseUrl, contextTokens, maxOutputTokens } : {}),
                 ...(clearKey || key ? { key: clearKey ? '' : key } : {}) } : {}]
             })),
             pythonPath: values.pythonPath,
@@ -137,7 +158,7 @@ export function SettingsApp() {
       setError({ code: codeOf(caught), message: messageOf(caught) })
     }
     finally { setSaving(false) }
-  }, [values, loadSettings])
+  }, [values, loadSettings, t])
 
   return (
     <div className="app">
@@ -160,7 +181,14 @@ export function SettingsApp() {
               setValues((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }))
             }
             const provider = providers[kind].find((entry) => entry.id === value.provider)
-            const efforts = provider?.models.find((entry) => entry.id === value.model)?.thinking ?? []
+            const currentModel = provider?.models.find((entry) => entry.id === value.model)
+            const efforts = currentModel?.thinking ?? []
+            const chooseModel = (id: string) => {
+              if (id === value.model) return
+              const selected = list?.models?.find((entry) => entry.id === id)
+                ?? [...providers.llm, ...providers.vlm].flatMap((entry) => entry.models).find((entry) => entry.id === id)
+              update({ model: id, ...limitForm(selected) })
+            }
             const hasKey = saved?.[kind].hasKey && saved[kind].provider === value.provider &&
               (value.provider !== 'custom' || value.baseUrl.trim().replace(/\/+$/, '') === saved[kind].baseUrl.replace(/\/+$/, ''))
             return <fieldset className="model-settings" key={kind} disabled={!saved || saving || list?.loading}>
@@ -169,8 +197,9 @@ export function SettingsApp() {
                 onChange={(event) => {
                   const id = event.target.value
                   const choice = providers[kind].find((entry) => entry.id === id)
+                  const initial = id === saved?.[kind].provider ? saved[kind] : undefined
                   update({ provider: id, baseUrl: id === 'custom' ? saved?.[kind].baseUrl ?? '' : '',
-                    model: choice?.models[0]?.id ?? (id === saved?.[kind].provider ? saved[kind].model : ''),
+                    model: initial?.model ?? choice?.models[0]?.id ?? '', ...limitForm(initial),
                     reasoning: '', key: '', clearKey: false })
                 }}>
                 <option value="" disabled>{t('选择提供商', 'Choose a provider')}</option>
@@ -183,20 +212,40 @@ export function SettingsApp() {
               </select></label>}
               {value.provider === 'custom' && <>
                 <label className="field"><span>{t('API 地址', 'API address')}</span><input type="url" value={value.baseUrl}
-                  placeholder="https://example.com/v1" onChange={(event) => update({ baseUrl: event.target.value })} /></label>
+                  placeholder="https://example.com/v1" onChange={(event) => update({ baseUrl: event.target.value, ...limitForm() })} /></label>
                 <button type="button" disabled={!value.baseUrl.trim()} onClick={() => void fetchModels(kind)}>
                   {list?.loading ? t('正在获取模型…', 'Fetching Models…') : t('获取模型', 'Fetch Models')}
                 </button>
-                <label className="field"><span>{t('模型', 'Model')}</span><input value={value.model} list={`${kind}-custom-models`}
-                  placeholder={t('选择模型或填写模型名称', 'Choose a model or enter its name')} onChange={(event) => update({ model: event.target.value })} /></label>
-                <datalist id={`${kind}-custom-models`}>
-                  {list?.models?.map((model) => <option key={model} value={model} />)}
-                </datalist>
+                <label className="field"><span>{t('模型', 'Model')}</span><input value={value.model}
+                  placeholder={t('选择模型或填写模型名称', 'Choose a model or enter its name')} onChange={(event) => chooseModel(event.target.value)} /></label>
+                {!!list?.models?.length && <details className="custom-model-picker">
+                  <summary>{t('选择已获取的模型', 'Choose a fetched model')}</summary>
+                  <ul>
+                    {list.models.map(({ id }) => <li key={id}>
+                      <button type="button" aria-pressed={value.model === id} onClick={(event) => {
+                        chooseModel(id)
+                        const picker = event.currentTarget.closest('details')
+                        if (picker) {
+                          picker.open = false
+                          picker.querySelector('summary')?.focus()
+                        }
+                      }}>{id}</button>
+                    </li>)}
+                  </ul>
+                </details>}
                 {list?.error && <p role="alert" className="error-text">{list.error}</p>}
                 {list?.models && <p role="status" className="muted">
                   {list.models.length ? t(`已获取 ${list.models.length} 个模型`, `Found ${list.models.length} models`) : t('服务未列出模型，可以直接填写模型名称。', 'The provider returned no models. You can enter a model name.')}
                 </p>}
               </>}
+              {value.provider && <div className="model-limits">
+                {limitFields.map((field) => <label className="field" key={field}>
+                  <span>{field === 'contextTokens' ? t('上下文窗口（token）', 'Context window (tokens)') : t('最大输出（token）', 'Maximum output (tokens)')}</span>
+                  <input type="number" min={1} step={1} readOnly={value.provider !== 'custom'}
+                    value={currentModel?.[field] ?? value[field] ?? ''} placeholder={t('自动或手动填写', 'Auto or enter a limit')}
+                    onChange={(event) => update({ [field]: event.target.value })} />
+                </label>)}
+              </div>}
               {efforts.length > 0 && <label className="field"><span>{t('思考强度', 'Reasoning effort')}</span><select aria-label={t('思考强度', 'Reasoning effort')} value={value.reasoning} disabled={saving}
                 onChange={(event) => update({ reasoning: event.target.value })}>
                 {efforts.map((effort) => <option key={effort} value={effort}>{t(...effortLabels[effort])}</option>)}
