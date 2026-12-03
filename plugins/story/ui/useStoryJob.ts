@@ -5,7 +5,8 @@ export interface StoryJob<Result> {
   id: string
   state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   phase?: string
-  progress?: { done?: number; total?: number; note?: string }
+  activity?: string
+  progress?: { done?: number; total?: number; percent?: number; note?: string }
   cancelRequested?: boolean
   result?: Result
   outputs?: string[]
@@ -17,7 +18,9 @@ export function isStoryJobActive(job: StoryJob<unknown> | null) {
 }
 
 export function jobSteps(job: StoryJob<unknown> | null) {
-  const { done, total } = job?.progress ?? {}
+  if (job?.state === 'succeeded') return { value: 100, max: 100 }
+  const { done, total, percent } = job?.progress ?? {}
+  if (typeof percent === 'number' && Number.isFinite(percent)) return { value: percent, max: 100 }
   return typeof done === 'number' && typeof total === 'number' && total > 0 ? { value: done, max: total } : {}
 }
 
@@ -35,9 +38,13 @@ export function useStoryJob<Result>(id: string) {
         const { job: next } = await call<{ job: StoryJob<Result> }>('story.tasks.detail', { id }, 10_000)
         if (!active) return
         setJob(next)
+        setError('')
         if (isStoryJobActive(next)) timer = window.setTimeout(() => void check(), 800)
       } catch (cause) {
-        if (active) setError(messageOf(cause))
+        if (active) {
+          setError(messageOf(cause))
+          timer = window.setTimeout(() => void check(), 3_000)
+        }
       }
     }
     void check()

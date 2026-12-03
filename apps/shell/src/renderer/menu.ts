@@ -1,5 +1,5 @@
 import { evaluateWhen } from '@storymaker/framework'
-import type { NativeMenuItem, RegistrySnapshot } from '@storymaker/manifest'
+import type { AppLocale, NativeMenuItem, RegistrySnapshot } from '@storymaker/manifest'
 
 /**
  * 顶部菜单完全由注册表合成。shell 只补三类东西：
@@ -10,6 +10,7 @@ export interface NativeMenuContext {
   platform: string
   appName: string
   isPackaged: boolean
+  locale?: AppLocale
 }
 
 export interface WindowMenuEntry {
@@ -47,6 +48,30 @@ const LABELS: Record<string, string> = {
   view: '视图',
   window: '窗口',
   help: '帮助',
+}
+
+const ENGLISH_MENU: Record<string, string> = {
+  文件: 'File', 编辑: 'Edit', 视图: 'View', 窗口: 'Window', 帮助: 'Help',
+  '关于 StoryMaker': 'About StoryMaker', '设置…': 'Settings…', 设置: 'Settings',
+  隐藏: 'Hide', 隐藏其他: 'Hide Others', 显示全部: 'Show All', '退出 StoryMaker': 'Quit StoryMaker', 退出: 'Quit',
+  撤销: 'Undo', 重做: 'Redo', 剪切: 'Cut', 复制: 'Copy', 粘贴: 'Paste', 全选: 'Select All', 保存: 'Save',
+  关闭窗口: 'Close Window', 还原窗口: 'Restore Window', 最大化窗口: 'Maximize Window', 全屏: 'Full Screen',
+  预设: 'Presets', 进入预设: 'Apply Preset', 用当前布局覆盖: 'Replace with Current Layout',
+  '删除预设…': 'Delete Preset…', '保存为新预设…': 'Save as New Preset…',
+  '插件…': 'Plugins…', 快捷键: 'Shortcuts', 开发者工具: 'Developer Tools', 重新加载: 'Reload',
+  故事: 'Story', 故事图谱: 'Story Graph', 故事详情: 'Story Details', 新建故事库: 'New Story Library',
+  '新建故事库…': 'New Story Library…', '故事设置…': 'Story Settings…', 打开故事: 'Open Story',
+  打开故事图谱: 'Open Story Graph', 打开故事详情: 'Open Story Details', 由提示词生成: 'Generate from Prompt',
+  任务管理: 'Task Manager', 搜索任务: 'Search Tasks', 刷新: 'Refresh',
+  文件夹: 'Folders', 添加文件夹: 'Add Folder', '添加文件夹…': 'Add Folder…',
+  编辑器: 'Editor', 文本编辑器: 'Text Editor', '查找…': 'Find…', 查找: 'Find',
+  新建文件: 'New File', 新建文件夹: 'New Folder', '重命名…': 'Rename…',
+  移到废纸篓: 'Move to Trash', '在 Finder 中显示': 'Show in Finder', 复制路径: 'Copy Path', 显示隐藏文件: 'Show Hidden Files',
+  关闭当前: 'Close Current Tab', 关闭右侧: 'Close Tabs to the Right', 关闭左侧: 'Close Tabs to the Left', 关闭其他: 'Close Other Tabs',
+}
+
+export function menuLabel(label: string, locale?: AppLocale): string {
+  return locale === 'en' && Object.hasOwn(ENGLISH_MENU, label) ? ENGLISH_MENU[label]! : label
 }
 
 export function buildNativeMenu(
@@ -144,7 +169,7 @@ export function buildNativeMenu(
   if (isMac) {
     const items = toItems(contributions('app'))
     const appMenu: NativeMenuItem[] = [
-      { role: 'about', label: `关于 ${context.appName}` },
+      builtin('app.about', '关于 StoryMaker'),
       { type: 'separator' },
       builtin('app.settings', '设置…', 'CmdOrCtrl+,'),
       ...items,
@@ -295,5 +320,11 @@ export function buildNativeMenu(
   }
   add('帮助', helpItems)
 
-  return output
+  const localize = (items: NativeMenuItem[]): NativeMenuItem[] => items.map((item) => ({
+    ...item,
+    ...(item.label && !item.id?.startsWith('window.focus-tab:') &&
+      !item.submenu?.some((child) => child.id?.startsWith('preset.apply:')) ? { label: menuLabel(item.label, context.locale) } : {}),
+    ...(item.submenu ? { submenu: localize(item.submenu) } : {}),
+  }))
+  return context.locale === 'en' ? localize(output) : output
 }

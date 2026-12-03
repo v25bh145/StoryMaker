@@ -21,7 +21,7 @@ from ..api import (
     video_add_episode,
 )
 from ..model_api import text_model, vision_model
-from . import continuity, story_seed
+from . import observe, continuity, story_seed
 from .beat_summary import analyze as analyze_summary
 from .story_generate import analyze as analyze_story
 from ..db.database import create_db
@@ -229,6 +229,7 @@ def run_init_story(job: Mapping[str, Any]) -> dict[str, Any]:
     kind = str(args.get("kind") or "novel")
     if not title or kind not in {"novel", "short_story", "script", "treatment", "outline", "synopsis"}:
         raise StoryDBError("请填写故事标题和有效体裁")
+    observe.emit_phase("创建空白故事库")
     try:
         with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
             target = Path(tmp) / "new.db"

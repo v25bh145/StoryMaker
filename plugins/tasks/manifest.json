@@ -13,6 +13,8 @@
       "entry": "dist/index.html",
       "singleton": true,
       "settingsPage": true,
+      "settingsSection": "system",
+      "settingsOrder": 10,
       "defaultSize": { "width": 640, "height": 480 },
       "minSize": { "width": 420, "height": 280 }
     },

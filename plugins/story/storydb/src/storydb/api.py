@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .arrangement.service import arrange_db
+from .serve import observe
 from .merge.service import add_episode
 from .video.pipeline import run_video_pipeline
 from .db.persist import persist
@@ -312,6 +313,7 @@ def _build(
             1000,
             int(context_tokens * opts.partition_token_ratio / 0.65),
         )
+    observe.emit_phase("读取原文")
     book = read_source(
         source,
         max_chapter_chars=opts.max_chapter_chars,
@@ -330,6 +332,7 @@ def _build(
         story=story,
     )
     extraction = pipeline.run()
+    observe.emit_phase("保存故事库")
     persisted = persist(
         extraction.prototype,
         book,

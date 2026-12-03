@@ -30,6 +30,8 @@ import {
   MIN_WINDOW_SIZE,
   busError,
   type Address,
+  type AppLocale,
+  type SettingsSection,
   type BootstrapPayload,
   type BusError,
   type Envelope,
@@ -87,6 +89,7 @@ export interface TabView extends TabRecord {
   /** 所在组的 id。 */
   groupId: string
   iframeReady: boolean
+  contentHeight?: number
   url: string
   nonce: string
 }
@@ -199,6 +202,8 @@ type HistoryEntry =
   | { kind: 'window'; label: string; tabId: string; scope: string; before: unknown; after: unknown; group?: string; at: number }
 
 export interface ShellState {
+  locale: AppLocale
+  settingsSection: SettingsSection
   phase: 'loading' | 'ready' | 'error'
   error: string | null
   bootstrap: BootstrapPayload | null
@@ -232,6 +237,8 @@ const initialDesktop = (): { width: number; height: number } => ({
 
 export const shellStore = createStore<ShellState>(() => ({
   phase: 'loading',
+  locale: 'zh-CN',
+  settingsSection: 'system',
   error: null,
   bootstrap: null,
   groups: {},
@@ -374,8 +381,10 @@ export class ShellRuntime {
       this.store.setState({
         bootstrap,
         warnings,
+        locale: bootstrap.locale,
       })
 
+      document.documentElement.lang = bootstrap.locale
       this.#skillHistory = normalizeSkillHistory(bootstrap.workspace?.skillHistory)
       this.#applyTheme(await window.host.getTheme())
       this.#setupBus()
@@ -455,6 +464,16 @@ export class ShellRuntime {
       return { closed: true }
     })
     hub.handle('main', 'settings.open', async (payload) => this.openSettings((payload as { section?: string } | null)?.section))
+    hub.handle('main', 'settings.locale.set', async (payload, ctx) => {
+      if (this.getTab(ctx.from.slice(4))?.typeId !== 'settings') throw busError('E_INVALID', 'Only Settings can change the language')
+      const locale = await window.host.setLocale((payload as { locale: AppLocale }).locale)
+      this.bootstrap.locale = locale
+      document.documentElement.lang = locale
+      this.store.setState({ locale })
+      for (const id of this.#frames.keys()) this.postToWindow(id, { type: 'sm:locale', locale })
+      this.rebuildMenu()
+      return locale
+    })
     hub.handle('main', 'settings.theme.get', () => this.#theme)
     hub.handle('main', 'settings.theme.set', async (payload, ctx) => {
       if (this.getTab(ctx.from.slice(4))?.typeId !== 'settings') throw busError('E_INVALID', '仅外观页可以更改主题')
@@ -868,16 +887,34 @@ export class ShellRuntime {
   }
 
   async openSettings(section?: string) {
-    const root = await this.createWindow({ typeId: 'settings', title: '外观' }, { settingsRoot: true })
+    const root = await this.createWindow({ typeId: 'settings' }, { settingsRoot: true })
     const sections = this.registry.windowTypes.filter((type) => type.settingsPage && type.id !== 'settings')
     let activeId = root.tabId
     for (const type of sections) {
-      const page = await this.createWindow({ typeId: type.id, groupId: root.id }, { silent: true })
+      if (!this.#pluginEnabled(type.pluginId)) continue
+      const page = await this.createWindow({ typeId: type.id, groupId: root.id }, { silent: true, settingsRoot: true })
       if (page.id !== root.id) this.moveTab(page.tabId, root.id, this.getGroup(root.id)!.tabIds.length)
       if (type.id === section) activeId = page.tabId
     }
-    this.activateTab(activeId)
+    const category = section === 'appearance' ? 'appearance' : this.#typeMap.get(section ?? '')?.settingsSection ?? 'system'
+    this.selectSettingsSection(category, activeId)
     return { ok: true, groupId: root.id, windowId: activeId, created: root.created }
+  }
+
+  selectSettingsSection(section: SettingsSection, tabId: string): void {
+    this.store.setState({ settingsSection: section })
+    const group = this.getGroup(this.getTab(tabId)?.groupId ?? '')
+    if (group) {
+      for (const tab of this.tabsOf(group)) {
+        if (this.isSettingsPage(tab.typeId)) this.postToWindow(tab.id, { type: 'sm:settings-section', section })
+      }
+    }
+    this.activateTab(tabId)
+  }
+
+  settingsPanel(typeId: string): { section: SettingsSection; order: number } {
+    const type = this.#typeMap.get(typeId)
+    return { section: type?.settingsSection ?? 'system', order: type?.settingsOrder ?? 0 }
   }
 
   isSettingsPage(typeId: string): boolean {
@@ -888,8 +925,8 @@ export class ShellRuntime {
     input: CreateWindowInput,
     options: { silent?: boolean; settingsRoot?: boolean } = {},
   ): Promise<{ id: string; tabId: string; created: boolean }> {
-    if (input.typeId === 'settings' && !options.settingsRoot) {
-      const { groupId, windowId, created } = await this.openSettings()
+    if (this.isSettingsPage(input.typeId) && !options.settingsRoot) {
+      const { groupId, windowId, created } = await this.openSettings(input.typeId === 'settings' ? undefined : input.typeId)
       return { id: groupId, tabId: windowId, created }
     }
     const type = this.#typeMap.get(input.typeId)
@@ -1216,8 +1253,17 @@ export class ShellRuntime {
   }
 
   async closeTabs(tabs: TabView[], force = false): Promise<void> {
-    const closable: TabView[] = []
+    const closing = new Map(tabs.map((tab) => [tab.id, tab]))
     for (const tab of tabs) {
+      if (tab.typeId !== 'settings') continue
+      const group = this.getGroup(tab.groupId)
+      if (!group) continue
+      for (const panel of this.tabsOf(group)) {
+        if (this.isSettingsPage(panel.typeId)) closing.set(panel.id, panel)
+      }
+    }
+    const closable: TabView[] = []
+    for (const tab of closing.values()) {
       if (!force) {
         try {
           const result = await this.hub.request<{ allow?: boolean }>(
@@ -2912,6 +2958,9 @@ export class ShellRuntime {
         init: {
           bootstrap: this.bootstrap,
           theme: this.#theme,
+          ...(this.isSettingsPage(view.typeId) ? {
+            settingsPanel: true, settingsSection: this.store.getState().settingsSection,
+          } : {}),
           state: view.sessionState ?? null,
           context: view.context,
           focused: this.store.getState().focusedId === view.groupId,
@@ -2956,6 +3005,15 @@ export class ShellRuntime {
       case 'sm:bus': {
         const envelope = message.envelope as Envelope | undefined
         if (envelope) this.hub.receive(envelope)
+        break
+      }
+      case 'sm:content-height': {
+        const tab = this.getTab(id)
+        const height = message.height
+        if (tab && this.isSettingsPage(tab.typeId) && typeof height === 'number' &&
+          Number.isFinite(height) && height > 0 && height !== tab.contentHeight) {
+          this.patchTab(id, { contentHeight: Math.min(height, 100_000) })
+        }
         break
       }
       case 'sm:state': {
@@ -3018,8 +3076,12 @@ export class ShellRuntime {
     const tab = this.getTab(tabId)
     const group = tab ? this.getGroup(tab.groupId) : null
     if (!tab || !group) return
-    const index = group.tabIds.indexOf(tabId)
-    const last = group.tabIds.length - 1
+    const tabIds = group.tabIds.filter((id) => {
+      const typeId = this.getTab(id)?.typeId
+      return !typeId || typeId === 'settings' || !this.isSettingsPage(typeId)
+    })
+    const index = tabIds.indexOf(tabId)
+    const last = tabIds.length - 1
     const entries: ContextMenuEntry[] = [
       { kind: 'item', command: 'tab.close-current', label: '关闭当前', enabled: true },
       { kind: 'separator', id: 'sep-tab-1' },
@@ -3035,7 +3097,11 @@ export class ShellRuntime {
     if (!tab) return
     const group = this.getGroup(tab.groupId)
     if (!group) return
-    const index = group.tabIds.indexOf(tab.id)
+    const tabIds = group.tabIds.filter((id) => {
+      const typeId = this.getTab(id)?.typeId
+      return !typeId || typeId === 'settings' || !this.isSettingsPage(typeId)
+    })
+    const index = tabIds.indexOf(tab.id)
     const pick = (ids: string[]): TabView[] =>
       ids.map((id) => this.getTab(id)).filter((item): item is TabView => Boolean(item))
     if (commandId === 'tab.close-current') {
@@ -3043,15 +3109,15 @@ export class ShellRuntime {
       return
     }
     if (commandId === 'tab.close-right') {
-      await this.closeTabs(pick(group.tabIds.slice(index + 1)))
+      await this.closeTabs(pick(tabIds.slice(index + 1)))
       return
     }
     if (commandId === 'tab.close-left') {
-      await this.closeTabs(pick(group.tabIds.slice(0, index)))
+      await this.closeTabs(pick(tabIds.slice(0, index)))
       return
     }
     if (commandId === 'tab.close-others') {
-      await this.closeTabs(pick(group.tabIds.filter((id) => id !== tab.id)))
+      await this.closeTabs(pick(tabIds.filter((id) => id !== tab.id)))
     }
   }
 
@@ -3125,6 +3191,7 @@ export class ShellRuntime {
           platform: this.bootstrap.platform,
           appName: 'StoryMaker',
           isPackaged: this.bootstrap.isPackaged,
+          locale: this.store.getState().locale,
         },
         this.#windowActions(),
         this.presets.map((preset) => ({ id: preset.id, label: preset.name })),
@@ -3326,8 +3393,8 @@ export class ShellRuntime {
       }
       case 'app.about':
         await window.host.message({
-          title: '关于 StoryMaker',
-          message: `StoryMaker ${this.bootstrap.frameworkVersion}\n小说与剧本创作工作台`,
+          title: this.bootstrap.locale === 'en' ? 'About StoryMaker' : '关于 StoryMaker',
+          message: `StoryMaker ${this.bootstrap.appVersion}\n${this.bootstrap.locale === 'en' ? 'Release date' : '发行日期'} ${this.bootstrap.releaseDate}`,
         })
         return
       default:

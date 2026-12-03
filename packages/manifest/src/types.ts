@@ -172,6 +172,9 @@ export interface WorkspaceSnapshot {
 
 /* ------------------------------- manifest ------------------------------- */
 
+export type AppLocale = 'zh-CN' | 'en'
+export type SettingsSection = 'system' | 'appearance'
+
 export type ThemeSource = 'light' | 'dark' | 'system'
 
 export type CommandTarget = 'main' | 'plugin' | 'focused-ui'
@@ -189,6 +192,10 @@ export interface WindowTypeManifest {
   launchable?: boolean
   /** 在统一设置窗口中呈现的独立页面。 */
   settingsPage?: boolean
+  /** 插件设置区块所在的侧边栏页面，旧插件默认加入系统。 */
+  settingsSection?: SettingsSection
+  /** 区块在同一设置页面中的顺序。 */
+  settingsOrder?: number
   /** 拖动整个窗口时保持独立，不与其他窗口合并。 */
   standalone?: boolean
   defaultSize: Size
@@ -303,6 +310,9 @@ export interface RegistrySnapshot {
 }
 
 export interface BootstrapPayload {
+  locale: AppLocale
+  appVersion: string
+  releaseDate: string
   frameworkVersion: string
   registry: RegistrySnapshot
   workspace: WorkspaceSnapshot | null

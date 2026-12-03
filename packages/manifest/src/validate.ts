@@ -100,7 +100,12 @@ function readWindowType(raw: unknown, index: number, errors: string[]): WindowTy
     entry: raw.entry,
     singleton: raw.singleton === true,
     launchable: raw.launchable === true,
-    ...(raw.settingsPage === true ? { settingsPage: true, singleton: true } : {}),
+    ...(raw.settingsPage === true ? {
+      settingsPage: true,
+      singleton: true,
+      ...(raw.settingsSection === 'appearance' || raw.settingsSection === 'system' ? { settingsSection: raw.settingsSection } : {}),
+      ...(typeof raw.settingsOrder === 'number' && Number.isFinite(raw.settingsOrder) ? { settingsOrder: raw.settingsOrder } : {}),
+    } : {}),
     ...(raw.standalone === true ? { standalone: true } : {}),
     resizable: raw.resizable !== false,
     defaultSize,

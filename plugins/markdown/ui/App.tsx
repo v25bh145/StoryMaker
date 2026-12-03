@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactElement } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
@@ -102,6 +102,8 @@ interface WriteResult {
 }
 
 export function App(): ReactElement {
+  const locale = useSyncExternalStore(sdk.onLocaleChanged, sdk.getLocale)
+  const t = (zh: string, en: string) => locale === 'en' ? en : zh
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
   const [failure, setFailure] = useState('')
   const [filePath, setFilePath] = useState('')
@@ -455,8 +457,8 @@ export function App(): ReactElement {
   if (phase === 'error') {
     return (
       <div className="md-app md-error">
-        <div className="md-error-title">Markdown 窗口打开失败</div>
-        <div className="md-error-path">{filePath || '（未知路径）'}</div>
+        <div className="md-error-title">{t('Markdown 窗口打开失败', 'Could not open the Markdown file')}</div>
+        <div className="md-error-path">{filePath || t('（未知路径）', '(Unknown path)')}</div>
         <pre className="md-error-detail">{failure}</pre>
       </div>
     )
@@ -476,10 +478,10 @@ export function App(): ReactElement {
           className="md-save"
           type="button"
           disabled={busy || phase === 'loading'}
-          title="保存这个文件的 Markdown 源码"
+          title={t('保存这个文件的 Markdown 源码', 'Save this Markdown file')}
           onClick={() => void save()}
         >
-          {busy ? '保存中…' : dirty ? '保存' : '已保存'}
+          {busy ? t('保存中…', 'Saving…') : dirty ? t('保存', 'Save') : t('已保存', 'Saved')}
         </button>
       </header>
 
@@ -490,7 +492,7 @@ export function App(): ReactElement {
       ) : null}
 
       {phase === 'loading' ? (
-        <div className="md-loading">正在读取…</div>
+        <div className="md-loading">{t('正在读取…', 'Loading…')}</div>
       ) : (
         <div className="md-body" onPaste={onPaste}>
           <EditorContent editor={editor} />
@@ -524,9 +526,9 @@ export function App(): ReactElement {
 
       <footer className="md-status">
         <span>
-          {wordCount} 字{dirty ? ' • 未保存' : ' • 已同步'}
+          {t(`${wordCount} 字`, `${wordCount} characters`)}{dirty ? t(' • 未保存', ' • Unsaved') : t(' • 已同步', ' • Saved')}
         </span>
-        <span className="md-hint">⌘S 保存</span>
+        <span className="md-hint">{t('⌘S 保存', '⌘S Save')}</span>
       </footer>
 
       {prompt ? (
@@ -559,14 +561,14 @@ export function App(): ReactElement {
             </label>
             <div className="md-prompt-actions">
               <button type="button" className="md-prompt-button" onMouseDown={() => settlePrompt(null)}>
-                取消
+                {t('取消', 'Cancel')}
               </button>
               <button
                 type="button"
                 className="md-prompt-button md-prompt-primary"
                 onMouseDown={() => settlePrompt(promptValue.trim() || null)}
               >
-                插入
+                {t('插入', 'Insert')}
               </button>
             </div>
           </div>

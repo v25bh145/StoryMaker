@@ -117,12 +117,14 @@ The app interface is currently in Chinese. The steps below include the Chinese l
 
 On first launch:
 
-1. Open Settings (`⌘,` on macOS; 文件 → 设置… on Windows) and go to 故事 (Story).
-2. Add an API key for an LLM. DeepSeek, OpenAI, Zhipu GLM, and Alibaba Cloud Bailian are built in. Any OpenAI-compatible endpoint also works.
+1. Open Settings (`⌘,` on macOS; File → Settings… on Windows), then open System and find Story Settings.
+2. Add an API key for an LLM. DeepSeek, OpenAI, Zhipu GLM, and Alibaba Cloud Bailian are built in. With a custom API, enter the OpenAI-compatible address and key, then click Fetch Models to choose a model or type its name.
 3. To import video, add a vision model (VLM).
 4. Press `⌘⇧N` (`Ctrl+Shift+N` on Windows), create a library, and pick an entry point.
 
 You can create a blank library, add records by hand, and browse the graph without a key. Generation, import, rewriting, and arrangement need a model.
+
+On first launch, StoryMaker chooses Chinese or English based on your system language. Change the language and task notifications under Settings → System, or choose a theme under Appearance. Story tasks show their status and current step. Select View in Task Manager to open the corresponding task.
 
 <details>
 <summary>Run from source</summary>

@@ -1,10 +1,11 @@
+import { useStoryLocale } from '../locale'
 import { pickTaskOutput } from '../taskOutput'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
 import { GraphApp, type GraphLocation, type RawMatch } from './App'
 import { type GraphPayload } from './model'
 import { RecordMenu, RecordsPage, menuAt, type ListMenu, type NodeTarget } from './Records'
-import { nodeLabel, NODE_TYPES } from '../copy'
+import { englishNodeLabel, nodeLabel, NODE_TYPES } from '../copy'
 import { Review, reviewIssueLabel } from '../panels'
 import { useDeleteRecord } from '../DeleteRecord'
 import { ArrangeFormatPicker, arrangeArgs, type ArrangeFormat } from '../ArrangeFormat'
@@ -14,7 +15,8 @@ import { JobOutputs } from '../JobOutputs'
 import { SkillPicker } from '../Skills'
 import { Tracks } from './Tracks'
 import { RawData } from './RawData'
-import { isStoryJobActive, jobSteps, useStoryJob } from '../useStoryJob'
+import { isStoryJobActive, useStoryJob } from '../useStoryJob'
+import { TaskProgress, TaskManagerButton } from '../TaskProgress'
 import './window.css'
 
 type Page = 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'raw' | `records:${string}`
@@ -80,6 +82,7 @@ function text(value: unknown): string {
 }
 
 export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; focus?: NodeTarget; generation?: { jobId: string } }) {
+  const t = useStoryLocale()
   const [page, setPage] = useState<Page>(generation ? 'tasks' : 'graph')
   const [trackHistory, setTrackHistory] = useState<{ episode: number }>()
   const [showGenerator, setShowGenerator] = useState(Boolean(generation))
@@ -92,7 +95,9 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   const [loading, setLoading] = useState(true)
   const [pageLoading, setPageLoading] = useState(false)
   const [pageError, setPageError] = useState('')
-  const [reviewNotice, setReviewNotice] = useState('')
+  const [rebuildJobId, setRebuildJobId] = useState('')
+  const [rebuildBusy, setRebuildBusy] = useState(false)
+  const { job: rebuildJob, error: rebuildError, retry: retryRebuild } = useStoryJob(rebuildJobId)
   const [rawDirty, setRawDirty] = useState(false)
   const dirtyRef = useRef(false)
   const requestRef = useRef(0)
@@ -254,6 +259,8 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   }
 
   const rebuildFromSource = async () => {
+    if (rebuildBusy || (rebuildJobId && isStoryJobActive(rebuildJob))) return
+    setRebuildBusy(true)
     try {
       const files = await sdk.request<string[]>('main', 'dialog.openFile', {
         title: '选择重建源文本',
@@ -267,46 +274,49 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
       })
       if (!output) return
       const target = /\.db$/i.test(output) ? output : output + '.db'
-      await call('story.createProject', { kind: 'build_text', dbPath: target, args: { source } }, 30_000)
-      setReviewNotice('重建任务已提交，进度可在任务管理中查看。')
+      const { job } = await call<{ job: { id: string } }>('story.createProject', { kind: 'build_text', dbPath: target, args: { source } }, 30_000)
+      setRebuildJobId(job.id)
     } catch (cause) {
       setError(messageOf(cause))
+    } finally {
+      setRebuildBusy(false)
     }
   }
 
+  const recordLabel = (type: string) => t(nodeLabel(type), englishNodeLabel(type))
   const navButton = (id: Page, label: string) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => void navigate(id)}>{label}</button>
   const listType = page.startsWith('records:') ? page.slice('records:'.length) : null
   return (
     <div className="story-window">
-      <header className="story-file"><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? '正在读取…' : '刷新'}</button></header>
+      <header className="story-file"><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? t('正在读取…', 'Loading…') : t('刷新', 'Refresh')}</button></header>
       <div className="story-workspace">
         <aside className="story-sidebar">
-          <nav aria-label="故事页面">
+          <nav aria-label={t('故事页面', 'Story pages')}>
             <div className="story-nav-group">
-              {navButton('graph', '全图')}{navButton('overview', '概览')}{navButton('tracks', '轨道')}
+              {navButton('graph', t('全图', 'Graph'))}{navButton('overview', t('概览', 'Overview'))}{navButton('tracks', t('轨道', 'Tracks'))}
             </div>
             <details open>
-              <summary>节点列表</summary>
-              {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => type === 'arrange' ? navButton(type, '编排') : ['beat', 'world_rule'].includes(type) ? navButton(type as Page, nodeLabel(type)) : navButton(`records:${type}`, nodeLabel(type)))}</div>)}
+              <summary>{t('节点列表', 'Story records')}</summary>
+              {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => type === 'arrange' ? navButton(type, t('编排', 'Arrangements')) : ['beat', 'world_rule'].includes(type) ? navButton(type as Page, recordLabel(type)) : navButton(`records:${type}`, recordLabel(type)))}</div>)}
             </details>
             <details className="story-data-nav" open={rawExpanded}>
               <summary onClick={(event) => {
                 event.preventDefault()
                 setRawExpanded(!rawExpanded)
-              }}>原始数据</summary>
-              <div className="raw-table-nav" aria-label="数据表">
+              }}>{t('原始数据', 'Raw Data')}</summary>
+              <div className="raw-table-nav" aria-label={t('数据表', 'Data tables')}>
                 {rawTables.map((table) => <button key={table} title={table} aria-current={page === 'raw' && rawTable === table ? 'page' : undefined}
                   onClick={() => void openRaw(table)}>{table}</button>)}
               </div>
             </details>
             <div className="story-nav-group">
-              <p className="nav-section">工作流</p>{navButton('review', '审阅')}{navButton('tasks', '任务')}
+              <p className="nav-section">{t('工作流', 'Workflows')}</p>{navButton('review', t('审阅', 'Review'))}{navButton('tasks', t('任务', 'Tasks'))}
             </div>
           </nav>
         </aside>
         <main className="story-main">
           {(error || pageError) && <div className="banner error">{error || pageError}</div>}
-          {pageLoading && page !== 'overview' && <p className={page === 'tracks' || page === 'tasks' ? 'page-loading page-loading-float' : 'page-loading'} role="status">正在读取记录…</p>}
+          {pageLoading && page !== 'overview' && <p className={page === 'tracks' || page === 'tasks' ? 'page-loading page-loading-float' : 'page-loading'} role="status">{t('正在读取记录…', 'Loading records…')}</p>}
           {page === 'overview' && !pageError && <Overview stats={stats} onJump={navigate} />}
           <div className="graph-host" hidden={page !== 'graph'}>
             <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => void openRaw(match.table, match)} />
@@ -316,7 +326,11 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
           {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} onDelete={removal.open} />}
           {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('world_rule')} onDelete={removal.open} />}
           {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} onDelete={removal.open} />}
-          {page === 'review' && reviewNotice && <p className="banner" role="status">{reviewNotice}</p>}
+          {page === 'review' && rebuildJobId && <div className="banner">
+            <TaskProgress id={rebuildJobId} job={rebuildJob} />
+            {rebuildJob?.error?.message && <p role="alert">{rebuildJob.error.message}</p>}
+            {rebuildError && <p role="alert">{rebuildError} <button onClick={retryRebuild}>{t('重试查询', 'Retry')}</button></p>}
+          </div>}
           {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => open({ type: row.source, id: row.target_id })} onRebuild={() => void rebuildFromSource()} />}
           <div hidden={page !== 'tasks'} className="story-tasks-host">
             <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} showGenerator={showGenerator} onShowGenerator={setShowGenerator}
@@ -570,12 +584,12 @@ function WorldPage({ rows, onOpen, onLocate, onCreate, onDelete }: { rows: Recor
 }
 
 const taskOptions = {
-  arrange: { label: '编排', description: '将故事拍组织成小说章节或短剧分集。' },
-  render: { label: '渲染', description: '将编排好的草稿导出为 Markdown 正文。' },
-  video_add_episode: { label: '追加一集', description: '从视频提取场景和镜头，追加到选定草稿。' },
-  template: { label: '抽模板', description: '从当前故事提取可供新项目复用的结构。' },
-  continuity: { label: '连续性校验', description: '核对时间线、角色认知和伏笔，定位有证据的冲突。' },
-  generate: { label: '由提示词生成', description: '根据创作提示提出故事库变更，审核后写入。' },
+  arrange: { label: ['编排', 'Arrange'], description: ['将故事拍组织成小说章节或短剧分集。', 'Organize story beats into chapters or short drama episodes.'] },
+  render: { label: ['渲染', 'Write Chapters'], description: ['将编排好的草稿导出为 Markdown 正文。', 'Export an arranged draft as Markdown chapters.'] },
+  video_add_episode: { label: ['追加一集', 'Import Another Episode'], description: ['从视频提取场景和镜头，追加到选定草稿。', 'Extract scenes and shots from a video and add them to a draft.'] },
+  template: { label: ['抽模板', 'Extract Template'], description: ['从当前故事提取可供新项目复用的结构。', 'Save a reusable story structure for new projects.'] },
+  continuity: { label: ['连续性校验', 'Check Continuity'], description: ['核对时间线、角色认知和伏笔，定位有证据的冲突。', 'Look for conflicts in timelines, character knowledge, and foreshadowing.'] },
+  generate: { label: ['由提示词生成', 'Generate from Prompt'], description: ['根据创作提示提出故事库变更，审核后写入。', 'Preview proposed story changes before saving them.'] },
 } as const
 type TaskKind = Exclude<keyof typeof taskOptions, 'generate' | 'continuity'>
 
@@ -584,6 +598,7 @@ function TasksPage({ dbPath, drafts, showGenerator, onShowGenerator, generationJ
   onLocate: (type: string, id: number) => void
   generationJobId: string; onGenerationJob: (id: string) => void; nodes?: GraphPayload['nodes']
 }) {
+  const t = useStoryLocale()
   const [kind, setKind] = useState<TaskKind>('arrange')
   const [format, setFormat] = useState<ArrangeFormat>('novel')
   const [showContinuity, setShowContinuity] = useState(false)
@@ -614,14 +629,14 @@ function TasksPage({ dbPath, drafts, showGenerator, onShowGenerator, generationJ
       let args: Record<string, unknown>
       if (kind === 'arrange') args = { db_path: dbPath, prompt: prompts.arrange.trim(), ...arrangeArgs[format] }
       else if (kind === 'render') {
-        if (!draftId) throw new Error('先选一份草稿')
+        if (!draftId) throw new Error(t('先选一份草稿', 'Choose a draft first'))
         args = { db_path: dbPath, draft_ids: [Number(draftId)], out_dir: outputs.render, prompt: prompts.render.trim() || '把这份草稿渲染成正文' }
       } else if (kind === 'template') args = { action: 'abstract', db_path: dbPath, out_db: outputs.template }
       else {
-        if (!draftId) throw new Error('先选一份草稿')
-        const files = await sdk.request<string[]>('main', 'dialog.openFile', { title: '选择要追加的视频', defaultPath: dbPath }, { timeoutMs: 5 * 60_000 })
+        if (!draftId) throw new Error(t('先选一份草稿', 'Choose a draft first'))
+        const files = await sdk.request<string[]>('main', 'dialog.openFile', { title: t('选择要追加的视频', 'Choose the next episode'), defaultPath: dbPath }, { timeoutMs: 5 * 60_000 })
         const source = (files ?? []).find((file) => /\.(mp4|mov|mkv|m4v|webm)$/i.test(file))
-        if (!source) throw new Error('没有选择视频文件')
+        if (!source) throw new Error(t('没有选择视频文件', 'No video was selected'))
         args = { db_path: dbPath, draft_id: Number(draftId), source }
       }
       const { job: started } = await call<{ job: { id: string } }>('story.jobs.start', { kind, path: dbPath, args, skillPaths: skills }, 30_000)
@@ -637,11 +652,11 @@ function TasksPage({ dbPath, drafts, showGenerator, onShowGenerator, generationJ
   return (
     <div className="tasks-page">
       <header className="tasks-header">
-        <h2>任务</h2>
-        <button onClick={() => void sdk.request('plugin:tasks', 'tasks.open', {}, { timeoutMs: 5000 }).catch((cause) => setMessage(messageOf(cause)))}>打开任务管理</button>
+        <h2>{t('任务', 'Tasks')}</h2>
+        <TaskManagerButton />
       </header>
       <div className="tasks-workspace">
-        <nav className="tasks-navigation" aria-label="任务类型">
+        <nav className="tasks-navigation" aria-label={t('任务类型', 'Task types')}>
           {(Object.keys(taskOptions) as Array<keyof typeof taskOptions>).map((item) => <button key={item}
             aria-current={selected === item ? 'page' : undefined}
             disabled={locked && item !== 'generate' && item !== 'continuity' && item !== kind}
@@ -653,44 +668,42 @@ function TasksPage({ dbPath, drafts, showGenerator, onShowGenerator, generationJ
               }
               setShowContinuity(item === 'continuity')
               onShowGenerator(item === 'generate')
-            }}>{taskOptions[item].label}</button>)}
+            }}>{t(taskOptions[item].label[0], taskOptions[item].label[1])}</button>)}
         </nav>
         <section className="tasks-card" aria-labelledby="story-task-heading">
-          <header className="tasks-card-head"><h3 id="story-task-heading">{taskOptions[selected].label}</h3>
-            <p>{taskOptions[selected].description}</p></header>
+          <header className="tasks-card-head"><h3 id="story-task-heading">{t(taskOptions[selected].label[0], taskOptions[selected].label[1])}</h3>
+            <p>{t(taskOptions[selected].description[0], taskOptions[selected].description[1])}</p></header>
           <div hidden={!showGenerator}><GenerateStory dbPath={dbPath} jobId={generationJobId} onJob={onGenerationJob} nodes={nodes} suggestion={suggestion} /></div>
           <div hidden={selected !== 'continuity'}><Continuity dbPath={dbPath} onLocate={onLocate} onSuggest={(prompt) => {
             setSuggestion({ prompt }); setShowContinuity(false); onShowGenerator(true)
           }} /></div>
           <div className="task-form" hidden={showGenerator || showContinuity}>
             {kind === 'arrange' && <ArrangeFormatPicker value={format} onChange={setFormat} disabled={locked} />}
-            {(kind === 'render' || kind === 'video_add_episode') && <label className="field"><span>草稿</span>
+            {(kind === 'render' || kind === 'video_add_episode') && <label className="field"><span>{t('草稿', 'Draft')}</span>
               <select value={draftId} disabled={locked} onChange={(event) => setDraftId(event.target.value)}>
-                <option value="">选择草稿</option>
+                <option value="">{t('选择草稿', 'Choose a draft')}</option>
                 {drafts.map((draft) => <option key={String(draft.id)} value={String(draft.id)}>{text(draft.title)}</option>)}
               </select></label>}
             {(kind === 'arrange' || kind === 'render') && <label className="field">
-              <span>{kind === 'arrange' ? '编排意图' : '渲染提示'}</span>
+              <span>{kind === 'arrange' ? t('编排意图', 'Arrangement instructions') : t('渲染提示', 'Writing instructions')}</span>
               <textarea rows={4} disabled={locked} value={prompts[kind]}
-                placeholder={kind === 'render' ? '例如：保留第三人称视角' : format === 'novel' ? '例如：按双主角视角交替分章' : '例如：开场交代冲突，每集结尾留悬念'}
+                placeholder={kind === 'render' ? t('例如：保留第三人称视角', 'For example, keep the third-person point of view') : format === 'novel' ? t('例如：按双主角视角交替分章', 'For example, alternate the two protagonists’ perspectives by chapter') : t('例如：开场交代冲突，每集结尾留悬念', 'For example, establish the conflict first and end each episode on a cliffhanger')}
                 onChange={(event) => setPrompts({ ...prompts, [kind]: event.target.value })} />
             </label>}
             <SkillPicker value={skills} onChange={setSkills} disabled={locked} />
             {outputKind && <div className="project-file">
               <button disabled={locked} onClick={() => void chooseOutput()}>
-                {outputKind === 'render' ? '选择输出目录…' : '选择输出文件…'}
+                {outputKind === 'render' ? t('选择输出目录…', 'Choose Output Folder…') : t('选择输出文件…', 'Choose Output File…')}
               </button>
               {outputs[outputKind] && <code title={outputs[outputKind]}>{outputs[outputKind]}</code>}
             </div>}
             <div className="task-actions"><button className="primary" onClick={() => void start()}
               disabled={locked || missingDraft || Boolean(outputKind && !outputs[outputKind]) ||
-                (kind === 'arrange' && !prompts.arrange.trim() && !skills.length)}>{busy ? '提交中…' : '提交任务'}</button></div>
-            {active && <div className="task-current" role="status"><span>{[job?.phase || '等待执行', job?.progress?.note].filter(Boolean).join(' · ')}</span><progress {...jobSteps(job)} aria-label="任务进度" /></div>}
-            {job?.state === 'succeeded' && <p role="status">任务已完成</p>}
+                (kind === 'arrange' && !prompts.arrange.trim() && !skills.length)}>{busy ? t('提交中…', 'Submitting…') : t('提交任务', 'Start Task')}</button></div>
+            <TaskProgress id={jobId} job={job} />
             <JobOutputs paths={job?.outputs} />
-            {job?.state === 'cancelled' && <p role="status">任务已取消</p>}
-            {job?.state === 'failed' && <p role="alert">{job.error?.message || '任务失败'}</p>}
-            {progressError && <p role="alert">{progressError} <button onClick={retry}>重试查询</button></p>}
+            {job?.state === 'failed' && <p role="alert">{job.error?.message || t('任务失败', 'Task failed')}</p>}
+            {progressError && <p role="alert">{progressError} <button onClick={retry}>{t('重试查询', 'Retry')}</button></p>}
           </div>
           {message && <p className="task-message" role="alert">{message}</p>}
         </section>

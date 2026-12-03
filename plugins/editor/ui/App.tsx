@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactElement } from 'react'
 import { Annotation, EditorState } from '@codemirror/state'
 import {
@@ -116,6 +116,8 @@ function errorMessage(error: unknown): string {
 }
 
 export function App(): ReactElement {
+  const locale = useSyncExternalStore(sdk.onLocaleChanged, sdk.getLocale)
+  const t = (zh: string, en: string) => locale === 'en' ? en : zh
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState<string | null>(null)
   const [filePath, setFilePath] = useState('')
@@ -460,7 +462,7 @@ export function App(): ReactElement {
         <div className="file-block">
           <span className="file-name">
             {fileName}
-            {dirty ? <span className="dirty-dot" title="有未保存的修改" /> : null}
+            {dirty ? <span className="dirty-dot" title={t('有未保存的修改', 'Unsaved changes')} /> : null}
           </span>
           <span className="file-path" title={filePath}>
             {filePath}
@@ -471,17 +473,17 @@ export function App(): ReactElement {
           className={`save-button ${dirty ? 'active' : ''}`}
           disabled={phase !== 'ready' || !dirty}
           onClick={() => void save()}
-          title="保存（⌘S / Ctrl+S）"
+          title={t('保存（⌘S / Ctrl+S）', 'Save (⌘S / Ctrl+S)')}
         >
-          保存
+          {t('保存', 'Save')}
         </button>
       </header>
 
       {externalChanged ? (
         <div className="external-banner">
-          <span>文件已在外部被修改。</span>
+          <span>{t('文件已在外部被修改。', 'This file was modified outside StoryMaker.')}</span>
           <button type="button" onClick={() => void reloadFromDisk()}>
-            重新加载
+            {t('重新加载', 'Reload')}
           </button>
         </div>
       ) : null}
@@ -489,11 +491,11 @@ export function App(): ReactElement {
       <div className="editor-host-wrap" data-context-scope="editor">
         {phase === 'error' ? (
           <div className="editor-error">
-            <div>无法打开文件</div>
+            <div>{t('无法打开文件', 'Could not open the file')}</div>
             <pre>{error}</pre>
           </div>
         ) : phase === 'loading' ? (
-          <div className="editor-loading">正在读取…</div>
+          <div className="editor-loading">{t('正在读取…', 'Loading…')}</div>
         ) : null}
         <div ref={hostRef} className="editor-host" />
       </div>

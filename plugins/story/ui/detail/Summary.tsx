@@ -1,9 +1,11 @@
+import { useStoryLocale } from '../locale'
 import { useState } from 'react'
 import { call, messageOf, sdk } from '../api'
 import { ChangePreview, type Change } from './ChangePreview'
 import { StoryMemory, type MemoryOptions, type MemoryResult } from '../StoryMemory'
 import { SkillPicker } from '../Skills'
-import { isStoryJobActive, jobSteps, useStoryJob } from '../useStoryJob'
+import { isStoryJobActive, useStoryJob } from '../useStoryJob'
+import { TaskProgress } from '../TaskProgress'
 import type { Fields, TableMeta } from './Related'
 import type { GraphNode } from '../graph/model'
 import type { SummaryReference } from './SummaryInput'
@@ -30,6 +32,7 @@ export function BeatSummary({ dbPath, id, summary, fields, beforeFields, labels,
   draftRelations: boolean
   onApplied: (id: number) => void
 }) {
+  const t = useStoryLocale()
   const [request, setRequest] = useState<{ id: string; input: string }>()
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -89,28 +92,26 @@ export function BeatSummary({ dbPath, id, summary, fields, beforeFields, labels,
     finally { setBusy(false) }
   }
   return <section className="detail-card beat-summary">
-    <header><div><h2>从摘要整理拍</h2><p className="muted">根据摘要或已填信息补齐拍字段，并预览节点和关联的变更。</p></div>
-      <button disabled={disabled || busy || running || (!summary.trim() && !hasContext)} onClick={() => void start()}>{busy && !changes.length ? '提交中…' : job?.state === 'failed' ? '重新分析' : '分析摘要'}</button></header>
-    {draftRelations && <p className="muted">保存手动编辑的关联后即可重新分析。</p>}
+    <header><div><h2>{t('从摘要整理拍', 'Build a Beat from a Summary')}</h2><p className="muted">{t('根据摘要或已填信息补齐拍字段，并预览节点和关联的变更。', 'Fill in details from the summary and preview changes to related records.')}</p></div>
+      <button disabled={disabled || busy || running || (!summary.trim() && !hasContext)} onClick={() => void start()}>{busy && !changes.length ? t('提交中…', 'Submitting…') : job?.state === 'failed' ? t('重新分析', 'Analyze Again') : t('分析摘要', 'Analyze Summary')}</button></header>
+    {draftRelations && <p className="muted">{t('保存手动编辑的关联后即可重新分析。', 'Save manually edited links before analyzing again.')}</p>}
     <StoryMemory dbPath={dbPath} nodes={nodes} args={args} value={memory} onChange={setMemory} disabled={disabled || busy || running}
       hidePosition sent={job?.result?.memory} />
     <SkillPicker value={skills} onChange={setSkills} disabled={disabled || busy || running} />
+    <TaskProgress id={request?.id ?? ''} job={job} cancelling={cancelling} label={t('摘要分析进度', 'Summary analysis progress')} />
     {running && <div className="summary-progress">
-      <div role="status"><strong>{cancelling || job?.cancelRequested ? '正在取消分析' : pollError ? '暂时无法读取进度' : job?.phase || '等待执行'}</strong>
-        <span>完成后可预览拍、节点和关联的变更。</span></div>
-      <button disabled={cancelling || job?.cancelRequested} onClick={() => void cancel()}>取消分析</button>
-      <progress {...jobSteps(job)} aria-label="摘要分析进度" />
+      <span>{t('完成后可预览拍、节点和关联的变更。', 'You can preview the proposed changes when analysis is complete.')}</span>
+      <button disabled={cancelling || job?.cancelRequested} onClick={() => void cancel()}>{t('取消分析', 'Cancel Analysis')}</button>
     </div>}
-    {job?.state === 'failed' && <div role="alert" className="summary-failed"><strong>分析失败</strong><p>{job.error?.message || '请重新分析。'}</p></div>}
-    {job?.state === 'cancelled' && <p role="status">已取消分析</p>}
-    {job?.state === 'succeeded' && !changes.length && <p role="status">没有生成可应用的变更。</p>}
+    {job?.state === 'failed' && <div role="alert" className="summary-failed"><strong>{t('分析失败', 'Analysis failed')}</strong><p>{job.error?.message || t('请重新分析。', 'Run the analysis again.')}</p></div>}
+    {job?.state === 'succeeded' && !changes.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
     {changes.length > 0 && <>
       <header className="summary-actions"><strong>待确认变更 · {changes.length} 项</strong>
-        <button className="primary" disabled={busy || disabled || stale} onClick={() => void apply()}>应用变更…</button></header>
-      {stale && <p role="status">分析输入已修改，请重新分析。</p>}
+        <button className="primary" disabled={busy || disabled || stale} onClick={() => void apply()}>{t('应用变更…', 'Apply Changes…')}</button></header>
+      {stale && <p role="status">{t('分析输入已修改，请重新分析。', 'The inputs changed. Run the analysis again.')}</p>}
       <ChangePreview changes={changes} edits={edits} onEdits={setEdits} labels={labels} tables={tables}
         nodes={nodes} nodeTypes={nodeTypes} disabled={busy} />
     </>}
-    {(error || pollError) && <p className="error-text">{error || pollError}{pollError && <button onClick={retry}>重试查询</button>}</p>}
+    {(error || pollError) && <p className="error-text">{error || pollError}{pollError && <button onClick={retry}>{t('重试查询', 'Retry')}</button>}</p>}
   </section>
 }

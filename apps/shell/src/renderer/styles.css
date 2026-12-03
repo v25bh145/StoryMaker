@@ -684,3 +684,43 @@ body {
   opacity: 0.5;
   cursor: default;
 }
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: clamp(104px, 23%, 168px) minmax(0, 1fr);
+  height: 100%;
+}
+
+.settings-layout[hidden] { display: none; }
+
+.settings-sidebar {
+  padding: 14px 9px;
+  border-right: 1px solid light-dark(#dbe1e8, #394759);
+  background: light-dark(#eaf0f5, #202835);
+}
+
+.settings-sidebar button {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  padding: 8px 11px;
+  margin-bottom: 4px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.settings-sidebar button:hover,
+.settings-sidebar button[aria-current] {
+  background: light-dark(#d9e7f7, #344862);
+}
+
+.settings-sidebar button[aria-current] { font-weight: 650; }
+
+.settings-panels {
+  overflow: auto;
+  overflow-anchor: none;
+  background: light-dark(#f4f6f8, #181e28);
+}

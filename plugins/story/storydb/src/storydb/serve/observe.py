@@ -84,9 +84,12 @@ def emit_phase(
     done: int | None = None,
     total: int | None = None,
     note: str | None = None,
+    label: str | None = None,
 ) -> None:
     """阶段事件。``done/total`` 只在可计数的地方给（分区、判定窗口）。"""
     fields: dict[str, Any] = {"stage": stage}
+    if label:
+        fields["label"] = label
     if done is not None:
         fields["done"] = done
     if total is not None:

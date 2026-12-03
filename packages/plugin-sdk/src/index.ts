@@ -1,7 +1,8 @@
 import { USER_INTERACTION_TIMEOUT_MS } from '@storymaker/manifest'
-import type { Address, BootstrapPayload, BusError, Envelope, ThemeSource } from '@storymaker/manifest'
+import type { Address, AppLocale, BootstrapPayload, BusError, Envelope, SettingsSection, ThemeSource } from '@storymaker/manifest'
 
 export { USER_INTERACTION_TIMEOUT_MS }
+export type { AppLocale, SettingsSection }
 
 /* --------------------------- iframe ↔ shell 协议 --------------------------- */
 
@@ -11,6 +12,8 @@ export interface WindowInit {
   context: Record<string, unknown>
   focused: boolean
   theme?: ThemeSource
+  settingsSection?: SettingsSection
+  settingsPanel?: boolean
 }
 
 export type HostToWindowMessage =
@@ -18,10 +21,13 @@ export type HostToWindowMessage =
   | { type: 'sm:bus'; envelope: Envelope }
   | { type: 'sm:focus'; focused: boolean }
   | { type: 'sm:theme'; theme: ThemeSource }
+  | { type: 'sm:locale'; locale: AppLocale }
+  | { type: 'sm:settings-section'; section: SettingsSection }
 
 export type WindowToHostMessage =
   | { type: 'sm:ready'; windowId: string; nonce: string }
   | { type: 'sm:activate' }
+  | { type: 'sm:content-height'; height: number }
   | { type: 'sm:bus'; envelope: Envelope }
   | { type: 'sm:state'; state: unknown }
   | { type: 'sm:title'; title: string }
@@ -147,7 +153,46 @@ export class WindowBridge {
   #initReject!: (error: Error) => void
   readonly whenReady: Promise<WindowInit>
   #init: WindowInit | null = null
+  #locale: AppLocale = 'zh-CN'
+  #settingsSection: SettingsSection = 'system'
+  #localeListeners = new Set<() => void>()
+  #sectionListeners = new Set<() => void>()
+  #heightObserver?: ResizeObserver
   #announced = false
+
+  getLocale = (): AppLocale => this.#locale
+  onLocaleChanged = (listener: () => void): (() => void) => {
+    this.#localeListeners.add(listener)
+    return () => this.#localeListeners.delete(listener)
+  }
+
+  getSettingsSection = (): SettingsSection => this.#settingsSection
+  onSettingsSectionChanged = (listener: () => void): (() => void) => {
+    this.#sectionListeners.add(listener)
+    return () => this.#sectionListeners.delete(listener)
+  }
+
+  #applyLocale(locale: AppLocale): void {
+    document.documentElement.lang = locale
+    this.#locale = locale
+    for (const listener of this.#localeListeners) listener()
+  }
+
+  #applySettingsSection(section: SettingsSection): void {
+    this.#settingsSection = section
+    for (const listener of this.#sectionListeners) listener()
+  }
+
+  #observeSettingsHeight(): void {
+    // Settings panels lay out at their natural height inside the host's scroll area.
+    const content = document.getElementById('root') ?? document.body
+    document.documentElement.dataset.settingsPanel = ''
+    this.#heightObserver = new ResizeObserver(() => {
+      const height = Math.ceil(content.getBoundingClientRect().height)
+      if (height > 0) this.#post({ type: 'sm:content-height', height })
+    })
+    this.#heightObserver.observe(content)
+  }
   #pointer = { x: 0, y: 0 }
 
   constructor() {
@@ -215,12 +260,23 @@ export class WindowBridge {
   }
 
   #onHostMessage(message: HostToWindowMessage): void {
+    if (message.type === 'sm:locale') {
+      this.#applyLocale(message.locale)
+      return
+    }
+    if (message.type === 'sm:settings-section') {
+      this.#applySettingsSection(message.section)
+      return
+    }
     if (message.type === 'sm:theme') {
       document.documentElement.style.colorScheme = message.theme === 'system' ? '' : message.theme
       return
     }
     if (message.type === 'sm:init') {
       document.documentElement.style.colorScheme = message.init.theme === 'system' ? '' : message.init.theme ?? ''
+      this.#applyLocale(message.init.bootstrap.locale ?? 'zh-CN')
+      if (message.init.settingsSection) this.#applySettingsSection(message.init.settingsSection)
+      if (message.init.settingsPanel && !this.#heightObserver) this.#observeSettingsHeight()
       this.#init = message.init
       this.#initResolve(message.init)
       this.#announceReady()

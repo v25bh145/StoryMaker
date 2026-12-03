@@ -719,3 +719,31 @@ button.ghost {
 .opening-preview > button, .opening-preview fieldset button { justify-self: start; }
 
 .summary-change[data-action="delete"] summary b { color: var(--danger); }
+
+html[data-settings-panel], html[data-settings-panel] body, html[data-settings-panel] #root {
+  height: auto;
+}
+
+html[data-settings-panel] { overflow: hidden; }
+html[data-settings-panel] .app { height: auto; }
+html[data-settings-panel] .body { overflow: visible; }
+html[data-settings-panel] body { background: light-dark(#f4f6f8, #181e28); }
+
+.story-task-progress {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding-block: 6px;
+}
+
+.story-task-progress progress { width: min(100%, 320px); }
+
+.task-manager-link {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.story-settings-head { flex-wrap: wrap; justify-content: space-between; }
+.story-settings-head .title { margin: 0; font-size: 17px; }

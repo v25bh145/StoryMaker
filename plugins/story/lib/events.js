@@ -38,24 +38,6 @@ function parseSseChunk(buffer) {
   return { events, rest }
 }
 
-function jobFromEvent(event) {
-  const id = String(event.jobId ?? event.id ?? '')
-  if (!id) return null
-  return {
-    id,
-    kind: event.kind ?? event.jobKind ?? '',
-    dbPath: event.dbPath ?? '',
-    state: event.state ?? 'queued',
-    phase: event.phase ?? '',
-    progress: event.progress ?? null,
-    usage: event.usage ?? null,
-    calls: Number(event.calls ?? 0),
-    error: event.error ?? null,
-    warnings: Array.isArray(event.warnings) ? event.warnings : null,
-    updatedAt: event.ts ? Date.parse(event.ts) || Date.now() : Date.now(),
-  }
-}
-
 function normalizeJob(raw) {
   const usage = raw.usage && typeof raw.usage === 'object' ? raw.usage : null
   return {
@@ -64,6 +46,8 @@ function normalizeJob(raw) {
     dbPath: String(raw.dbPath ?? ''),
     state: String(raw.state ?? 'queued'),
     phase: String(raw.phase ?? ''),
+    activity: String(raw.activity ?? ''),
+    cancelRequested: raw.cancelRequested === true,
     progress: raw.progress && typeof raw.progress === 'object' ? raw.progress : null,
     usage,
     calls: Number(raw.calls ?? (usage && usage.calls) ?? 0),
@@ -140,6 +124,9 @@ function createAggregator(options = {}) {
     if (event.kind) current.kind = String(event.kind)
     if (event.dbPath) current.dbPath = String(event.dbPath)
     if (event.phase) current.phase = String(event.phase)
+    if (typeof event.activity === 'string') current.activity = event.activity
+    if (typeof event.cancelRequested === 'boolean') current.cancelRequested = event.cancelRequested
+    else if (type === 'cancel-requested') current.cancelRequested = true
     if (event.progress && typeof event.progress === 'object') current.progress = event.progress
     if (event.usage && typeof event.usage === 'object') current.usage = event.usage
     if (Array.isArray(event.warnings) && event.warnings.length > 0) current.warnings = event.warnings
@@ -150,11 +137,11 @@ function createAggregator(options = {}) {
       current.state = 'running'
       current.startedAt = current.startedAt ?? updatedAt
     } else if (type === 'phase') {
-      current.phase = String(event.stage ?? event.phase ?? current.phase)
-      current.progress = typeof event.done === 'number' && typeof event.total === 'number' && event.total > 0
+      current.phase = String(event.phase ?? event.label ?? event.stage ?? current.phase)
+      if (!event.progress) current.progress = typeof event.done === 'number' && typeof event.total === 'number' && event.total > 0
         ? { done: event.done, total: event.total }
         : null
-      if (event.note) current.progress = { ...current.progress, note: String(event.note) }
+      if (event.note && !event.progress) current.progress = { ...current.progress, note: String(event.note) }
     } else if (type === 'call') {
       current.calls += 1
       current.phase = current.phase || String(event.task ?? '')

@@ -1,3 +1,4 @@
+import { useStoryLocale } from './locale'
 import { useCallback, useEffect, useId, useState } from 'react'
 import { messageOf, sdk } from './api'
 
@@ -31,6 +32,7 @@ export function useSkillDrop() {
 }
 
 export function SkillPicker({ value, onChange, disabled }: { value: string[]; onChange: (paths: string[]) => void; disabled?: boolean }) {
+  const t = useStoryLocale()
   const [error, setError] = useState('')
   const [history, setHistory] = useState<string[]>([])
   const [selectedHistory, setSelectedHistory] = useState<string[]>([])
@@ -70,7 +72,7 @@ export function SkillPicker({ value, onChange, disabled }: { value: string[]; on
   const add = async () => {
     try {
       const picked = await sdk.request<string[]>('main', 'dialog.openFile', {
-        title: '选择技能文件', filters: [{ name: '文本', extensions: ['md', 'txt'] }],
+        title: t('选择技能文件', 'Choose Skill Files'), filters: [{ name: t('文本', 'Text'), extensions: ['md', 'txt'] }],
       }, { timeoutMs: 300_000 })
       if (picked?.length) addPaths(picked)
     } catch (cause) { setError(messageOf(cause)) }
@@ -78,18 +80,18 @@ export function SkillPicker({ value, onChange, disabled }: { value: string[]; on
   return <details className="skill-picker" open={value.length > 0 || undefined} onToggle={(event) => {
     if (event.currentTarget.open) refreshHistory()
   }}>
-    <summary>提示技能 {value.length > 0 ? `· ${value.length} 项` : ''}</summary>
+    <summary>{t('提示技能', 'Prompt Skills')} {value.length > 0 ? `· ${value.length}` : ''}</summary>
     <div className="skill-items">{value.map((path) => <div key={path} title={path}>
       <span>{fileLabel(path)}</span>
-      <button type="button" disabled={disabled} aria-label={`移除技能 ${fileName(path)}`}
-        onClick={() => onChange(value.filter((item) => item !== path))}>移除</button>
+      <button type="button" disabled={disabled} aria-label={t(`移除技能 ${fileName(path)}`, `Remove skill ${fileName(path)}`)}
+        onClick={() => onChange(value.filter((item) => item !== path))}>{t('移除', 'Remove')}</button>
     </div>)}</div>
-    <button type="button" id={id} data-skill-drop disabled={disabled || value.length >= 8} onClick={() => void add()}>选择技能文件…</button>
-    <span className="muted skill-drop-hint">也可拖入 .md 或 .txt 文件</span>
+    <button type="button" id={id} data-skill-drop disabled={disabled || value.length >= 8} onClick={() => void add()}>{t('选择技能文件…', 'Choose Skill Files…')}</button>
+    <span className="muted skill-drop-hint">{t('也可拖入 .md 或 .txt 文件', 'You can also drop .md or .txt files here')}</span>
     {history.length > 0 && <details className="skill-history" onToggle={(event) => {
       if (event.currentTarget.open) refreshHistory()
     }}>
-      <summary>历史技能</summary>
+      <summary>{t('历史技能', 'Recent Skills')}</summary>
       <div className="skill-history-list">
         {history.map((path) => {
           const active = value.includes(path)
@@ -99,14 +101,14 @@ export function SkillPicker({ value, onChange, disabled }: { value: string[]; on
                 onChange={(event) => setSelectedHistory((current) => event.target.checked ? [...current, path] : current.filter((item) => item !== path))} />
               {fileLabel(path)}
             </label>
-            <button type="button" disabled={disabled} aria-label={`删除历史技能 ${fileName(path)}`} onClick={() => void forget(path)}>删除</button>
+            <button type="button" disabled={disabled} aria-label={t(`删除历史技能 ${fileName(path)}`, `Delete recent skill ${fileName(path)}`)} onClick={() => void forget(path)}>{t('删除', 'Delete')}</button>
           </div>
         })}
       </div>
       <button type="button" disabled={disabled || !historyToAdd.length || value.length >= 8} onClick={() => {
         addPaths(historyToAdd)
         setSelectedHistory([])
-      }}>添加所选历史技能</button>
+      }}>{t('添加所选历史技能', 'Add Selected Skills')}</button>
     </details>}
     {error && <p className="error-text" role="alert">{error}</p>}
   </details>

@@ -377,7 +377,7 @@ def _render_draft(
 
     done, total = progress
     for index, episode in enumerate(selected, start=done):
-        observe.emit_phase("渲染章节", done=index, total=total, note=f"{draft.title} · 第 {episode.no} 章")
+        observe.emit_phase("撰写章节正文", done=index, total=total, note=f"{draft.title} · 第 {episode.no} 章")
         try:
             payload = build_episode_payload(
                 db,
@@ -510,7 +510,7 @@ def render_db(
     out.mkdir(parents=True, exist_ok=True)
 
     try:
-        observe.emit_phase("读取编排与故事资料")
+        observe.emit_phase("读取章节编排和故事资料")
         drafts = load_drafts(db, ids)
         story_bible = build_story_bible(db)
         runner = TaskRunner(

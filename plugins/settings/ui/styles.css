@@ -14,3 +14,6 @@ label:has(input:checked) .theme-card { border-color: light-dark(#2563c5, #8bb5ff
 .theme-card i:first-child { width: 43%; background: #6397e3; }
 .theme-card i:last-child { width: 58%; }
 input { accent-color: light-dark(#2563c5, #8bb5ff); }
+.language { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.language select { font: inherit; padding: 5px 8px; border-radius: 6px; }
+html[data-settings-panel] { overflow: hidden; }

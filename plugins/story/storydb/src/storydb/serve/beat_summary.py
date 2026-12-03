@@ -367,7 +367,7 @@ def analyze(job: dict, *, llm=None) -> dict:
         raise read.InvalidError("摘要不可超过 12000 字符")
     args = {**args, "summary": summary}
     path = Path(args["db_path"]).resolve()
-    observe.emit_phase("读取拍与关联", done=0, total=3)
+    observe.emit_phase("读取情节和关联资料", done=0, total=3)
     with open_db(path, readonly=True) as source, closing(sqlite3.connect(":memory:")) as snapshot:
         if source.schema_version() != SCHEMA_VERSION:
             raise read.SchemaOldError("请先升级故事库")

@@ -195,10 +195,10 @@ test.describe('story provider', () => {
       const row = frame.locator('.task-row').first()
       await expect(row).toBeVisible({ timeout: 20_000 })
       await expect(row.locator('.task-sub')).toContainText('故事')
-      await expect(row.locator('.task-title')).toContainText('fake')
+      await expect(row.locator('.task-title')).toHaveText('测试任务')
       await expect(row.locator('.task-state small')).toHaveText(/^[1-9]\d?%$/)
       await row.click()
-      await expect(frame.locator('.detail-head h2')).toContainText('fake')
+      await expect(frame.locator('.detail-head h2')).toHaveText('测试任务')
       const started = await sm.request<{ jobs: Array<{ id: string }> }>('plugin:story', 'story.tasks.list', { limit: 1 })
       const jobId = started.jobs[0]!.id
       await sm.request('plugin:tasks', 'tasks.cancel', { provider: 'story', id: jobId })
@@ -554,6 +554,13 @@ test('独立的新建故事库窗口可创建并打开空白库', async () => {
     await frame.getByRole('button', { name: '保存位置…' }).click()
     await frame.getByRole('button', { name: '创建故事库', exact: true }).click()
     await expect(frame.getByRole('status')).toHaveText('故事库已创建', { timeout: 20_000 })
+    await frame.getByRole('button', { name: '在任务管理中查看' }).click()
+    const [tasks] = await sm.windows({ typeId: 'tasks' })
+    await sm.waitForReady(tasks.id)
+    const taskFrame = sm.frame(tasks.id)
+    await expect(taskFrame.locator('.detail-head h2')).toHaveText('创建空白故事库')
+    await expect(taskFrame.locator('.detail-head .pill')).toHaveText('已完成')
+    await sm.command('app.closeFocusedWindow')
     await frame.getByRole('button', { name: '打开故事库', exact: true }).click()
     await expect.poll(async () => countTabs(sm, 'story-graph')).toBe(1)
     const [graph] = await sm.windows({ typeId: 'story-graph' })
@@ -693,7 +700,10 @@ test('设置：打开已有故事库直接开图谱', async () => {
     const openExisting = frame.locator('button', { hasText: '打开已有库' })
     await expect(openExisting).toBeVisible({ timeout: 20_000 })
     await openExisting.click()
-    await expect.poll(async () => (await sm.windows({ typeId: 'story-graph' })).length, { timeout: 60_000 }).toBeGreaterThan(0)
+    await expect.poll(async () => ({
+      opened: (await sm.windows({ typeId: 'story-graph' })).length > 0,
+      errors: await frame.locator('.error-text').allTextContents(),
+    }), { timeout: 15_000 }).toEqual({ opened: true, errors: [] })
     const graph = (await sm.windows({ typeId: 'story-graph' }))[0]!
     await expect(sm.frame(graph.id).locator('.graph-canvas')).toBeVisible({ timeout: 30_000 })
   } finally {
@@ -1190,7 +1200,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     await sm.command('tasks.open')
     const [tasks] = await sm.windows({ typeId: 'tasks' })
     const taskFrame = sm.frame(tasks!.id)
-    const task = taskFrame.locator('.task-row').filter({ hasText: 'beat_summary' })
+    const task = taskFrame.locator('.task-row').filter({ hasText: '分析情节摘要' })
     await expect(task).toContainText('120 token')
     await task.click()
     await expect(taskFrame.locator('.facts')).toContainText('输入 80')

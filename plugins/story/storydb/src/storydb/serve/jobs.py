@@ -81,6 +81,7 @@ class Job:
     state: str = "queued"
     phase: str = ""
     progress: dict[str, Any] = field(default_factory=dict)
+    activity: str = ""
     usage: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] = field(default_factory=list)
     result: dict[str, Any] | None = None
@@ -99,6 +100,15 @@ class Job:
     def terminal(self) -> bool:
         return self.state in TERMINAL_STATES
 
+    def progress_update(self) -> dict[str, Any]:
+        return {
+            "state": self.state,
+            "phase": self.phase,
+            "activity": self.activity,
+            "progress": dict(self.progress),
+            "cancelRequested": self.cancel_requested,
+        }
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -107,9 +117,7 @@ class Job:
             "kind": self.kind,
             "dbPath": self.db_path,
             "args": self.args,
-            "state": self.state,
-            "phase": self.phase,
-            "progress": self.progress,
+            **self.progress_update(),
             "usage": self.usage,
             "warnings": self.warnings,
             "result": self.result,
@@ -118,7 +126,6 @@ class Job:
             "createdAt": self.created_at,
             "startedAt": self.started_at,
             "finishedAt": self.finished_at,
-            "cancelRequested": self.cancel_requested,
             "interrupted": self.interrupted,
             "pid": self.pid,
         }
@@ -136,6 +143,7 @@ class Job:
         job.state = str(raw.get("state", "queued"))
         job.phase = str(raw.get("phase", ""))
         job.progress = dict(raw.get("progress") or {})
+        job.activity = str(raw.get("activity") or "")
         job.usage = raw.get("usage")
         job.warnings = list(raw.get("warnings") or [])
         job.result = raw.get("result")
@@ -159,6 +167,7 @@ class JobManager:
         python: str | None = None,
         worker_module: str = "storydb.serve.worker",
         on_finish: "Callable[[Job], None] | None" = None,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.state_dir = Path(state_dir).expanduser()
         self.dir = self.state_dir / JOBS_DIR
@@ -174,6 +183,7 @@ class JobManager:
         self._env_extra: dict[str, dict[str, str]] = {}
         self._external: dict[str, str] = {}
         self._on_finish = on_finish
+        self._on_progress = on_progress
         self._procs: dict[str, subprocess.Popen] = {}
         self._stopping = False
 
@@ -230,6 +240,11 @@ class JobManager:
         jobs = self._filtered(q=q, state=state)
         start = max(0, int(offset))
         return jobs[start : start + max(0, int(limit))]
+
+    def progress_snapshot(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """Capture the job state and its event sequence under the same lock."""
+        with self._lock:
+            return [job.as_dict() for job in self.list(limit=limit)]
 
     def count(self, *, q: str | None = None, state: str | None = None) -> int:
         return len(self._filtered(q=q, state=state))
@@ -410,10 +425,14 @@ class JobManager:
 
     def _ingest(self, job: Job, payload: dict[str, Any]) -> None:
         kind = payload.get("type")
+        # The process exit and manager finalization determine the terminal state.
+        if kind in {"finished", "cancelled"}:
+            return
         with self._lock:
             if kind == "phase":
-                job.phase = str(payload.get("stage", ""))
+                job.phase = str(payload.get("label") or payload.get("stage", ""))
                 job.progress = {k: payload[k] for k in ("done", "total", "note") if k in payload}
+                job.activity = str(payload.get("note") or job.phase)
             elif kind == "warning":
                 job.warnings.append(payload)
             elif kind == "usage":
@@ -446,6 +465,8 @@ class JobManager:
             else:
                 job.state = "succeeded"
             job.finished_at = _now()
+            if job.state == "succeeded":
+                job.progress = {**job.progress, "percent": 100}
             job.pid = None
             capture = self._history_jobs.pop(job.id, None)
             if capture:
@@ -504,9 +525,19 @@ class JobManager:
             job.seq += 1
             event = {"jobId": job.id, "seq": job.seq, "ts": _now()}
             event.update(payload)
+            update = payload.get("type") in {"queued", "started", "phase", "cancel-requested", "finished", "cancelled"}
+            if update:
+                event.update(job.progress_update())
+                event.setdefault("kind", job.kind)
+                event.setdefault("dbPath", job.db_path)
             line = json.dumps(event, ensure_ascii=False)
             with self.events_path(job.id).open("a", encoding="utf-8") as handle:
                 handle.write(line + "\n")
+            if update and self._on_progress is not None:
+                try:
+                    self._on_progress({**event, "progress": dict(event["progress"])})
+                except Exception:
+                    logger.warning("任务进度回调失败", exc_info=True)
         return event
 
     def read_events(self, job_id: str, *, after_seq: int = 0) -> Iterator[dict[str, Any]]:

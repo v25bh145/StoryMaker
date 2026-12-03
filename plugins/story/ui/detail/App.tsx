@@ -1,9 +1,10 @@
+import { useStoryLocale } from '../locale'
 import type { JSONContent } from '@tiptap/core'
 import type { WindowGroupInfo } from '@storymaker/manifest'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
 import { useDeleteRecord } from '../DeleteRecord'
-import { FIELD_LABELS, NODE_BY_TABLE, nodeLabel } from '../copy'
+import { englishFieldLabel, englishNodeLabel, FIELD_LABELS, NODE_BY_TABLE, nodeLabel } from '../copy'
 import { GraphApp } from '../graph/App'
 import type { GraphPayload } from '../graph/model'
 import { RelatedPanel, relatedChanges, relatedDrafts, type Column, type TableMeta, type RelatedDrafts } from './Related'
@@ -77,6 +78,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
   onEmbeddedDeleted?: () => void
   onEmbeddedSave?: (save: (() => Promise<boolean>) | null) => void
 } = {}): React.ReactElement {
+  const t = useStoryLocale()
   const [state, setState] = useState<DetailState>(embedded ?? {})
   const [tab, setTab] = useState<'fields' | 'related' | 'graph'>('fields')
   const [record, setRecord] = useState<RecordPayload | null>(null)
@@ -423,13 +425,15 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
 
   const label = record?.meta?.label || text(values.name || values.title || values.statement || values.subject || values.alias || values.id)
 
+  const typeLabel = t(nodeLabel(state.type), englishNodeLabel(state.type))
+  const draftTitle = t(`新建${typeLabel}`, `New ${typeLabel}`)
   const filename = state.dbPath?.split(/[\\/]/).pop() || '故事详情'
   useEffect(() => {
     if (embedded) return
     document.title = filename
-    const node = state.draft ? `新建${nodeLabel(state.type)}` : label || nodeLabel(state.type)
+    const node = state.draft ? draftTitle : label || typeLabel
     sdk.setTitle(`${node} · ${filename}${dirty ? ' •' : ''}`)
-  }, [filename, dirty, label, state.draft, state.type, embedded])
+  }, [filename, dirty, label, state.draft, draftTitle, typeLabel, embedded])
   const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null
 
   const removal = useDeleteRecord(state.dbPath, () => {
@@ -442,40 +446,40 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     .map((column) => [column.name, values[column.name]]))
   const summaryBase = state.draft ? undefined : Object.fromEntries(editableColumns
     .map(({ name }) => [name, original[name] ?? null]))
-  const status = saving ? '保存中…' : loading ? '正在读取…' : dirty ? '未保存' : savedAt ? `已保存 ${savedAt}` : state.draft ? '待保存' : '已保存'
+  const status = saving ? t('保存中…', 'Saving…') : loading ? t('正在读取…', 'Loading…') : dirty ? t('未保存', 'Unsaved') : savedAt ? t(`已保存 ${savedAt}`, `Saved ${savedAt}`) : state.draft ? t('待保存', 'Draft') : t('已保存', 'Saved')
 
   return (
     <div className={`detail-app${embedded ? ' embedded-detail' : ''}`}>
       <header className="detail-top">
         <div>
           {!embedded && <p className="detail-file" title={state.dbPath}>{filename}</p>}
-          <h1>{dirty && <span className="dirty-dot" title="未保存" />}{state.draft ? `新建${nodeLabel(state.type)}` : label || '读取中…'}</h1>
-          <p className="detail-path">{center ? nodeLabel(state.type) : state.dbPath}</p>
+          <h1>{dirty && <span className="dirty-dot" title="未保存" />}{state.draft ? draftTitle : label || t('读取中…', 'Loading…')}</h1>
+          <p className="detail-path">{center ? typeLabel : state.dbPath}</p>
         </div>
         <div className="detail-actions">
-          {!embedded && center && <div className="detail-neighbors" role="group" aria-label="遍历同类记录">
+          {!embedded && center && <div className="detail-neighbors" role="group" aria-label={t('遍历同类记录', 'Browse similar records')}>
             <button disabled={record?.neighbors?.previous == null || loading || navigating || saving}
-              onClick={() => void visit(record?.neighbors?.previous)}>上一个</button>
+              onClick={() => void visit(record?.neighbors?.previous)}>{t('上一个', 'Previous')}</button>
             <button disabled={record?.neighbors?.next == null || loading || navigating || saving}
-              onClick={() => void visit(record?.neighbors?.next)}>下一个</button>
+              onClick={() => void visit(record?.neighbors?.next)}>{t('下一个', 'Next')}</button>
           </div>}
-          {!embedded && <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>在全图中查看</button>}
-          {state.draft && state.type === 'beat' && <button onClick={() => void call('story.openGraph', { path: state.dbPath, generation: true }).catch((cause) => setError(messageOf(cause)))}>由提示词生成</button>}
+          {!embedded && <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>{t('在全图中查看', 'View in Graph')}</button>}
+          {state.draft && state.type === 'beat' && <button onClick={() => void call('story.openGraph', { path: state.dbPath, generation: true }).catch((cause) => setError(messageOf(cause)))}>{t('由提示词生成', 'Generate from Prompt')}</button>}
           {!state.draft && state.type && state.id != null && <button className="danger" disabled={!record || loading || saving || jobBusy || oldSchema || removal.busy}
-            onClick={() => void removal.open({ type: state.type!, id: state.id!, label })}>删除…</button>}
-          <button className="primary" onClick={() => void save()} disabled={loading || !table || saving || oldSchema || jobBusy || (!dirty && !state.draft)}>保存</button>
+            onClick={() => void removal.open({ type: state.type!, id: state.id!, label })}>{t('删除…', 'Delete…')}</button>}
+          <button className="primary" onClick={() => void save()} disabled={loading || !table || saving || oldSchema || jobBusy || (!dirty && !state.draft)}>{t('保存', 'Save')}</button>
         </div>
       </header>
 
       {removal.dialog}
-      {error && <div className="banner error">{error}{conflict && <><button onClick={() => { setConflict(false); void load(state) }}>重新加载</button><button onClick={() => void overwrite()}>覆盖我的修改</button></>}</div>}
-      {jobBusy && <div className="banner warn">这个库上有后台作业正在写入，保存已暂时禁用；作业结束后刷新即可。</div>}
-      {oldSchema && <div className="banner warn">请在故事设置中升级此数据库后编辑。</div>}
+      {error && <div className="banner error">{error}{conflict && <><button onClick={() => { setConflict(false); void load(state) }}>{t('重新加载', 'Reload')}</button><button onClick={() => void overwrite()}>{t('覆盖我的修改', 'Overwrite My Changes')}</button></>}</div>}
+      {jobBusy && <div className="banner warn">{t('这个库上有后台作业正在写入，保存已暂时禁用；作业结束后刷新即可。', 'A background task is writing to this library. Refresh after it finishes to edit.')}</div>}
+      {oldSchema && <div className="banner warn">{t('请在故事设置中升级此数据库后编辑。', 'Update this library in Story Settings before editing.')}</div>}
 
-      {center && <nav className="detail-tabs" aria-label="节点详情">
-        <button aria-current={tab === 'fields' ? 'page' : undefined} onClick={() => setTab('fields')}>记录</button>
-        <button aria-current={tab === 'related' ? 'page' : undefined} onClick={() => setTab('related')}>关联记录</button>
-        <button aria-current={tab === 'graph' ? 'page' : undefined} onClick={() => setTab('graph')}>关联图谱</button>
+      {center && <nav className="detail-tabs" aria-label={t('节点详情', 'Record details')}>
+        <button aria-current={tab === 'fields' ? 'page' : undefined} onClick={() => setTab('fields')}>{t('记录', 'Record')}</button>
+        <button aria-current={tab === 'related' ? 'page' : undefined} onClick={() => setTab('related')}>{t('关联记录', 'Related Records')}</button>
+        <button aria-current={tab === 'graph' ? 'page' : undefined} onClick={() => setTab('graph')}>{t('关联图谱', 'Related Graph')}</button>
       </nav>}
       {tab === 'graph' && center && state.dbPath && <DetailGraph dbPath={state.dbPath} center={center} />}
       {table && state.id != null && <div className="detail-related-host" data-history-edit hidden={tab !== 'related'}>
@@ -493,25 +497,25 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
         }} />
       </div>}
       <main className="detail-body" hidden={tab !== 'fields'}>
-        {loading ? <p className="muted">正在读取…</p> : (
+        {loading ? <p className="muted">{t('正在读取…', 'Loading…')}</p> : (
           <>
             <section className="detail-card">
-              <h2>基本信息</h2>
+              <h2>{t('基本信息', 'Basic Information')}</h2>
               <div className="field-grid" data-history-edit>
                 {state.type === 'beat' && <label className="field"><span>{state.draft ? '插入位置' : '顺序'}</span>
-                  {state.draft ? <select aria-label="插入位置" value={insertion}
+                  {state.draft ? <select aria-label={t('插入位置', 'Insert position')} value={insertion}
                     onChange={(event) => editDraft('调整拍顺序', { beatPosition: event.target.value })}>
-                    <option value="">请选择</option>
-                    <option value="end">放在末尾</option>
-                    {state.position?.afterId && <option value="after">在所选拍之后</option>}
+                    <option value="">{t('请选择', 'Choose a position')}</option>
+                    <option value="end">{t('放在末尾', 'At the end')}</option>
+                    {state.position?.afterId && <option value="after">{t('在所选拍之后', 'After the selected beat')}</option>}
                     {nodes.filter((node) => node.type === 'beat').sort((a, b) => Number(a.attrs?.ordinal) - Number(b.attrs?.ordinal))
                       .map((node) => <option key={node.id} value={node.id.split(':')[1]}>在「{node.label}」之前</option>)}
                   </select> : <output>第 {text(values.ordinal)} 拍</output>}
                 </label>}
                 {editableColumns.filter((column) => state.type !== 'beat' || column.name !== 'ordinal').map((column) => (
                   state.type === 'beat' && column.name === 'summary'
-                    ? <SummaryInput key={`${state.dbPath}:${state.id ?? 'new'}`} label="摘要" value={text(values.summary)} nodes={nodes}
-                      placeholder="输入摘要，键入 / 引用故事节点"
+                    ? <SummaryInput key={`${state.dbPath}:${state.id ?? 'new'}`} label={t('摘要', 'Summary')} value={text(values.summary)} nodes={nodes}
+                      placeholder={t('输入摘要，键入 / 引用故事节点', 'Enter a summary. Type / to reference story records.')}
                       document={summaryDocument ?? null}
                       onChange={(summary, references, document) => editDraft('编辑摘要', {
                         values: { ...draftRef.current.values, summary }, references, document,
@@ -592,7 +596,8 @@ function Field({
   friendly?: boolean
   onChange: (value: unknown) => void
 }) {
-  const label = FIELD_LABELS[column.name] ?? (friendly ? '补充信息' : column.name)
+  const t = useStoryLocale()
+  const label = t(FIELD_LABELS[column.name] ?? (friendly ? '补充信息' : column.name), englishFieldLabel(column.name))
   const common = { value: value == null ? '' : String(value) }
   if (column.foreignKey) {
     return (
@@ -608,10 +613,10 @@ function Field({
             const label = (options ?? []).find((option) => Number(option.value) === id)?.label ?? String(value)
             return (
               <>
-                <button type="button" className="ref-link" title="打开详情" onClick={() => void sdk.request('plugin:story', 'story.openDetail', { path: dbPath, type, id }).catch(() => undefined)}>详情</button>
-                <button type="button" className="ref-link" title="在图谱中查看" onClick={() => void sdk.request('plugin:story', 'story.openGraph', { path: dbPath, focus: { type, id } }).catch(() => undefined)}>图谱</button>
-                <button type="button" className="ref-link" title="复制名称和 ID" onClick={() => void navigator.clipboard.writeText(`${label} (${type}:${id})`).catch(() => undefined)}>复制</button>
-                <button type="button" className="ref-link" title="清除引用" onClick={() => onChange(column.name === 'reader_reveal_beat_id' ? -1 : null)}>清除</button>
+                <button type="button" className="ref-link" title={t('打开详情', 'Open Details')} onClick={() => void sdk.request('plugin:story', 'story.openDetail', { path: dbPath, type, id }).catch(() => undefined)}>{t('详情', 'Details')}</button>
+                <button type="button" className="ref-link" title={t('在图谱中查看', 'View in Graph')} onClick={() => void sdk.request('plugin:story', 'story.openGraph', { path: dbPath, focus: { type, id } }).catch(() => undefined)}>{t('图谱', 'Graph')}</button>
+                <button type="button" className="ref-link" title={t('复制名称和 ID', 'Copy Name and ID')} onClick={() => void navigator.clipboard.writeText(`${label} (${type}:${id})`).catch(() => undefined)}>{t('复制', 'Copy')}</button>
+                <button type="button" className="ref-link" title={t('清除引用', 'Clear Reference')} onClick={() => onChange(column.name === 'reader_reveal_beat_id' ? -1 : null)}>{t('清除', 'Clear')}</button>
               </>
             )
           })()}
@@ -624,8 +629,8 @@ function Field({
       <label className="field" data-field={column.name}>
         <span>{label}{column.notNull && <b>*</b>}</span>
         <select {...common} onChange={(event) => onChange(column.enum?.find((option) => String(option) === event.target.value) ?? null)}>
-          <option value="">请选择</option>
-          {column.enum.map((option) => <option key={option} value={option}>{friendly ? DISPLAY_VALUES[String(option)] ?? option : option}</option>)}
+          <option value="">{t('请选择', 'Select an option')}</option>
+          {column.enum.map((option) => <option key={option} value={option}>{friendly ? t(String(DISPLAY_VALUES[String(option)] ?? option), String(option)) : option}</option>)}
         </select>
       </label>
     )
@@ -635,9 +640,9 @@ function Field({
       <label className="field" data-field={column.name}>
         <span>{label}</span>
         <select value={value == null ? '' : String(value)} onChange={(event) => onChange(event.target.value === '' ? null : Number(event.target.value))}>
-          <option value="">（空）</option>
-          <option value="1">是</option>
-          <option value="0">否</option>
+          <option value="">{t('（空）', '(Empty)')}</option>
+          <option value="1">{t('是', 'Yes')}</option>
+          <option value="0">{t('否', 'No')}</option>
         </select>
       </label>
     )

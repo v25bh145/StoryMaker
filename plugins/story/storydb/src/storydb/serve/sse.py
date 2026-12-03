@@ -58,7 +58,7 @@ async def _summary_stream(request: Request, jobs) -> Any:
 
     快照让晚开的窗口也能看到已在跑的作业；之后只推增量，不重复历史。
     """
-    snapshot = [job.as_dict() for job in jobs.list(limit=50)] if jobs is not None else []
+    snapshot = jobs.progress_snapshot() if jobs is not None else []
     yield sse_frame({"type": "snapshot", "jobs": snapshot}, event="snapshot")
     # 快照里已经带了这些作业的当前状态，从它们各自的 seq 之后开始推增量；
     # 之后才出现的作业必须从 0 开始，否则会错过 queued/started，UI 永远停在「排队中」。

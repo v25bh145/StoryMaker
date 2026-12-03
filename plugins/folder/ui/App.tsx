@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
 import { bridge, USER_INTERACTION_TIMEOUT_MS } from '@storymaker/plugin-sdk'
 import { resolveTreeDropTarget } from '@storymaker/plugin-sdk'
@@ -62,6 +62,8 @@ function normalizeState(raw: unknown): PersistedState {
 }
 
 export function App(): ReactElement {
+  const locale = useSyncExternalStore(sdk.onLocaleChanged, sdk.getLocale)
+  const t = (zh: string, en: string) => locale === 'en' ? en : zh
   const [ready, setReady] = useState(false)
   const [fatal, setFatal] = useState<string | null>(null)
   const [roots, setRoots] = useState<string[]>([])
@@ -599,11 +601,11 @@ export function App(): ReactElement {
     const entries = children[dir]
     if (!entries) {
       return loading[dir]
-        ? [<div key={`${dir}:loading`} className="tree-hint" style={{ paddingLeft: depth * 14 + 26 }}>读取中…</div>]
+        ? [<div key={`${dir}:loading`} className="tree-hint" style={{ paddingLeft: depth * 14 + 26 }}>{t('读取中…', 'Loading…')}</div>]
         : []
     }
     if (entries.length === 0) {
-      return [<div key={`${dir}:empty`} className="tree-hint" style={{ paddingLeft: depth * 14 + 26 }}>空文件夹</div>]
+      return [<div key={`${dir}:empty`} className="tree-hint" style={{ paddingLeft: depth * 14 + 26 }}>{t('空文件夹', 'Empty folder')}</div>]
     }
     return entries.flatMap((entry) => {
       const isDir = entry.kind === 'directory'
@@ -656,7 +658,7 @@ export function App(): ReactElement {
           ) : (
             <span className="entry-name">{entry.name}</span>
           )}
-          {entry.storyDb ? <span className="entry-tag story">故事库</span> : entry.kind === 'file' && entry.text === false ? <span className="entry-tag">二进制</span> : null}
+          {entry.storyDb ? <span className="entry-tag story">{t('故事库', 'Story library')}</span> : entry.kind === 'file' && entry.text === false ? <span className="entry-tag">{t('二进制', 'Binary')}</span> : null}
         </div>
       )
       return isOpen ? [row, ...renderEntries(entry.path, depth + 1)] : [row]
@@ -670,7 +672,7 @@ export function App(): ReactElement {
               style={{ paddingLeft: depth * 14 + 26 }}
               onClick={() => void load(dir, true)}
             >
-              加载更多…
+              {t('加载更多…', 'Load More…')}
             </button>,
           ]
         : [],
@@ -684,10 +686,10 @@ export function App(): ReactElement {
   return (
     <div className="folder-app">
       <header className="toolbar">
-        <button type="button" className="tool-button primary" onClick={() => void addRoots()} title="添加文件夹">
-          ＋ 添加
+        <button type="button" className="tool-button primary" onClick={() => void addRoots()} title={t('添加文件夹', 'Add Folder')}>
+          {t('＋ 添加', '+ Add')}
         </button>
-        <button type="button" className="tool-button" onClick={() => reloadLoaded()} title="刷新">
+        <button type="button" className="tool-button" onClick={() => reloadLoaded()} title={t('刷新', 'Refresh')}>
           ⟳
         </button>
         <button
@@ -697,12 +699,12 @@ export function App(): ReactElement {
             setShowHidden((value) => !value)
             window.setTimeout(() => reloadLoaded(), 0)
           }}
-          title={showHidden ? '隐藏隐藏文件' : '显示隐藏文件'}
+          title={showHidden ? t('隐藏隐藏文件', 'Hide Hidden Files') : t('显示隐藏文件', 'Show Hidden Files')}
         >
           👁
         </button>
         <span className="toolbar-spacer" />
-        <span className="toolbar-count">{roots.length} 个位置</span>
+        <span className="toolbar-count">{t(`${roots.length} 个位置`, `${roots.length} locations`)}</span>
       </header>
 
       <div
@@ -714,10 +716,10 @@ export function App(): ReactElement {
         {roots.length === 0 ? (
           <div className="empty">
             <div className="empty-mark">📂</div>
-            <div className="empty-title">还没有添加文件夹</div>
-            <div className="empty-hint">添加一个文件夹，从树中浏览并打开文本文件。</div>
+            <div className="empty-title">{t('还没有添加文件夹', 'No folders added')}</div>
+            <div className="empty-hint">{t('添加一个文件夹，从树中浏览并打开文本文件。', 'Add a folder to browse and open your files.')}</div>
             <button type="button" className="tool-button primary" onClick={() => void addRoots()}>
-              添加文件夹…
+              {t('添加文件夹…', 'Add Folder…')}
             </button>
           </div>
         ) : (
@@ -747,7 +749,7 @@ export function App(): ReactElement {
                   <button
                     type="button"
                     className="row-close"
-                    title="移除这个位置"
+                    title={t('移除这个位置', 'Remove This Location')}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       event.stopPropagation()
@@ -766,9 +768,9 @@ export function App(): ReactElement {
 
       <footer className="statusbar">
         <span className="status-path" title={selected ?? ''}>
-          {selected ? selected.replace(/^.*?\/(?=[^/]+\/[^/]+$)/, '…/') : '未选择'}
+          {selected ? selected.replace(/^.*?\/(?=[^/]+\/[^/]+$)/, '…/') : t('未选择', 'Nothing selected')}
         </span>
-        <span className="status-hint">右键查看更多操作</span>
+        <span className="status-hint">{t('右键查看更多操作', 'Right-click for more actions')}</span>
       </footer>
 
       {toast ? <div className="toast">{toast}</div> : null}

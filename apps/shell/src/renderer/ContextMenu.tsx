@@ -8,9 +8,11 @@ import {
   type ReactElement,
 } from 'react'
 import { useStore } from 'zustand'
+import { menuLabel } from './menu'
 import { shellRuntime, shellStore, type MenuItemView } from './shell'
 
 export function ContextMenu(): ReactElement | null {
+  const locale = useStore(shellStore, (state) => state.locale)
   const menu = useStore(shellStore, (state) => state.contextMenu)
   const ref = useRef<HTMLDivElement>(null)
   const [placement, setPlacement] = useState<{ x: number; y: number } | null>(null)
@@ -30,7 +32,7 @@ export function ContextMenu(): ReactElement | null {
       x: Math.max(4, Math.min(menu.x, window.innerWidth - rect.width - 4)),
       y: Math.max(4, Math.min(menu.y, window.innerHeight - rect.height - 4)),
     })
-  }, [menu])
+  }, [menu, locale])
 
   useEffect(() => {
     if (!menu) return
@@ -117,7 +119,7 @@ export function ContextMenu(): ReactElement | null {
                 void shellRuntime.dispatchCommand(entry.command, menu.args)
               }}
             >
-              <span>{entry.label}</span>
+              <span>{menuLabel(entry.label, locale)}</span>
               {entry.accelerator ? <span className="context-accelerator">{entry.accelerator}</span> : null}
             </button>
           )

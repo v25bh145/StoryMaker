@@ -34,6 +34,46 @@ function normalizeSettings(raw) {
   }
 }
 
+function customEndpoint(baseUrl) {
+  let endpoint
+  try { endpoint = new URL(baseUrl) } catch { throw Object.assign(new Error('模型 API 地址格式无效'), { code: 'E_INVALID' }) }
+  if (!['http:', 'https:'].includes(endpoint.protocol) || !endpoint.hostname || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+    throw Object.assign(new Error('请填写不含认证信息、查询参数和片段的 HTTP(S) API 地址'), { code: 'E_INVALID' })
+  }
+  return endpoint
+}
+
+async function fetchModels(settings, { kind, baseUrl, key, clearKey } = {}) {
+  if (!Object.hasOwn(MODELS, kind)) {
+    throw Object.assign(new Error('请选择文本或视觉模型'), { code: 'E_INVALID' })
+  }
+  const address = asString(baseUrl).replace(/\/+$/, '')
+  const endpoint = customEndpoint(address)
+  endpoint.pathname = endpoint.pathname.replace(/\/+$/, '') + '/models'
+  const saved = normalizeSettings(settings)[kind]
+  const token = clearKey ? '' : asString(key) || (!saved.provider && saved.baseUrl.replace(/\/+$/, '') === address ? saved.key : '')
+  let response
+  try {
+    response = await fetch(endpoint, {
+      headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      redirect: 'error',
+      signal: AbortSignal.timeout(12_000),
+    })
+  } catch {
+    throw Object.assign(new Error('无法连接模型列表，请检查 API 地址和网络'), { code: 'E_MODELS' })
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    const message = [401, 403].includes(response.status) ? '无法获取模型，请检查 API 密钥' : `无法获取模型（HTTP ${response.status}）`
+    throw Object.assign(new Error(message), { code: 'E_MODELS' })
+  }
+  const payload = await response.json().catch(() => null)
+  if (!Array.isArray(payload?.data)) {
+    throw Object.assign(new Error('API 未返回可读取的模型列表'), { code: 'E_MODELS' })
+  }
+  return { models: [...new Set(payload.data.map((entry) => asString(entry?.id)).filter(Boolean))].sort() }
+}
+
 function mergeSettings(current, patch) {
   const base = normalizeSettings(current)
   if (!patch || typeof patch !== 'object') return base
@@ -58,13 +98,7 @@ function mergeSettings(current, patch) {
     if (model.provider === 'custom' && !baseUrl) {
       throw Object.assign(new Error('请填写自定义 API 地址'), { code: 'E_INVALID' })
     }
-    if (baseUrl) {
-      let endpoint
-      try { endpoint = new URL(baseUrl) } catch { throw Object.assign(new Error('模型 API 地址格式无效'), { code: 'E_INVALID' }) }
-      if (!['http:', 'https:'].includes(endpoint.protocol) || !endpoint.hostname || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
-        throw Object.assign(new Error('请填写不含认证信息、查询参数和片段的 HTTP(S) API 地址'), { code: 'E_INVALID' })
-      }
-    }
+    if (baseUrl) customEndpoint(baseUrl)
     next[kind] = {
       baseUrl,
       model: asString(model.model ?? initial.model),
@@ -120,4 +154,4 @@ function redact(text, settings) {
   return output
 }
 
-module.exports = { DEFAULT_MAX_WORKERS, normalizeSettings, mergeSettings, buildEnv, jobModels, describe, publicView, redact, providerChoices }
+module.exports = { DEFAULT_MAX_WORKERS, normalizeSettings, mergeSettings, buildEnv, jobModels, describe, publicView, redact, providerChoices, fetchModels }

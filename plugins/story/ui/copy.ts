@@ -17,6 +17,22 @@ export const NODE_LABELS: Record<string, string> = {
   draft: '草稿',
 }
 
+const ENGLISH_NODES: Record<string, string> = {
+  entity: 'Entity', beat: 'Beat', relation: 'Relationship', alias: 'Alias',
+  fact: 'Fact', knowledge: 'Knowledge', state_change: 'State Change',
+  timeline: 'Timeline', plotline: 'Plotline', theme: 'Theme', world_rule: 'World Rule',
+  foreshadow: 'Foreshadowing', shot: 'Shot', scene: 'Scene', episode: 'Chapter', draft: 'Draft',
+}
+
+export function englishNodeLabel(type: string | undefined | null): string {
+  return (type && Object.hasOwn(ENGLISH_NODES, type) && ENGLISH_NODES[type]) || type || 'Record'
+}
+
+export function englishFieldLabel(field: string): string {
+  const label = field.replace(/_id$/, '').replaceAll('_', ' ')
+  return label.charAt(0).toUpperCase() + label.slice(1)
+}
+
 export const NODE_TYPES = Object.keys(NODE_LABELS)
 
 export function nodeLabel(type: string | undefined | null): string {

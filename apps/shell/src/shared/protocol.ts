@@ -1,4 +1,5 @@
 import type {
+  AppLocale,
   BootstrapPayload,
   DialogConfirmOptions,
   Envelope,
@@ -11,6 +12,7 @@ import type {
 /** renderer ↔ host 的 IPC 通道。 */
 export const CHANNELS = {
   bootstrap: 'host:bootstrap',
+  localeSet: 'host:settings:locale:set',
   themeGet: 'host:settings:theme:get',
   themeSet: 'host:settings:theme:set',
   workspaceSave: 'host:workspace:save',
@@ -95,6 +97,7 @@ export interface QuitResponse {
 
 export interface HostApi {
   bootstrap(): Promise<BootstrapResult>
+  setLocale(locale: AppLocale): Promise<AppLocale>
   getTheme(): Promise<ThemeSource>
   setTheme(theme: ThemeSource): Promise<ThemeSource>
   saveWorkspace(snapshot: WorkspaceSnapshot): Promise<{ ok: boolean; error?: string }>

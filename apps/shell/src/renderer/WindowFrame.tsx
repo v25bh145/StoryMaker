@@ -3,6 +3,7 @@ import { useStore } from 'zustand'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import { sharesEdge, touchingEdges, type ResizeHandle } from '@storymaker/framework'
 import type { Rect } from '@storymaker/manifest'
+import { menuLabel } from './menu'
 import { shellRuntime, shellStore, TITLEBAR_HEIGHT, type GroupView, type TabView } from './shell'
 
 const HANDLES: ResizeHandle[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
@@ -26,7 +27,7 @@ function resizeRect(origin: Rect, handle: ResizeHandle, dx: number, dy: number):
  * 一个标签的 iframe。非活跃标签用 hidden 关掉而不是卸载：
  * 卸载会让插件重新加载、丢掉界面状态，切回来还得重新握手。
  */
-function TabFrame({ tab, active }: { tab: TabView; active: boolean }): ReactElement {
+function TabFrame({ tab, active, selected = active }: { tab: TabView; active: boolean; selected?: boolean }): ReactElement {
   const frameRef = useRef<HTMLIFrameElement>(null)
 
   useEffect(() => {
@@ -42,7 +43,9 @@ function TabFrame({ tab, active }: { tab: TabView; active: boolean }): ReactElem
       ref={frameRef}
       className="window-frame"
       data-tab-id={tab.id}
+      data-active-tab={selected ? 'true' : undefined}
       hidden={!active}
+      style={shellRuntime.isSettingsPage(tab.typeId) ? { height: tab.contentHeight ?? 160 } : undefined}
       title={tab.title}
       src={tab.url}
       sandbox="allow-scripts allow-same-origin allow-forms"
@@ -53,6 +56,9 @@ function TabFrame({ tab, active }: { tab: TabView; active: boolean }): ReactElem
 
 export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[] }): ReactElement {
   const focused = useStore(shellStore, (state) => state.focusedId === group.id)
+  const locale = useStore(shellStore, (state) => state.locale)
+  const settingsSection = useStore(shellStore, (state) => state.settingsSection)
+  const t = (zh: string, en: string) => locale === 'en' ? en : zh
   const desktop = useStore(shellStore, (state) => state.desktop)
   const allGroups = useStore(shellStore, (state) => state.groups)
   const mergeTarget = useStore(shellStore, (state) => state.drag?.merge ?? null)
@@ -65,6 +71,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
   const isDropTarget = mergeTarget?.groupId === group.id || dropGroupId === group.id
   // 只有「拖标签到这里」才有插入位；拖文件过来时 mergeTarget 是空的。
   const mergeIndex = mergeTarget && mergeTarget.groupId === group.id ? mergeTarget.index : null
+  const settingsPanels = useRef<HTMLDivElement>(null)
   const stripRef = useRef<HTMLDivElement>(null)
   // 双击自己判：标题栏一按下就会盖一层 drag-overlay，第二次点击常常落在遮罩上，
   // 浏览器派发的 dblclick 到不了 React 的 onDoubleClick。
@@ -76,7 +83,17 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
     return <section className="window" data-window-id={group.id} hidden />
   }
   // 投放目标即使只有一个标签也要把标签条亮出来，插入线才有地方画。
-  const showStrip = tabs.length > 1 || isDropTarget
+  const settingsRoot = tabs.find((tab) => tab.typeId === 'settings')
+  const settingsActive = Boolean(settingsRoot && shellRuntime.isSettingsPage(active.typeId))
+  const stripTabs = tabs.filter((tab) => tab === settingsRoot || !shellRuntime.isSettingsPage(tab.typeId))
+  const showStrip = stripTabs.length > 1 || isDropTarget
+  const panels = tabs.filter((tab) => shellRuntime.isSettingsPage(tab.typeId))
+    .sort((a, b) => Number(b === settingsRoot) - Number(a === settingsRoot) ||
+      shellRuntime.settingsPanel(a.typeId).order - shellRuntime.settingsPanel(b.typeId).order)
+  const displayTitle = (tab: TabView) => {
+    const type = shellRuntime.registry.windowTypes.find((entry) => entry.id === tab.typeId)
+    return tab.title === type?.title ? menuLabel(tab.title, locale) : tab.title
+  }
   const maximized = group.displayState === 'maximized'
   const dirty = active.context['focus.dirty'] === true
   // 插件报过「引用的文件不在了」：标题加后缀并划掉，但窗口不动——文件可能只是
@@ -137,6 +154,10 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
       point: { x: event.clientX, y: event.clientY },
     })
   }
+
+  useLayoutEffect(() => {
+    if (settingsPanels.current) settingsPanels.current.scrollTop = 0
+  }, [settingsSection])
 
   useLayoutEffect(() => {
     const strip = stripRef.current
@@ -298,8 +319,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
               .join(' ')}
             title={missing ? `${active.title}（文件已不在原处）` : undefined}
           >
-            {shellRuntime.isSettingsPage(active.typeId) ? '设置' : active.title}
-            {missing ? ' (已删除)' : ''}
+            {settingsActive ? t('设置', 'Settings') : displayTitle(active)}
+            {missing ? t(' (已删除)', ' (Deleted)') : ''}
             {dirty ? ' •' : ''}
           </span>
         </div>
@@ -307,8 +328,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           <button
             type="button"
             className="window-control"
-            title={maximized ? '还原' : '最大化'}
-            aria-label={maximized ? '还原' : '最大化'}
+            title={maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')}
+            aria-label={maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation()
@@ -320,8 +341,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           <button
             type="button"
             className="window-control window-close"
-            title="关闭"
-            aria-label="关闭"
+            title={t('关闭', 'Close')}
+            aria-label={t('关闭', 'Close')}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation()
@@ -336,7 +357,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         <div
           className="window-tabs"
           role="tablist"
-          aria-label="窗口标签"
+          aria-label={t('窗口标签', 'Window tabs')}
           ref={stripRef}
           onPointerDown={(event) => {
             // 标签条空白处也是「栏」：双击按三档规则铺开，双击标签本身不算。
@@ -344,8 +365,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
             if (isDoublePress(event)) shellRuntime.zoomWindow(group.id, event.clientX, event.clientY)
           }}
         >
-          {tabs.map((tab) => {
-            const isActive = tab.id === active.id
+          {stripTabs.map((tab) => {
+            const isActive = tab.id === active.id || (tab === settingsRoot && settingsActive)
             const tabDirty = tab.context['focus.dirty'] === true
             const tabMissing = tab.context['file.missing'] === true
             return (
@@ -362,8 +383,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                   .filter(Boolean)
                   .join(' ')}
                 data-tab-id={tab.id}
-                title={tab.title}
-                onPointerDown={startTabDrag(tab.id)}
+                title={displayTitle(tab)}
+                onPointerDown={tab === settingsRoot ? undefined : startTabDrag(tab.id)}
                 onClick={() => shellRuntime.activateTab(tab.id)}
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter' && event.key !== ' ') return
@@ -379,16 +400,16 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                 <span
                   className={tabMissing ? 'window-tab-title window-tab-missing' : 'window-tab-title'}
                 >
-                  {tab.title}
-                  {tabMissing ? ' (已删除)' : ''}
+                  {tab === settingsRoot ? t('设置', 'Settings') : displayTitle(tab)}
+                  {tabMissing ? t(' (已删除)', ' (Deleted)') : ''}
                 </span>
                 {tabDirty ? <span className="window-tab-dirty">•</span> : null}
-                {tabs.length > 1 ? (
+                {stripTabs.length > 1 && tab !== settingsRoot ? (
                   <button
                     type="button"
                     className="window-tab-close"
-                    title="关闭标签"
-                    aria-label={`关闭 ${tab.title}`}
+                    title={t('关闭标签', 'Close Tab')}
+                    aria-label={t(`关闭 ${tab.title}`, `Close ${displayTitle(tab)}`)}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       event.stopPropagation()
@@ -407,9 +428,22 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
         </div>
       ) : null}
       <div className="window-body">
-        {tabs.map((tab) => (
+        {tabs.filter((tab) => !settingsRoot || !shellRuntime.isSettingsPage(tab.typeId)).map((tab) => (
           <TabFrame key={tab.id} tab={tab} active={tab.id === active.id} />
         ))}
+        {settingsRoot && <div className="settings-layout" hidden={!settingsActive}>
+          <nav className="settings-sidebar" aria-label={t('设置分类', 'Settings sections')}>
+            <button aria-current={settingsSection === 'system' ? 'page' : undefined}
+              onClick={() => shellRuntime.selectSettingsSection('system', settingsRoot.id)}>{t('系统', 'System')}</button>
+            <button aria-current={settingsSection === 'appearance' ? 'page' : undefined}
+              onClick={() => shellRuntime.selectSettingsSection('appearance', settingsRoot.id)}>{t('外观', 'Appearance')}</button>
+          </nav>
+          <div className="settings-panels" ref={settingsPanels}>
+            {panels.map((tab) => (
+              <TabFrame key={tab.id} tab={tab} selected={tab.id === active.id} active={tab === settingsRoot || shellRuntime.settingsPanel(tab.typeId).section === settingsSection} />
+            ))}
+          </div>
+        </div>}
       </div>
       {active.resizable && !maximized
         ? HANDLES.map((handle) => (

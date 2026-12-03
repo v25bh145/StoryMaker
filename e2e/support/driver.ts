@@ -79,7 +79,7 @@ function launchEnv(userDataDir: string, extra: Record<string, string> = {}): Rec
     if (key === 'ELECTRON_RUN_AS_NODE') continue
     env[key] = value
   }
-  return { ...env, STORYMAKER_TEST: '1', STORYMAKER_USER_DATA: userDataDir, ...extra }
+  return { ...env, STORYMAKER_TEST: '1', STORYMAKER_TEST_LOCALE: 'zh-CN', STORYMAKER_USER_DATA: userDataDir, ...extra }
 }
 
 export interface LaunchOptions {
@@ -390,7 +390,7 @@ export class StoryMakerApp {
 
   /** 进到某个组的活跃标签 iframe 里找元素（`plugin://` 的跨 origin 帧）。 */
   frame(id: string): FrameLocator {
-    return this.page.frameLocator(`[data-window-id="${id}"] iframe:not([hidden])`)
+    return this.page.frameLocator(`[data-window-id="${id}"] iframe[data-active-tab="true"]`)
   }
 
   /**

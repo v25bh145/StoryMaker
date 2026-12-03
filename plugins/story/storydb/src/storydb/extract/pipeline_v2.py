@@ -126,6 +126,19 @@ def _dedupe(items: Iterable[Any], key) -> list[Any]:
     return result
 
 
+_STAGE_LABELS = {
+    "R1 parse": "从原文提取人物与情节",
+    "R1b coalesce short beats": "合并零散情节",
+    "R2a merge beats": "去除重复情节",
+    "R2b merge entities": "合并重复人物、地点和物品",
+    "R2c dedupe entities by name": "核对人物、地点和物品的名称",
+    "R3 resolve locations": "核对情节发生的地点",
+    "R5 global passes": "梳理时间线、关系与伏笔",
+    "R6.1 chapters": "整理章节",
+    "R6.2 scenes": "整理场景",
+}
+
+
 @dataclass
 class Extraction:
     source: SourceBook
@@ -165,7 +178,7 @@ class ExtractionPipeline:
     def _stage(self, name: str, fn):
         started = time.monotonic()
         logger.info("STAGE %s start", name)
-        observe.emit_phase(name)
+        observe.emit_phase(name, label=_STAGE_LABELS[name])
         previous = self._active_stage
         self._active_stage = name
         try:
@@ -263,7 +276,7 @@ class ExtractionPipeline:
     def _map_calls(self, work, jobs, stage):
         return parallel_map(
             work, jobs, workers=self.options.max_workers,
-            progress=(lambda done, total: observe.emit_phase(stage, done=done, total=total))
+            progress=(lambda done, total: observe.emit_phase(stage, done=done, total=total, label=_STAGE_LABELS.get(stage)))
             if len(jobs) > 1 else None,
         )
 

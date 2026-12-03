@@ -88,3 +88,5 @@ pre { margin: 7px 0 0; padding: 9px 10px; border-radius: 7px; background: light-
 .task-outputs h3 { font-size: 13px; margin: 14px 0 4px; }
 .task-outputs ul { list-style: none; padding: 0; margin: 0; }
 .task-outputs li { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 6px; overflow-wrap: anywhere; }
+
+html[data-settings-panel] { background: light-dark(#f4f6f8, #181e28); }

@@ -199,6 +199,22 @@ class ServeJobsTest(unittest.TestCase):
             server.wait_state(job_id, {"succeeded"}, timeout=2.0)
 
     # ---------------------------------------------------------------- 1b
+    def test_progress_callback_reports_state_activity_and_steps(self) -> None:
+        updates: list[dict] = []
+        manager = JobManager(self.state_dir, on_progress=updates.append)
+        with _Server(self._app(manager=manager)) as server:
+            _, payload = server.submit(self.db, {"steps": 3})
+            job_id = payload["job"]["id"]
+            server.wait_state(job_id, {"succeeded"})
+        self.assertEqual(updates[0]["state"], "queued")
+        self.assertTrue(all(update["jobId"] == job_id for update in updates))
+        step = next(update for update in updates if update["progress"].get("done") == 2)
+        self.assertEqual(step["state"], "running")
+        self.assertEqual(step["activity"], "fake")
+        self.assertEqual(step["progress"]["total"], 3)
+        self.assertEqual(updates[-1]["state"], "succeeded")
+        self.assertEqual(updates[-1]["progress"]["percent"], 100)
+
     def test_all_jobs_stream_pushes_live_events_without_job_id(self) -> None:
         """UI 只开一条连接：不带 jobId 也要能拿到后提交作业的 started/phase/call。"""
         with _Server(self._app()) as server:

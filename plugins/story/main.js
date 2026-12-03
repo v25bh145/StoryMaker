@@ -33,6 +33,7 @@ const {
   publicView,
   providerChoices,
   redact,
+  fetchModels,
 } = require('./lib/settings')
 
 const SETTINGS_KEY = 'settings'
@@ -120,6 +121,7 @@ module.exports = {
     let healthCache = null
     let service = null
     let stream = null
+    let streamRetry = null
     const handledJobs = new Set()
     const handledHistoryJobs = new Map()
     const projectHistory = new Map()
@@ -178,14 +180,20 @@ module.exports = {
     // ---------------------------------------------------------------- 事件流
 
     function stopStream() {
-      if (stream) {
-        try {
-          stream.destroy()
-        } catch {
-          // 已经断了。
-        }
-        stream = null
-      }
+      clearTimeout(streamRetry)
+      streamRetry = null
+      const current = stream
+      stream = null
+      current?.destroy()
+    }
+
+    function reconnectStream(request) {
+      if (disposed || stream !== request || !service?.client) return
+      stream = null
+      streamRetry = setTimeout(() => {
+        streamRetry = null
+        if (!disposed && service?.client) startStream(service.client)
+      }, SSE_RECONNECT_MS)
     }
 
     function windowIds() {
@@ -325,17 +333,13 @@ module.exports = {
               scheduleFlush()
             }
           })
-          response.on('end', () => {
-            if (!disposed && service && service.client) {
-              setTimeout(() => {
-                if (!disposed && service && service.client) startStream(service.client)
-              }, SSE_RECONNECT_MS)
-            }
-          })
+          response.on('close', () => reconnectStream(request))
         },
       )
       request.on('error', (error) => {
+        if (stream !== request) return
         log(`事件流断开：${safe(error && error.message)}`)
+        reconnectStream(request)
       })
       stream = request
     }
@@ -491,6 +495,7 @@ module.exports = {
       return statusPayload()
     })
 
+    handle('story.settings.models', (payload) => fetchModels(settings, payload))
     handle('story.settings.get', async () => statusPayload())
 
     handle('story.settings.set', async (payload) => {

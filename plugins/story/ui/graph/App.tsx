@@ -1,8 +1,9 @@
+import { useStoryLocale } from '../locale'
 import { NewNodeSelect } from './NewNodeSelect'
 import { useDeleteRecord } from '../DeleteRecord'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { call, messageOf } from '../api'
-import { GRAPH_FIELDS, nodeLabel, NODE_TYPES } from '../copy'
+import { englishFieldLabel, englishNodeLabel, GRAPH_FIELDS, nodeLabel, NODE_TYPES } from '../copy'
 import { useGraphActions } from './Actions'
 import { GraphCanvas, type CanvasControls } from './Canvas'
 import { NODE_COLORS, neighborhood, type GraphEdge, type GraphNode, type GraphPayload } from './model'
@@ -36,6 +37,8 @@ interface Props {
 }
 
 export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch }: Props) {
+  const t = useStoryLocale()
+  const recordLabel = (type: string) => t(nodeLabel(type), englishNodeLabel(type))
   const [hops, setHops] = useState(1)
   const [types, setTypes] = useState<string[]>([])
   const [filters, setFilters] = useState<Filters>({})
@@ -148,40 +151,40 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
     <div className="graph-app" onClick={() => { if (menu) setMenu(null) }}>
       <header className="graph-toolbar">
         <form className="graph-search" role="search" onSubmit={(event) => { event.preventDefault(); if (firstResult) locate(firstResult.id) }}>
-          <select aria-label="搜索范围" value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}>
-            <option value="label">标题搜索</option><option value="full">全库搜索</option>
+          <select aria-label={t('搜索范围', 'Search scope')} value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}>
+            <option value="label">{t('标题搜索', 'Title search')}</option><option value="full">{t('全库搜索', 'Full library search')}</option>
           </select>
-          <input ref={searchInput} aria-label="搜索节点" placeholder={scope === 'label' ? '输入节点标题' : '输入任意字段值'} value={query} onChange={(event) => setQuery(event.target.value)}
+          <input ref={searchInput} aria-label={t('搜索节点', 'Find records')} placeholder={scope === 'label' ? t('输入节点标题', 'Enter a record title') : t('输入任意字段值', 'Enter any field value')} value={query} onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); focusFirstResult() } }} />
-          {query && <button type="button" onClick={() => { setQuery(''); setResults(null); searchInput.current?.focus() }}>清除</button>}
+          {query && <button type="button" onClick={() => { setQuery(''); setResults(null); searchInput.current?.focus() }}>{t('清除', 'Clear')}</button>}
         </form>
-        {center && <select aria-label="关联范围" value={hops} onChange={(event) => setHops(Number(event.target.value))}><option value={1}>直接关联</option><option value={2}>两层关联</option></select>}
+        {center && <select aria-label={t('关联范围', 'Relationship depth')} value={hops} onChange={(event) => setHops(Number(event.target.value))}><option value={1}>{t('直接关联', 'Direct links')}</option><option value={2}>{t('两层关联', 'Two levels')}</option></select>}
         {!center && <NewNodeSelect types={NODE_TYPES} onSelect={(type) => {
           void call('story.openDetail', { path: dbPath, type, draft: true }).catch((cause) => setError(messageOf(cause)))
         }} />}
       </header>
-      {error && <div className="banner error">{error}<button onClick={() => setError('')}>关闭</button></div>}
+      {error && <div className="banner error">{error}<button onClick={() => setError('')}>{t('关闭', 'Close')}</button></div>}
       <div className="graph-workspace">
-        <aside className="graph-filters" aria-label="图谱筛选">
-          <div className="graph-filter-title"><b>节点类型</b><button disabled={!types.length && !Object.values(filters).some((conditions) => conditions.length)} onClick={() => { setTypes([]); setFilters({}) }}>重置</button></div>
+        <aside className="graph-filters" aria-label={t('图谱筛选', 'Graph filters')}>
+          <div className="graph-filter-title"><b>{t('节点类型', 'Record types')}</b><button disabled={!types.length && !Object.values(filters).some((conditions) => conditions.length)} onClick={() => { setTypes([]); setFilters({}) }}>{t('重置', 'Reset')}</button></div>
           <div className="graph-types">
             {Object.entries(groups).map(([type, nodes]) => (
               <button key={type} aria-pressed={types.includes(type)} onClick={() => {
                 setTypes((previous) => previous.includes(type) ? previous.filter((item) => item !== type) : [...previous, type])
-              }}><i style={{ background: NODE_COLORS[type] }} />{nodeLabel(type)}<small>{nodes.length}</small></button>
+              }}><i style={{ background: NODE_COLORS[type] }} />{recordLabel(type)}<small>{nodes.length}</small></button>
             ))}
           </div>
-          <details className="graph-views graph-conditions" open><summary>各类型值筛选</summary>
-            {!types.length && <select aria-label="添加类型条件" value={filterType} onChange={(event) => setFilterType(event.target.value)}>
-              <option value="">选择节点类型</option>
-              {Object.keys(groups).map((type) => <option key={type} value={type}>{nodeLabel(type)}</option>)}
+          <details className="graph-views graph-conditions" open><summary>{t('各类型值筛选', 'Filter by field')}</summary>
+            {!types.length && <select aria-label={t('添加类型条件', 'Filter a record type')} value={filterType} onChange={(event) => setFilterType(event.target.value)}>
+              <option value="">{t('选择节点类型', 'Choose a type')}</option>
+              {Object.keys(groups).map((type) => <option key={type} value={type}>{recordLabel(type)}</option>)}
             </select>}
             {visibleFilterTypes.map((type) => <TypeConditions key={type} type={type}
               nodes={groups[type] ?? []} conditions={filters[type] ?? []}
               onChange={(conditions) => setFilters((current) => ({ ...current, [type]: conditions }))} />)}
           </details>
-          {!center && <details className="graph-views"><summary>筛选视图</summary>
-            {views.length > 0 && <select aria-label="已保存视图" value={savedName} onChange={(event) => {
+          {!center && <details className="graph-views"><summary>{t('筛选视图', 'Saved Views')}</summary>
+            {views.length > 0 && <select aria-label={t('已保存视图', 'Saved views')} value={savedName} onChange={(event) => {
               setSavedName(event.target.value)
               const view = views.find((item) => item.name === event.target.value)
               if (view) {
@@ -191,11 +194,11 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
                   ? Object.fromEntries((view.types.length ? view.types : Object.keys(groups)).map((type) => [type, [{ ...legacy, op: 'eq' as const }]]))
                   : {}))
               }
-            }}><option value="">选择视图</option>{views.map((view) => <option key={view.name}>{view.name}</option>)}</select>}
+            }}><option value="">{t('选择视图', 'Choose a view')}</option>{views.map((view) => <option key={view.name}>{view.name}</option>)}</select>}
             {savedName && <button onClick={() => {
               saveViews(views.filter((item) => item.name !== savedName))
               setSavedName('')
-            }}>删除视图</button>}
+            }}>{t('删除视图', 'Delete View')}</button>}
             <form onSubmit={(event) => {
               event.preventDefault()
               const name = viewName.trim()
@@ -204,47 +207,47 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
               saveViews(next)
               setSavedName(name)
               setViewName('')
-            }}><input aria-label="视图名称" value={viewName} onChange={(event) => setViewName(event.target.value)} placeholder="视图名称" /><button>保存视图</button></form>
+            }}><input aria-label={t('视图名称', 'View name')} value={viewName} onChange={(event) => setViewName(event.target.value)} placeholder={t('视图名称', 'View name')} /><button>{t('保存视图', 'Save View')}</button></form>
           </details>}
         </aside>
         <div className="graph-main">
           <GraphCanvas ref={canvas} layout={layout} nodes={visible.nodes} edges={visible.edges} active={selected}
             selection={selectedNode ? { id: selectedNode.id, content: <>
-              <small>{nodeLabel(selectedNode.type)} · ID {selectedNode.id.split(':')[1]} · {connected} 条可见连线</small>
+              <small>{recordLabel(selectedNode.type)} · ID {selectedNode.id.split(':')[1]} · {t(`${connected} 条可见连线`, `${connected} visible links`)}</small>
               <strong>{selectedNode.label}</strong>
               {Object.entries(selectedNode.attrs ?? {}).filter(([field, value]) => field in GRAPH_FIELDS && value != null && value !== '').slice(0, 3).map(([field, value]) =>
-                <span key={field}>{GRAPH_FIELDS[field]} · {String(value)}</span>)}
-              <div><button onClick={() => locate(selectedNode.id)}>居中</button>{selectedNode.id !== center && <button onClick={() => open(selectedNode)}>打开详情</button>}</div>
+                <span key={field}>{t(GRAPH_FIELDS[field], englishFieldLabel(field))} · {String(value)}</span>)}
+              <div><button onClick={() => locate(selectedNode.id)}>{t('居中', 'Center')}</button>{selectedNode.id !== center && <button onClick={() => open(selectedNode)}>{t('打开详情', 'Open Details')}</button>}</div>
             </> } : undefined}
             onSelect={(node) => setSelected(node?.id ?? null)}
             onDrop={actions.dropNode}
             onOpen={open} onDelete={() => { if (selectedNode && !center) deleteNode(selectedNode) }}
             onMenu={(event, node, edge) => setMenu({ x: Math.min(event.clientX, window.innerWidth - 165), y: Math.min(event.clientY, window.innerHeight - 142), node, edge })}
           />
-          {data && !searching && visible.nodes.length === 0 && <p className="graph-stage-message graph-empty">{layout.nodes.length ? '没有匹配的节点' : '这个库里还没有可显示的节点'}</p>}
+          {data && !searching && visible.nodes.length === 0 && <p className="graph-stage-message graph-empty">{layout.nodes.length ? t('没有匹配的节点', 'No matching records') : t('这个库里还没有可显示的节点', 'No records to display')}</p>}
           {query.trim() && <aside className="graph-inspector">
             {query.trim() && <div className="graph-search-results">
-              <b aria-live="polite">{searching ? '正在搜索…' : `${searchCount} 个结果`}</b>
+              <b aria-live="polite">{searching ? t('正在搜索…', 'Searching…') : t(`${searchCount} 个结果`, `${searchCount} results`)}</b>
               <ul>{matches.slice(0, resultLimit).map((item, index) => <li key={item.id}><button id={index === 0 ? 'graph-first-result' : undefined} aria-pressed={selected === item.id} onClick={() => locate(item.id)} onDoubleClick={() => { const node = visible.nodes.find((candidate) => candidate.id === item.id); if (node) open(node) }}>
-                <span>{item.label}</span><small>{nodeLabel(item.id.split(':')[0])}{item.matchedField !== 'label' ? ` · ${item.snippet}` : ''}</small>
+                <span>{item.label}</span><small>{recordLabel(item.id.split(':')[0])}{item.matchedField !== 'label' ? ` · ${item.snippet}` : ''}</small>
               </button></li>)}
               {rawMatches.slice(0, Math.max(0, resultLimit - matches.length)).map((item, index) => <li key={`${item.table}:${item.field}:${index}`}><button id={matches.length === 0 && index === 0 ? 'graph-first-result' : undefined} onClick={() => onRawMatch?.(item)}><span>{item.table}</span><small>{item.snippet}</small></button></li>)}</ul>
-              {searchCount > resultLimit && <button onClick={() => setResultLimit((limit) => limit + RESULT_PAGE)}>显示更多结果</button>}
+              {searchCount > resultLimit && <button onClick={() => setResultLimit((limit) => limit + RESULT_PAGE)}>{t('显示更多结果', 'Show More Results')}</button>}
             </div>}
 
           </aside>}
         </div>
       </div>
-      <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} 节点 · {visible.edges.length} 条连线</span><span>拖到节点上可关联或合并 · 双击打开详情</span></footer>
+      <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} {t('节点', 'records')} · {visible.edges.length} {t('条连线', 'links')}</span><span>{t('拖到节点上可关联或合并 · 双击打开详情', 'Drag to link or merge records. Double-click to open details.')}</span></footer>
       {menu && <div className="graph-menu" style={{ left: menu.x, top: menu.y }}>
         {menu.node && <>
-          {menu.node.id !== center && <button onClick={() => open(menu.node!)}>打开详情</button>}
-          <button onClick={() => locate(menu.node!.id)}>居中查看</button>
-          <button onClick={() => void navigator.clipboard.writeText(menu.node!.label).catch(() => undefined)}>复制标题</button>
-          {!center && <button className="danger" onClick={() => deleteNode(menu.node!)}>删除节点</button>}
+          {menu.node.id !== center && <button onClick={() => open(menu.node!)}>{t('打开详情', 'Open Details')}</button>}
+          <button onClick={() => locate(menu.node!.id)}>{t('居中查看', 'Center View')}</button>
+          <button onClick={() => void navigator.clipboard.writeText(menu.node!.label).catch(() => undefined)}>{t('复制标题', 'Copy Title')}</button>
+          {!center && <button className="danger" onClick={() => deleteNode(menu.node!)}>{t('删除节点', 'Delete Record')}</button>}
         </>}
-        {!menu.node && menu.edge && <button onClick={() => actions.inspectEdge(menu.edge)}>查看连线</button>}
-        {!menu.node && !menu.edge && <button onClick={() => { setTypes([]); setFilters({}); setQuery(''); setResults(null) }}>清除筛选与搜索</button>}
+        {!menu.node && menu.edge && <button onClick={() => actions.inspectEdge(menu.edge)}>{t('查看连线', 'View Link')}</button>}
+        {!menu.node && !menu.edge && <button onClick={() => { setTypes([]); setFilters({}); setQuery(''); setResults(null) }}>{t('清除筛选与搜索', 'Clear Filters and Search')}</button>}
       </div>}
       {actions.dialogs}
       {removal.dialog}

@@ -3,21 +3,25 @@ import { call, messageOf, sdk } from './api'
 import { JobOutputs } from './JobOutputs'
 import { OpeningPreview, type Opening } from './OpeningPreview'
 import { SkillPicker } from './Skills'
-import { isStoryJobActive, jobSteps, useStoryJob, type StoryJob } from './useStoryJob'
+import { isStoryJobActive, useStoryJob, type StoryJob } from './useStoryJob'
+import { useStoryLocale } from './locale'
+import { TaskProgress } from './TaskProgress'
 
 type Mode = 'blank' | 'seed' | 'text' | 'video' | 'template'
-const modes: Array<{ id: Mode; label: string; extensions?: string[] }> = [
-  { id: 'blank', label: '空白故事库' },
-  { id: 'seed', label: '从一句话创建' },
-  { id: 'text', label: '导入文本', extensions: ['txt', 'md', 'epub'] },
-  { id: 'video', label: '导入视频', extensions: ['mp4', 'mov', 'mkv', 'm4v', 'webm'] },
-  { id: 'template', label: '从模板创建', extensions: ['db'] },
-]
-const kinds = [['novel', '长篇小说'], ['short_story', '短篇小说'], ['script', '剧本'], ['treatment', '故事梗概'], ['outline', '大纲'], ['synopsis', '简介']]
 const basename = (path: string) => path.split(/[\\/]/).pop() || path
 const stem = (path: string) => basename(path).replace(/\.[^.]+$/, '')
 
 export function NewProject() {
+  const t = useStoryLocale()
+  const modes: Array<{ id: Mode; label: string; extensions?: string[] }> = [
+    { id: 'blank', label: t('空白故事库', 'Blank Library') },
+    { id: 'seed', label: t('从一句话创建', 'Start from a Premise') },
+    { id: 'text', label: t('导入文本', 'Import Text'), extensions: ['txt', 'md', 'epub'] },
+    { id: 'video', label: t('导入视频', 'Import Video'), extensions: ['mp4', 'mov', 'mkv', 'm4v', 'webm'] },
+    { id: 'template', label: t('从模板创建', 'Create from Template'), extensions: ['db'] },
+  ]
+  const kinds = [['novel', t('长篇小说', 'Novel')], ['short_story', t('短篇小说', 'Short story')], ['script', t('剧本', 'Script')], ['treatment', t('故事梗概', 'Treatment')], ['outline', t('大纲', 'Outline')], ['synopsis', t('简介', 'Synopsis')]]
+
   const [mode, setMode] = useState<Mode>('blank')
   const [source, setSource] = useState('')
   const [title, setTitle] = useState('')
@@ -79,8 +83,8 @@ export function NewProject() {
   }
   const pickOutput = async () => {
     try {
-      const defaultName = `${(title.trim() || (source ? stem(source) : '新故事')).replace(/[\\/:]/g, '－')}${mode === 'template' ? '-新故事' : ''}.db`
-      const selected = await sdk.saveFile({ title: '选择数据库保存位置', defaultPath: source ? source.replace(/[^/\\]+$/, '') : defaultName, defaultName })
+      const defaultName = `${(title.trim() || (source ? stem(source) : t('新故事', 'New Story'))).replace(/[\\/:]/g, '－')}${mode === 'template' ? t('-新故事', '-new-story') : ''}.db`
+      const selected = await sdk.saveFile({ title: t('选择数据库保存位置', 'Choose where to save the story library'), defaultPath: source ? source.replace(/[^/\\]+$/, '') : defaultName, defaultName })
       if (selected) setOutput(/\.db$/i.test(selected) ? selected : `${selected}.db`)
     } catch (cause) { setError(messageOf(cause)) }
   }
@@ -118,9 +122,9 @@ export function NewProject() {
   const done = mode === 'seed' ? Boolean(created) : job?.state === 'succeeded'
   const visionLimited = mode === 'video' && job?.state === 'failed' && job.error?.code === 'E_VLM_RATE_LIMIT'
   const visionWarning = mode === 'video' && job?.result?.warnings?.find(({ code }) => code === 'video.vision')
-  const status = done ? '故事库已创建' : job?.state === 'succeeded' ? '已生成开场预览' : job?.state === 'cancelled' ? '已取消' : job?.state === 'failed' ? job.error?.message || '创建失败' : running ? job?.phase || '等待执行…' : ''
+  const status = done ? t('故事库已创建', 'Story library created') : job?.state === 'succeeded' ? t('已生成开场预览', 'Opening previews are ready') : job?.state === 'cancelled' ? t('已取消', 'Cancelled') : job?.state === 'failed' ? job.error?.message || t('创建失败', 'Could not create the story library') : ''
   return <div className="app new-story">
-    <header className="bar"><h1>新建故事库</h1></header>
+    <header className="bar"><h1>{t('新建故事库', 'New Story Library')}</h1></header>
     <main className="body">
       <div className="project-modes">
         {modes.map((entry) => <button key={entry.id} disabled={disabled} aria-pressed={mode === entry.id} onClick={() => {
@@ -128,32 +132,30 @@ export function NewProject() {
         }}>{entry.label}</button>)}
       </div>
       <section className="card project-form">
-        {mode !== 'blank' && mode !== 'seed' && <div className="project-file"><button disabled={disabled} onClick={() => void pickSource()}>选择{mode === 'template' ? '模板' : '源文件'}…</button><span title={source}>{source ? basename(source) : '尚未选择'}</span></div>}
-        {(mode === 'blank' || mode === 'text' || mode === 'seed') && <label className="field"><span>体裁</span><select disabled={disabled} value={kind} onChange={(event) => setKind(event.target.value)}>{kinds.map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>}
-        {(mode === 'blank' || mode === 'video') && <label className="field"><span>{mode === 'blank' ? '故事标题' : '草稿标题（可选）'}</span><input disabled={disabled} value={title} onChange={(event) => setTitle(event.target.value)} /></label>}
+        {mode !== 'blank' && mode !== 'seed' && <div className="project-file"><button disabled={disabled} onClick={() => void pickSource()}>{mode === 'template' ? t('选择模板…', 'Choose Template…') : t('选择源文件…', 'Choose Source File…')}</button><span title={source}>{source ? basename(source) : t('尚未选择', 'No file selected')}</span></div>}
+        {(mode === 'blank' || mode === 'text' || mode === 'seed') && <label className="field"><span>{t('体裁', 'Genre')}</span><select disabled={disabled} value={kind} onChange={(event) => setKind(event.target.value)}>{kinds.map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>}
+        {(mode === 'blank' || mode === 'video') && <label className="field"><span>{mode === 'blank' ? t('故事标题', 'Story title') : t('草稿标题（可选）', 'Draft title (optional)')}</span><input disabled={disabled} value={title} onChange={(event) => setTitle(event.target.value)} /></label>}
         {(mode === 'template' || mode === 'seed') && <>
-          <label className="field"><span>{mode === 'seed' ? '一句话设想' : '创作要求'}</span><textarea rows={4} maxLength={12000} disabled={disabled} placeholder={mode === 'seed' ? '例如：收废品的少年捡到一封明天才会寄出的信。' : undefined} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
+          <label className="field"><span>{mode === 'seed' ? t('一句话设想', 'Premise in one sentence') : t('创作要求', 'Writing instructions')}</span><textarea rows={4} maxLength={12000} disabled={disabled} placeholder={mode === 'seed' ? t('例如：收废品的少年捡到一封明天才会寄出的信。', 'For example, a boy finds a letter that will only be mailed tomorrow.') : undefined} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
         </>}
         {mode !== 'blank' && <SkillPicker value={skills} onChange={setSkills} disabled={disabled} />}
-        <div className="project-file"><button disabled={disabled} onClick={() => void pickOutput()}>保存位置…</button><span title={output}>{output || '选择一个新的数据库文件'}</span></div>
+        <div className="project-file"><button disabled={disabled} onClick={() => void pickOutput()}>{t('保存位置…', 'Save Location…')}</button><span title={output}>{output || t('选择一个新的数据库文件', 'Choose a new library file')}</span></div>
         <div className="row">
-          <button className="primary" disabled={disabled || (mode !== 'seed' && !output) || (mode === 'blank' ? !title.trim() : mode === 'seed' ? !prompt.trim() : !source) || (mode === 'template' && !prompt.trim() && !skills.length)} onClick={() => void start()}>{submitting ? '正在提交…' : mode === 'seed' ? '生成开场方案' : visionLimited ? '重试导入视频' : '创建故事库'}</button>
-          {done && <button onClick={() => void call('story.openGraph', { path: created || job?.result?.db_path || output }).catch((cause) => setError(messageOf(cause)))}>打开故事库</button>}
-          {running && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>取消任务</button>}
+          <button className="primary" disabled={disabled || (mode !== 'seed' && !output) || (mode === 'blank' ? !title.trim() : mode === 'seed' ? !prompt.trim() : !source) || (mode === 'template' && !prompt.trim() && !skills.length)} onClick={() => void start()}>{submitting ? t('正在提交…', 'Submitting…') : mode === 'seed' ? t('生成开场方案', 'Generate Openings') : visionLimited ? t('重试导入视频', 'Retry Video Import') : t('创建故事库', 'Create Story Library')}</button>
+          {done && <button onClick={() => void call('story.openGraph', { path: created || job?.result?.db_path || output }).catch((cause) => setError(messageOf(cause)))}>{t('打开故事库', 'Open Story Library')}</button>}
+          {running && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消任务', 'Cancel Task')}</button>}
           {visionLimited && <button type="button" onClick={() => {
             void sdk.request('main', 'settings.open', { section: 'story-settings' }).catch((cause) => setError(messageOf(cause)))
-          }}>打开模型设置</button>}
-          <span role="status">{status}</span>
+          }}>{t('打开模型设置', 'Open Model Settings')}</button>}
         </div>
         {mode === 'seed' && !created && job?.state === 'succeeded' && job.result?.openings && (seedInputs === draftKey
           ? <OpeningPreview key={jobId} openings={job.result.openings} disabled={submitting} canConfirm={Boolean(output)} initialEdit={seedEdit}
               onEdit={setSeedEdit} onConfirm={(index, opening) => void confirmOpening(index, opening)} />
-          : <p role="status">创作设想、体裁或技能已修改，请重新生成方案。</p>)}
-        {running && mode === 'video' && job?.progress?.note && <p className="muted">{job.progress.note}</p>}
+          : <p role="status">{t('创作设想、体裁或技能已修改，请重新生成方案。', 'The premise, genre, or skills have changed. Generate new openings.')}</p>)}
         {visionWarning && <p className="banner">{visionWarning.message}</p>}
         <JobOutputs paths={job?.outputs} />
-        {running && <progress {...jobSteps(job)} aria-label="创建故事库进度" />}
-        {(error || pollError) && <div className="error-text">{error || pollError}{pollError && <button onClick={retry}>重试查询</button>}</div>}
+        <TaskProgress id={jobId} job={job} summary={status} label={t('创建故事库进度', 'Library creation progress')} />
+        {(error || pollError) && <div className="error-text">{error || pollError}{pollError && <button onClick={retry}>{t('重试查询', 'Retry')}</button>}</div>}
       </section>
     </main>
   </div>

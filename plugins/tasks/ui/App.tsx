@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { bridge } from '@storymaker/plugin-sdk'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { bridge, type AppLocale } from '@storymaker/plugin-sdk'
+import { taskActivity, taskKind, taskState } from '../../../packages/plugin-sdk/src/task-labels'
 
 const sdk = bridge()
 const PAGE_SIZE = 20
@@ -13,6 +14,7 @@ interface Job {
   state: JobState
   cancelRequested?: boolean
   phase?: string
+  activity?: string
   progress?: { percent?: number; done?: number; total?: number; note?: string } | null
   createdAt?: string
   startedAt?: string
@@ -27,7 +29,6 @@ interface Job {
   providerName?: string
 }
 interface TokenUsage { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
-const tokens = new Intl.NumberFormat('zh-CN')
 function usageOf(job?: Job | null): TokenUsage | undefined {
   const live = job?.usage
   if (live?.total_tokens != null) return live
@@ -61,20 +62,13 @@ interface LogsResult {
   lines: number
 }
 
-const STATE_LABEL: Record<JobState, string> = {
-  queued: '排队中',
-  running: '运行中',
-  succeeded: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  cancel_requested: '取消中',
-}
+const jobStates: JobState[] = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'cancel_requested']
 
-function timeText(value?: string): string {
+function timeText(value: string | undefined, locale: AppLocale): string {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return date.toLocaleString(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
 function progressOf(job: Job): number | null {
@@ -103,13 +97,16 @@ function jsonText(value: unknown): string {
 }
 
 function TasksApp(): React.ReactElement {
+  const locale = useSyncExternalStore(sdk.onLocaleChanged, sdk.getLocale)
+  const t = (zh: string, en: string) => locale === 'en' ? en : zh
+  const tokens = new Intl.NumberFormat(locale)
   const [jobs, setJobs] = useState<Job[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
   const [q, setQ] = useState('')
   const [state, setState] = useState<JobState | ''>('')
   const [providers, setProviders] = useState<ProviderGroup[]>([])
-  const [selected, setSelected] = useState<Job | null>(null)
+  const [selected, setSelected] = useState<Pick<Job, 'provider' | 'id'> | null>(null)
   const [detail, setDetail] = useState<Job | null>(null)
   const [logs, setLogs] = useState<LogsResult | null>(null)
   const [logsFailed, setLogsFailed] = useState(false)
@@ -171,7 +168,26 @@ function TasksApp(): React.ReactElement {
     ])
   }, [flash])
 
-  const current = jobs.find((job) => selected?.id === job.id && selected.provider === job.provider) ?? detail ?? selected
+  const select = useCallback((target: Pick<Job, 'provider' | 'id'>) => {
+    detailSeq.current += 1
+    setSelected({ provider: target.provider, id: target.id })
+    setDetail(null)
+    setLogs(null)
+    setLogsFailed(false)
+  }, [])
+
+  useEffect(() => {
+    const focus = (payload: unknown) => {
+      const target = payload as Partial<Pick<Job, 'provider' | 'id'>> | null
+      if (target?.id && target.provider) select({ id: target.id, provider: target.provider })
+    }
+    let active = true
+    void sdk.whenReady.then(({ state }) => { if (active) focus(state) })
+    const unsubscribe = sdk.onEvent('tasks.focus', focus)
+    return () => { active = false; unsubscribe() }
+  }, [select])
+
+  const current = jobs.find((job) => selected?.id === job.id && selected.provider === job.provider) ?? detail
   const currentState = current?.state
   const selectedError = current?.error || detail?.error
   const usage = usageOf(current) ?? usageOf(detail)
@@ -190,14 +206,14 @@ function TasksApp(): React.ReactElement {
     const offChanged = sdk.onEvent('tasks.changed', () => void load())
     const offNotice = sdk.onEvent('tasks.notice', (payload) => {
       const job = (payload as { job?: Job } | null)?.job
-      if (job) flash(`${STATE_LABEL[job.state]} · ${job.kind || job.id}`)
+      if (job) flash(`${taskState(job.state, locale)} · ${taskKind(job.kind || job.id, locale)}`)
     })
     return () => {
       window.clearInterval(timer)
       offChanged()
       offNotice()
     }
-  }, [load, flash])
+  }, [load, flash, locale])
 
   useEffect(() => {
     setOffset(0)
@@ -210,7 +226,7 @@ function TasksApp(): React.ReactElement {
   const cancel = async (job: Job) => {
     const choice = await sdk.confirm({
       title: '取消任务',
-      message: `取消「${job.kind || job.id}」？`,
+      message: `取消「${taskKind(job.kind || job.id, locale)}」？`,
       detail: '已经写入的产物会保留；正在运行的任务会在下一个检查点停止。',
       buttons: ['返回', '取消任务'],
       cancelId: 0,
@@ -251,12 +267,12 @@ function TasksApp(): React.ReactElement {
     <div className="tasks-app">
       <header className="tasks-head">
         <div>
-          <h1>任务管理</h1>
-          <p>{running > 0 ? `${running} 个任务进行中` : '后台任务会在这里汇总'}</p>
+          <h1>{t('任务管理', 'Task Manager')}</h1>
+          <p>{running > 0 ? t(`${running} 个任务进行中`, `${running} active`) : t('后台任务会在这里汇总', 'Background tasks appear here')}</p>
         </div>
         <div className="detail-actions">
-          <button onClick={() => void generate()}>由提示词生成…</button>
-          <button onClick={() => void sdk.request('main', 'settings.open', { section: 'tasks-settings' }).catch((cause) => flash(cause.message))}>设置</button>
+          <button onClick={() => void generate()}>{t('由提示词生成…', 'Generate from Prompt…')}</button>
+          <button onClick={() => void sdk.request('main', 'settings.open', { section: 'tasks-settings' }).catch((cause) => flash(cause.message))}>{t('设置', 'Settings')}</button>
         </div>
       </header>
 
@@ -264,17 +280,17 @@ function TasksApp(): React.ReactElement {
         <input
           ref={search}
           value={q}
-          placeholder="搜索任务、库或错误"
+          placeholder={t('搜索任务、库或错误', 'Search tasks, libraries, or errors')}
           onChange={(event) => setQ(event.target.value)}
         />
         <select value={state} onChange={(event) => setState(event.target.value as JobState | '')}>
-          <option value="">全部状态</option>
-          {Object.entries(STATE_LABEL).map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
+          <option value="">{t('全部状态', 'All statuses')}</option>
+          {jobStates.map((value) => (
+            <option key={value} value={value}>{taskState(value, locale)}</option>
           ))}
         </select>
         <span className="spacer" />
-        <span className="muted">{total} 个任务</span>
+        <span className="muted">{t(`${total} 个任务`, `${total} tasks`)}</span>
       </div>
 
       {providers.some((provider) => provider.error) && (
@@ -290,8 +306,8 @@ function TasksApp(): React.ReactElement {
         <section className="task-list">
           {jobs.length === 0 && !error ? (
             <div className="empty">
-              <strong>还没有任务</strong>
-              <span>发起构建、编排或渲染后，进度会出现在这里。</span>
+              <strong>{t('还没有任务', 'No tasks yet')}</strong>
+              <span>{t('发起构建、编排或渲染后，进度会出现在这里。', 'Progress appears here when you start a story task.')}</span>
             </div>
           ) : (
             jobs.map((job) => {
@@ -305,21 +321,17 @@ function TasksApp(): React.ReactElement {
                   className={`task-row ${selected?.id === job.id && selected.provider === job.provider ? 'active' : ''}`}
                   onClick={() => {
                     if (selected?.id === job.id && selected.provider === job.provider) return
-                    detailSeq.current += 1
-                    setSelected(job)
-                    setDetail(null)
-                    setLogs(null)
-                    setLogsFailed(false)
+                    select(job)
                   }}
                 >
                   <span className={`state-dot ${rowState}`} />
                   <span className="task-main">
-                    <span className="task-title">{job.kind || job.id}</span>
-                    <span className="task-sub">{job.providerName || job.provider} · {job.phase || '—'} · {timeText(job.createdAt)}</span>
+                    <span className="task-title">{taskKind(job.kind || job.id, locale)}</span>
+                    <span className="task-sub">{job.providerName || job.provider} · {taskActivity(job, locale) || '—'} · {timeText(job.createdAt, locale)}</span>
                     {(indeterminate || progress !== null) && <span className={`task-progress ${indeterminate ? 'indeterminate' : ''}`}><i style={progress === null ? undefined : { width: `${progress}%` }} /></span>}
                   </span>
                   <span className="task-state">
-                    <b>{STATE_LABEL[rowState] || rowState}</b>
+                    <b>{taskState(rowState, locale)}</b>
                     {progress !== null && <small>{progress}%</small>}
                     {totalTokens != null && <small>{tokens.format(totalTokens)} token</small>}
                   </span>
@@ -328,71 +340,71 @@ function TasksApp(): React.ReactElement {
             })
           )}
           <div className="pager">
-            <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>上一页</button>
+            <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>{t('上一页', 'Previous')}</button>
             <span>{page} / {pages}</span>
-            <button disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>下一页</button>
+            <button disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>{t('下一页', 'Next')}</button>
           </div>
         </section>
 
         <aside className="task-detail">
           {!current ? (
             <div className="empty detail-empty">
-              <strong>选一个任务</strong>
-              <span>右侧会显示参数、结果、错误和日志。</span>
+              <strong>{selected ? t('正在读取任务…', 'Loading task…') : t('选一个任务', 'Select a task')}</strong>
+              <span>{t('右侧会显示参数、结果、错误和日志。', 'Task details and logs appear here.')}</span>
             </div>
           ) : (
             <>
               <div className="detail-head">
                 <div>
-                  <h2>{current.kind || current.id}</h2>
+                  <h2>{taskKind(current.kind || current.id, locale)}</h2>
                   <p>{current.providerName || current.provider} · {current.id}</p>
                 </div>
-                <span className={`pill ${stateOf(current)}`}>{STATE_LABEL[stateOf(current)] || current.state}</span>
+                <span className={`pill ${stateOf(current)}`}>{taskState(stateOf(current), locale)}</span>
               </div>
               <div className="detail-actions">
-                {current.kind === 'story_generate' && current.state === 'succeeded' && <button onClick={() => void generate(current)}>审阅生成内容</button>}
+                {current.kind === 'story_generate' && current.state === 'succeeded' && <button onClick={() => void generate(current)}>{t('审阅生成内容', 'Review Generated Changes')}</button>}
                 <button
                   className="danger"
                   disabled={busy || !['queued', 'running'].includes(stateOf(current))}
                   onClick={() => void cancel(current)}
                 >
-                  取消任务
+                  {t('取消任务', 'Cancel Task')}
                 </button>
               </div>
               <dl className="facts">
-                <dt>库</dt><dd>{current.dbPath || '—'}</dd>
-                <dt>阶段</dt><dd>{[current.phase, current.progress?.note].filter(Boolean).join(' · ') || '—'}</dd>
-                <dt>开始</dt><dd>{timeText(current.startedAt)}</dd>
-                <dt>结束</dt><dd>{timeText(current.finishedAt)}</dd>
-                <dt>Token 用量</dt><dd>{usage?.total_tokens != null ? `${tokens.format(usage.total_tokens)} token` : '—'}
+                <dt>{t('库', 'Library')}</dt><dd>{current.dbPath || '—'}</dd>
+                <dt>{t('阶段', 'Current step')}</dt><dd>{taskActivity(current, locale) || '—'}</dd>
+                <dt>{t('开始', 'Started')}</dt><dd>{timeText(current.startedAt, locale)}</dd>
+                <dt>{t('结束', 'Finished')}</dt><dd>{timeText(current.finishedAt, locale)}</dd>
+                <dt>{t('Token 用量', 'Token usage')}</dt><dd>{usage?.total_tokens != null ? `${tokens.format(usage.total_tokens)} token` : '—'}
                   {usage?.prompt_tokens != null && <small> · 输入 {tokens.format(usage.prompt_tokens)}</small>}
                   {usage?.completion_tokens != null && <small> · 输出 {tokens.format(usage.completion_tokens)}</small>}</dd>
               </dl>
-              {Boolean((detail?.outputs ?? current.outputs)?.length) && <section aria-label="输出文件" className="task-outputs">
-                <h3>输出文件</h3>
+              {Boolean((detail?.outputs ?? current.outputs)?.length) && <section aria-label={t('输出文件', 'Output files')} className="task-outputs">
+                <h3>{t('输出文件', 'Output files')}</h3>
                 <ul>{(detail?.outputs ?? current.outputs)?.map((path) => <li key={path}>
-                  <code>{path}</code><button onClick={() => void sdk.request('main', 'fs.reveal', { path }).catch((cause) => flash(cause.message))}>在文件夹显示</button>
+                  <code>{path}</code><button onClick={() => void sdk.request('main', 'fs.reveal', { path }).catch((cause) => flash(cause.message))}>{t('在文件夹显示', 'Show in Folder')}</button>
                 </li>)}</ul>
               </section>}
               {selectedError && <pre className="error-box">{errorText(selectedError)}</pre>}
               <details>
-                <summary>参数</summary>
+                <summary>{t('参数', 'Inputs')}</summary>
                 <pre>{jsonText(detail?.args ?? current.args)}</pre>
               </details>
               <details>
-                <summary>结果</summary>
+                <summary>{t('结果', 'Results')}</summary>
                 <pre>{jsonText(current.result ?? detail?.result)}</pre>
               </details>
               <details>
-                <summary>警告与用量</summary>
+                <summary>{t('警告与用量', 'Warnings and usage')}</summary>
                 <pre>{jsonText({ warnings: detail?.warnings, usage: detail?.usage })}</pre>
               </details>
               <div className="logs-head">
-                <strong>日志</strong>
-                <span>{logsFailed ? '读取失败' : logs ? `${logs.lines} 行${logs.truncated ? ' · 已截断' : ''}` : '读取中…'}</span>
-                <button onClick={() => void copyLogs()} disabled={!logs?.text}>复制</button>
+                <strong>{t('日志', 'Logs')}</strong>
+                <span>{logsFailed ? t('读取失败', 'Could not load') : logs ? `${logs.lines} 行${logs.truncated ? ' · 已截断' : ''}` : t('读取中…', 'Loading…')}</span>
+                <button onClick={() => void copyLogs()} disabled={!logs?.text}>{t('复制', 'Copy')}</button>
               </div>
-              <pre className="logs">{logs?.text || '暂无日志'}</pre>
+              <pre className="logs">{logs?.text || t('暂无日志', 'No logs yet')}</pre>
             </>
           )}
         </aside>
@@ -404,6 +416,8 @@ function TasksApp(): React.ReactElement {
 
 
 function TaskSettings() {
+  const locale = useSyncExternalStore(sdk.onLocaleChanged, sdk.getLocale)
+  const t = (zh: string, en: string) => locale === 'en' ? en : zh
   const [notify, setNotify] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -421,9 +435,9 @@ function TaskSettings() {
     finally { setBusy(false) }
   }
   return <main className="task-settings">
-    <h1>任务通知</h1>
+    <h1>{t('任务通知', 'Task Notifications')}</h1>
     <label className="notify-toggle"><input type="checkbox" checked={notify ?? false} disabled={busy || notify === undefined}
-      onChange={(event) => void save(event.target.checked)} />任务结束时显示通知</label>
+      onChange={(event) => void save(event.target.checked)} />{t('任务结束时显示通知', 'Show a notification when a task finishes')}</label>
     {error && <p role="alert">{error}</p>}
   </main>
 }

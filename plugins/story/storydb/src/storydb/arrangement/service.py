@@ -66,14 +66,14 @@ def arrange_db(
         raise ArrangementValidationError("无效的编排模式或体裁")
     if opts.mode == "video" and opts.form == "novel":
         raise ArrangementValidationError("小说编排只支持到场景")
-    observe.emit_phase("读取拍与原型")
+    observe.emit_phase("读取故事情节和人物资料")
     snapshot = load_snapshot(db_path)
     runner = TaskRunner(
         llm=require_llm(llm),
         prompts=prompts or PromptRegistry(),
         options=opts,  # ArrangeOptions 与 BuildOptions 共享 max_repair_attempts
     )
-    observe.emit_phase("规划章节")
+    observe.emit_phase("规划章节结构")
     plan = _ask_plan(snapshot, prompt, runner, opts)
     total = len(plan.episodes) + 2
 
@@ -87,7 +87,7 @@ def arrange_db(
         collect, plan.episodes, workers=opts.max_workers,
         progress=lambda done, _: observe.emit_phase("编排章节", done=done, total=total),
     )
-    observe.emit_phase("保存编排", done=total - 1, total=total)
+    observe.emit_phase("保存章节编排", done=total - 1, total=total)
     draft_id, episode_count, scene_count, shot_count = _persist(
         snapshot, plan, scene_plans, opts
     )

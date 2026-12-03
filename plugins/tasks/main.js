@@ -110,7 +110,7 @@ module.exports = {
         }
         known = next
         setUnread(unread)
-        const nextSignature = JSON.stringify(result.jobs.map((job) => [job.id, job.state, job.progress?.percent ?? job.progress]))
+        const nextSignature = JSON.stringify(result.jobs.map((job) => [job.id, job.state, job.phase, job.activity, job.cancelRequested, job.progress]))
         if (nextSignature !== signature) {
           signature = nextSignature
           send('tasks.changed', { reason: 'poll' })
@@ -129,21 +129,25 @@ module.exports = {
           title,
           body: `${job.kind || job.id}${job.dbPath ? ` · ${job.dbPath}` : ''}`,
         })
-        notification.on('click', () => void openWindow())
+        notification.on('click', () => void openWindow({ provider: job.provider, id: job.id }).catch((error) => ctx.log(messageOf(error))))
         notification.show()
       } catch (error) {
         ctx.log(`系统通知失败：${messageOf(error)}`)
       }
     }
 
-    const openWindow = async () => {
+    const openWindow = async (payload = {}) => {
+      const target = typeof payload.provider === 'string' && typeof payload.id === 'string'
+        ? { provider: payload.provider, id: payload.id }
+        : undefined
       const existing = windows()[0]
       if (existing) {
         await ctx.windows.focus(existing.id)
         setUnread(0)
+        if (target) ctx.windows.send(existing.id, 'tasks.focus', target)
         return existing.id
       }
-      const id = await ctx.windows.open('tasks')
+      const id = await ctx.windows.open('tasks', { state: target })
       setUnread(0)
       return id
     }
@@ -163,7 +167,7 @@ module.exports = {
       send('tasks.changed', { reason: 'cancel' })
       return result
     })
-    ctx.bus.onRequest('tasks.open', () => openWindow())
+    ctx.bus.onRequest('tasks.open', (payload) => openWindow(payload || {}))
     ctx.bus.onRequest('command.execute', async (payload = {}) => {
       if (payload.commandId === 'tasks.open') return openWindow()
       throw Object.assign(new Error(`未知命令：${payload.commandId || ''}`), { code: 'E_INVALID' })

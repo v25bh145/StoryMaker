@@ -4,6 +4,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
   FRAMEWORK_VERSION,
+  type AppLocale,
   type DialogConfirmOptions,
   type Envelope,
   type NativeMenuItem,
@@ -14,13 +15,13 @@ import { toMenuTemplate } from '../shared/menu-template'
 import { CHANNELS, type BootstrapResult, type MessageOptions, type SaveImageInput, type SavedImage } from '../shared/protocol'
 import { PluginHost } from './plugins'
 import { WorkspaceStore } from './workspace-store'
+import { releaseDate } from '../../package.json'
 
 const TEST = process.env.STORYMAKER_TEST === '1'
 // 品牌化的开发版可执行文件也可能返回 isPackaged=true，传入源码目录时仍走开发路径。
 const isPackaged = app.isPackaged && !process.defaultApp
 const userDataPath = app.getPath('userData')
 app.setName('StoryMaker')
-app.setAboutPanelOptions({ applicationName: 'StoryMaker', applicationVersion: app.getVersion() })
 
 /**
  * 测试用户目录必须在任何 path / cookie 读取之前落地：WorkspaceStore、PluginHost、
@@ -59,6 +60,17 @@ let testImageCursor = 0
 
 /** 图片资源目录：插件文档里写绝对路径，渲染时再换成 asset:// 交给协议层读盘。 */
 const themeFile = () => path.join(app.getPath('userData'), 'theme.json')
+const localeFile = () => path.join(app.getPath('userData'), 'locale.json')
+const isLocale = (value: unknown): value is AppLocale => value === 'zh-CN' || value === 'en'
+let locale: AppLocale = 'en'
+
+function writePreference(target: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  const temporary = `${target}.tmp`
+  fs.writeFileSync(temporary, JSON.stringify(value))
+  fs.renameSync(temporary, target)
+}
+
 const isTheme = (value: unknown): value is 'light' | 'dark' | 'system' =>
   value === 'light' || value === 'dark' || value === 'system'
 
@@ -168,6 +180,9 @@ const readBootstrap = (): BootstrapResult => {
   bootstrapResult = {
     bootstrap: {
       frameworkVersion: FRAMEWORK_VERSION,
+      locale,
+      appVersion: app.getVersion(),
+      releaseDate,
       registry: plugins.registry,
       workspace: read.workspace,
       plugins: plugins.plugins,
@@ -455,7 +470,7 @@ const registerIpc = (): void => {
       type: options.type ?? 'info',
       title: options.title,
       message: options.message,
-      buttons: ['好'],
+      buttons: [locale === 'en' ? 'OK' : '好'],
       noLink: true,
     })
   })
@@ -484,13 +499,17 @@ const registerIpc = (): void => {
   ipcMain.handle(CHANNELS.themeGet, () => nativeTheme.themeSource)
   ipcMain.handle(CHANNELS.themeSet, (_event, theme: unknown) => {
     if (!isTheme(theme)) throw new Error('未知主题')
-    const target = themeFile()
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    const temporary = `${target}.tmp`
-    fs.writeFileSync(temporary, JSON.stringify(theme))
-    fs.renameSync(temporary, target)
+    writePreference(themeFile(), theme)
     nativeTheme.themeSource = theme
     return theme
+  })
+
+  ipcMain.handle(CHANNELS.localeSet, (_event, value: unknown) => {
+    if (!isLocale(value)) throw new Error('Unsupported language')
+    writePreference(localeFile(), value)
+    locale = value
+    if (bootstrapResult) bootstrapResult.bootstrap.locale = value
+    return value
   })
 
   ipcMain.handle(CHANNELS.reveal, (_event, targetPath: string) => {
@@ -558,7 +577,7 @@ const registerIpc = (): void => {
         title: '无法退出',
         message: `「${payload.tab ?? '窗口'}」保存失败`,
         detail: '应用没有退出。请处理该窗口后重试。',
-        buttons: ['好'],
+        buttons: [locale === 'en' ? 'OK' : '好'],
       })
       return
     }
@@ -567,6 +586,14 @@ const registerIpc = (): void => {
 }
 
 app.whenReady().then(async () => {
+  const systemLocale = (TEST && process.env.STORYMAKER_TEST_LOCALE) || app.getPreferredSystemLanguages()[0] || app.getLocale()
+  locale = /^zh(?:[-_]|$)/i.test(systemLocale) ? 'zh-CN' : 'en'
+  try {
+    const saved: unknown = JSON.parse(fs.readFileSync(localeFile(), 'utf8'))
+    if (isLocale(saved)) locale = saved
+  } catch {
+    // 首次启动采用系统语言。
+  }
   try {
     const theme: unknown = JSON.parse(fs.readFileSync(themeFile(), 'utf8'))
     if (isTheme(theme)) nativeTheme.themeSource = theme

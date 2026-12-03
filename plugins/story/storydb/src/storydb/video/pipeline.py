@@ -94,7 +94,7 @@ def run_video_pipeline(
         fingerprint = sha256(json.dumps(model_inputs, ensure_ascii=False).encode()).hexdigest()
         model_work = work / "models" / fingerprint
         model_work.mkdir(parents=True, exist_ok=True)
-    observe.emit_phase("整理视觉证据", done=3, total=8)
+    observe.emit_phase("分析画面内容", done=3, total=8)
     evidences = _vision_stage(model_work, shots, cues, options, client=vlm, registry=registry)
     logger.info("视觉证据 %d 条", sum(1 for item in evidences.values() if item.description))
 
@@ -125,7 +125,7 @@ def run_video_pipeline(
     scene_spans = _scene_stage(shots, evidences, cues, runner, options, work=analysis_work)
     logger.info("场 %d 个", len(scene_spans))
 
-    observe.emit_phase("提取拍", done=5, total=8)
+    observe.emit_phase("提取关键情节", done=5, total=8)
     beat_spans = _beat_stage(scene_spans, shots, evidences, runner, options, work=analysis_work, cues=cues)
     logger.info("拍 %d 个", len(beat_spans))
 
@@ -353,7 +353,7 @@ def _vision_stage(
                     details={**details, "cached_shots": len(evidences), "total_shots": len(shots)},
                 ) from cause
             delay = max(retry_after, 2 ** rate_retries)
-            observe.emit_phase("整理视觉证据", done=3, total=8,
+            observe.emit_phase("分析画面内容", done=3, total=8,
                                note=f"已完成 {len(evidences)}/{len(shots)} 镜，视觉模型限流，{delay} 秒后串行重试")
             time.sleep(delay)
         else:

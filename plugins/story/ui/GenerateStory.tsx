@@ -1,3 +1,4 @@
+import { useStoryLocale } from './locale'
 import { useEffect, useRef, useState } from 'react'
 import { call, messageOf, sdk } from './api'
 import { FIELD_LABELS, NODE_BY_TABLE } from './copy'
@@ -9,10 +10,12 @@ import { StoryMemory, type MemoryOptions, type MemoryResult } from './StoryMemor
 import { reviewIssueLabel } from './panels'
 import type { ReviewRow } from './types'
 import { SkillPicker } from './Skills'
-import { isStoryJobActive, jobSteps, useStoryJob } from './useStoryJob'
+import { isStoryJobActive, useStoryJob } from './useStoryJob'
+import { TaskProgress } from './TaskProgress'
 
 type LegacyChange = Omit<Change, 'key' | 'type'> & { key?: string; type?: string; table: string }
 export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbPath: string; jobId: string; onJob: (id: string) => void; nodes?: GraphNode[]; suggestion?: { prompt: string } }) {
+  const t = useStoryLocale()
   const [prompt, setPrompt] = useState('')
   const [memory, setMemory] = useState<MemoryOptions>({})
   const [references, setReferences] = useState<SummaryReference[]>([])
@@ -65,8 +68,8 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
     setError('')
     try {
       const choice = await sdk.confirm({
-        title: '确认写入故事库', message: `将预览中的 ${selected.length} 项变更写入当前故事库？`,
-        buttons: ['取消', '写入故事库'], cancelId: 0, defaultId: 0,
+        title: t('确认写入故事库', 'Confirm Story Changes'), message: `将预览中的 ${selected.length} 项变更写入当前故事库？`,
+        buttons: [t('取消', 'Cancel'), t('写入故事库', 'Save to Story Library')], cancelId: 0, defaultId: 0,
       })
       if (choice !== 1) return
       const result = await call<{ applied: number }>('story.applyGenerated', { path: dbPath, jobId, confirm: true, edits, ...(excluded.length ? { selected } : {}) }, 60_000)
@@ -74,31 +77,30 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(false) }
   }
-  return <section className="task-form generate-story" aria-label="提示词生成">
-    <SummaryInput label="创作提示" value={prompt} nodes={nodes} disabled={busy || active}
-      placeholder="例如：续写两拍，让主角发现证词。键入 / 引用故事节点"
+  return <section className="task-form generate-story" aria-label={t('提示词生成', 'Generate from Prompt')}>
+    <SummaryInput label={t('创作提示', 'Writing prompt')} value={prompt} nodes={nodes} disabled={busy || active}
+      placeholder={t('例如：续写两拍，让主角发现证词。键入 / 引用故事节点', 'For example, write two more beats where the protagonist discovers the testimony. Type / to reference a story record.')}
       onChange={(value, selected) => { setPrompt(value); setReferences(selected) }} />
-    {prompt.length > 12000 && <p className="error-text" role="alert">创作提示最多 12,000 字符。</p>}
+    {prompt.length > 12000 && <p className="error-text" role="alert">{t('创作提示最多 12,000 字符。', 'The prompt can contain up to 12,000 characters.')}</p>}
     <StoryMemory dbPath={dbPath} nodes={nodes} args={memoryArgs} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
     <SkillPicker value={skills} onChange={setSkills} disabled={busy || active} />
     <div className="task-actions">
-      <button className="primary" disabled={(!prompt.trim() && !skills.length) || prompt.length > 12000 || busy || active} onClick={() => void start()}>生成变更预览</button>
-      {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>取消生成</button>}
+      <button className="primary" disabled={(!prompt.trim() && !skills.length) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{t('生成变更预览', 'Preview Changes')}</button>
+      {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消生成', 'Cancel Generation')}</button>}
     </div>
-    {active && <p className="task-current" role="status">{job?.phase || '等待执行'} <progress {...jobSteps(job)} aria-label="生成进度" /></p>}
-    {job?.state === 'succeeded' && !changes?.length && <p role="status">没有生成可应用的变更。</p>}
-    {job?.state === 'cancelled' && <p role="status">生成已取消</p>}
-    {job?.state === 'failed' && <p role="alert">{job.error?.message || '生成失败'}</p>}
-    {pollError && <p role="alert">{pollError} <button onClick={retry}>重试查询</button></p>}
+    <TaskProgress id={jobId} job={job} />
+    {job?.state === 'succeeded' && !changes?.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
+    {job?.state === 'failed' && <p role="alert">{job.error?.message || t('生成失败', 'Generation failed')}</p>}
+    {pollError && <p role="alert">{pollError} <button onClick={retry}>{t('重试查询', 'Retry')}</button></p>}
     {error && <p className="error-text" role="alert">{error}</p>}
     {applied !== undefined ? <p role="status">已写入 {applied} 项变更</p> : changes?.length ? <>
       <header className="generate-preview-head" ref={previewHead} tabIndex={-1}>
         <h3>核对 {changes.length} 项变更</h3>
-        <button className="primary" disabled={busy || !schema || !selected.length || stale} onClick={() => void apply()}>确认并写入</button>
+        <button className="primary" disabled={busy || !schema || !selected.length || stale} onClick={() => void apply()}>{t('确认并写入', 'Confirm and Save')}</button>
       </header>
-      {stale && <p role="status">提示或上下文已修改，请重新生成预览。</p>}
+      {stale && <p role="status">{t('提示或上下文已修改，请重新生成预览。', 'The prompt or context has changed. Generate a new preview.')}</p>}
       {Boolean(job?.result?.issues?.length) && <div className="continuity-item" role="status">
-        <strong>这些变更会引入连续性问题</strong>
+        <strong>{t('这些变更会引入连续性问题', 'These changes would introduce continuity issues')}</strong>
         {job?.result?.issues?.map((row) => <p key={`${row.issue}:${row.target_id}`}>{reviewIssueLabel(row.issue)} · {row.detail}</p>)}
       </div>}
       <ChangePreview key={jobId} changes={changes} edits={edits} onEdits={setEdits} labels={FIELD_LABELS}
@@ -107,7 +109,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
       <button className="generate-back-top" onClick={() => {
         previewHead.current?.scrollIntoView({ block: 'start' })
         previewHead.current?.focus({ preventScroll: true })
-      }}>返回变更顶部 ↑</button>
+      }}>{t('返回变更顶部 ↑', 'Back to Top ↑')}</button>
     </> : null}
   </section>
 }

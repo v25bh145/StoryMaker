@@ -52,7 +52,9 @@
         "width": 520,
         "height": 560
       },
-      "settingsPage": true
+      "settingsPage": true,
+      "settingsSection": "system",
+      "settingsOrder": 20
     },
     {
       "id": "story-new",
