@@ -30,6 +30,7 @@ def health_payload() -> dict[str, Any]:
             "continuityReview",
             "jobModelConfig",
             "jobLogs",
+            "operationHistory",
             "stats",
         ],
         "serviceVersion": storydb_version(),

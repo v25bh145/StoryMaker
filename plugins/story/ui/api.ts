@@ -1,6 +1,7 @@
 import { bridge } from '@storymaker/plugin-sdk'
 
 export const sdk = bridge()
+sdk.enableHistoryShortcuts('[data-history-edit]')
 export const PLUGIN = 'plugin:story'
 
 export function call<T>(topic: string, payload?: unknown, timeoutMs?: number): Promise<T> {

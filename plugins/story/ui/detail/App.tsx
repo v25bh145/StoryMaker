@@ -1,3 +1,4 @@
+import type { JSONContent } from '@tiptap/core'
 import type { WindowGroupInfo } from '@storymaker/manifest'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
@@ -20,6 +21,18 @@ export interface DetailState {
   track?: { episodeId: number; start: number; end: number }
   sceneLink?: number
 }
+
+interface DetailDraft {
+  target?: DetailState
+  base?: Record<string, unknown>
+  values: Record<string, unknown>
+  related: RelatedDrafts
+  references: SummaryReference[]
+  document?: JSONContent
+  beatPosition?: string
+}
+
+const draftScope = ({ dbPath, type, id, draft }: DetailState) => JSON.stringify(['detail', dbPath, type, id, !!draft])
 
 interface SchemaPayload {
   schemaVersion?: number
@@ -81,9 +94,31 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
   const [jobBusy, setJobBusy] = useState(false)
   const [nodes, setNodes] = useState<GraphPayload['nodes']>([])
   const [summaryReferences, setSummaryReferences] = useState<SummaryReference[]>([])
+  const [summaryDocument, setSummaryDocument] = useState<JSONContent>()
   const [beatPosition, setBeatPosition] = useState<string>()
   const dirtyRef = useRef(false)
   const stateRef = useRef<DetailState>(embedded ?? {})
+
+  const scope = draftScope(state)
+  const draftRef = useRef<DetailDraft>({ values, related, references: summaryReferences })
+  draftRef.current = { target: state, base: original, values, related, references: summaryReferences, document: summaryDocument, beatPosition }
+  const applyDraft = useCallback((draft: DetailDraft) => {
+    draftRef.current = draft
+    if (draft.base) setOriginal(draft.base)
+    setValues(draft.values)
+    setRelated(draft.related)
+    setSummaryReferences(draft.references)
+    setSummaryDocument(draft.document)
+    setBeatPosition(draft.beatPosition)
+  }, [])
+  const editDraft = (label: string, patch: Partial<DetailDraft>, group?: string) => {
+    const before = draftRef.current
+    const after = { ...before, ...patch }
+    if (JSON.stringify(before) === JSON.stringify(after)) return
+    sdk.recordHistory(label, scope, before, after, group)
+    applyDraft(after)
+  }
+  useEffect(() => sdk.onHistoryApply<DetailDraft>(scope, applyDraft), [scope, applyDraft])
 
   const table = useMemo(() => {
     if (!schema || !state.type) return null
@@ -116,7 +151,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     return payload
   }, [])
 
-  const load = useCallback(async (next: DetailState) => {
+  const load = useCallback(async (next: DetailState, recoverDraft = false) => {
     if (!next.dbPath || !next.type) {
       setLoading(false)
       return
@@ -135,32 +170,53 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
         const meta = schemaPayload.tables.find((item) => item.name === name)
         const blank = Object.fromEntries((meta?.columns ?? []).filter((column) => !column.primaryKey && !column.readonly && !['created_at', 'updated_at'].includes(column.name)).map((column) => [column.name, initialValue(column)]))
         const initial = { ...blank, ...(next.initial ?? {}) }
-        setValues(initial)
         setOriginal(initial)
+        const recovered = recoverDraft ? await sdk.readHistory<DetailDraft>(draftScope(next)) : null
+        applyDraft(recovered ?? { values: initial, related: {}, references: [] })
         return
       }
       if (next.id == null) return
       const payload = await call<RecordPayload>('story.record', { path: next.dbPath, type: next.type, id: next.id }, 20_000)
       setRecord(payload)
-      setValues(payload.fields)
       setOriginal(payload.fields)
-      setRelated(relatedDrafts(payload.related ?? {}))
+      const recovered = recoverDraft ? await sdk.readHistory<DetailDraft>(draftScope(next)) : null
+      applyDraft(recovered ?? { values: payload.fields, related: relatedDrafts(payload.related ?? {}), references: [] })
     } catch (cause) {
       setError(`${codeOf(cause)}：${messageOf(cause)}`)
     } finally {
       setLoading(false)
     }
-  }, [loadSchema])
+  }, [applyDraft, loadSchema])
+
+  useEffect(() => {
+    if (embedded) return
+    return sdk.onRequest('window.history.apply', (payload) => {
+      const { scope: entryScope, value } = payload as { scope: string; value: DetailDraft }
+      const next = value?.target
+      if (!next?.type || !next.dbPath || next.dbPath !== state.dbPath || draftScope(next) !== entryScope || entryScope === scope) return
+      stateRef.current = next
+      setState(next)
+      setTab('fields')
+      sdk.saveState(next)
+      const parentField = ({ episode: 'draft_id', scene: 'episode_id', shot: 'scene_id' } as Record<string, string>)[next.type]
+      const parentId = next.initial?.[parentField]
+      const key = next.draft ? (Number.isInteger(parentId) ? `draft:${parentId}` : 'draft') : String(next.id)
+      void sdk.request('main', 'window.retarget', {
+        dedupeKey: `story-detail:${next.dbPath}:${next.type}:${key}`,
+      }).catch(() => undefined)
+      void load(next, true)
+    })
+  }, [embedded, load, scope, state.dbPath])
 
   useEffect(() => {
     let disposed = false
-    if (embedded) void load(embedded)
+    if (embedded) void load(embedded, true)
     else void sdk.whenReady.then((init) => {
       if (disposed) return
       const next = (init.state ?? {}) as DetailState
       stateRef.current = next
       setState(next)
-      void load(next)
+      void load(next, true)
     })
     const offEvent = sdk.onEvent('story.dbChanged', (payload) => {
       const changed = payload as { dbPath?: string } | null
@@ -218,6 +274,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
 
   const acceptRecord = useCallback(async (id: number) => {
     const previous = stateRef.current
+    sdk.clearHistoryDraft(draftScope(previous))
     const next = { dbPath: previous.dbPath, type: previous.type, draft: false, id }
     if (!embedded && previous.draft && next.dbPath && next.type) {
       void sdk.request('main', 'window.retarget', { dedupeKey: `story-detail:${next.dbPath}:${next.type}:${id}` }, { timeoutMs: 4000 }).catch(() => undefined)
@@ -262,6 +319,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
       const changed = Object.fromEntries(editableColumns.filter((column) => JSON.stringify(values[column.name] ?? null) !== JSON.stringify(original[column.name] ?? null)).map((column) => [column.name, values[column.name] ?? null]))
       const base = Object.fromEntries(Object.keys(changed).map((name) => [name, original[name] ?? null]))
       await call('story.saveRecord', { path: state.dbPath, type: state.type, id, fields: changed, base, related: relations }, 30_000)
+      sdk.clearHistoryDraft(draftScope(state))
       await load(state)
       setSavedAt(new Date().toLocaleTimeString())
       setConflict(false)
@@ -420,10 +478,10 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
         <button aria-current={tab === 'graph' ? 'page' : undefined} onClick={() => setTab('graph')}>关联图谱</button>
       </nav>}
       {tab === 'graph' && center && state.dbPath && <DetailGraph dbPath={state.dbPath} center={center} />}
-      {table && state.id != null && <div className="detail-related-host" hidden={tab !== 'related'}>
+      {table && state.id != null && <div className="detail-related-host" data-history-edit hidden={tab !== 'related'}>
         <RelatedPanel
         drafts={related} tables={schema?.tables ?? []} parent={table.name} parentId={state.id} disabled={loading || saving || oldSchema || jobBusy}
-        change={(group, rows) => setRelated((current) => ({ ...current, [group]: rows }))}
+        change={(group, rows) => editDraft('编辑故事关联', { related: { ...draftRef.current.related, [group]: rows } })}
         lookup={(column, value) => {
           const reference = referenceColumn(column)
           return reference.foreignKey ? options[reference.foreignKey.table]?.find((item) => item.value === value)?.label : undefined
@@ -439,10 +497,10 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
           <>
             <section className="detail-card">
               <h2>基本信息</h2>
-              <div className="field-grid">
+              <div className="field-grid" data-history-edit>
                 {state.type === 'beat' && <label className="field"><span>{state.draft ? '插入位置' : '顺序'}</span>
                   {state.draft ? <select aria-label="插入位置" value={insertion}
-                    onChange={(event) => setBeatPosition(event.target.value)}>
+                    onChange={(event) => editDraft('调整拍顺序', { beatPosition: event.target.value })}>
                     <option value="">请选择</option>
                     <option value="end">放在末尾</option>
                     {state.position?.afterId && <option value="after">在所选拍之后</option>}
@@ -454,10 +512,10 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
                   state.type === 'beat' && column.name === 'summary'
                     ? <SummaryInput key={`${state.dbPath}:${state.id ?? 'new'}`} label="摘要" value={text(values.summary)} nodes={nodes}
                       placeholder="输入摘要，键入 / 引用故事节点"
-                      onChange={(summary, references) => {
-                        setValues((previous) => ({ ...previous, summary }))
-                        setSummaryReferences(references)
-                      }} />
+                      document={summaryDocument ?? null}
+                      onChange={(summary, references, document) => editDraft('编辑摘要', {
+                        values: { ...draftRef.current.values, summary }, references, document,
+                      }, 'summary')} />
                     :
                   <Field
                     key={column.name}
@@ -465,7 +523,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
                     value={values[column.name]}
                     options={column.foreignKey ? options[column.foreignKey.table] : undefined}
                     dbPath={state.dbPath ?? ''}
-                    onChange={(value) => setValues((previous) => ({ ...previous, [column.name]: value }))}
+                    onChange={(value) => editDraft(`编辑${FIELD_LABELS[column.name] ?? column.name}`, { values: { ...draftRef.current.values, [column.name]: value } }, column.name)}
                   />
                 ))}
               </div>

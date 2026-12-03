@@ -81,6 +81,7 @@ function text(value: unknown): string {
 
 export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; focus?: NodeTarget; generation?: { jobId: string } }) {
   const [page, setPage] = useState<Page>(generation ? 'tasks' : 'graph')
+  const [trackHistory, setTrackHistory] = useState<{ episode: number }>()
   const [showGenerator, setShowGenerator] = useState(Boolean(generation))
   const [generationJobId, setGenerationJobId] = useState(generation?.jobId ?? '')
   const [location, setLocation] = useState<GraphLocation | null>(() => targetLocation(focus))
@@ -199,6 +200,21 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
       setPage('tasks')
     })()
   }), [])
+  useEffect(() => sdk.onRequest('window.history.apply', (payload) => {
+    const { scope } = payload as { scope: string }
+    const [kind, path, target] = JSON.parse(scope) as [string, string, string | number]
+    if (path !== dbPath) return
+    if (kind === 'raw' && typeof target === 'string' && (page !== 'raw' || rawTable !== target)) {
+      setRawTable(target)
+      setRawMatch(undefined)
+      setRawExpanded(true)
+      setPage('raw')
+    } else if (kind === 'tracks' && typeof target === 'number') {
+      setTrackHistory({ episode: target })
+      setPage('tracks')
+    }
+  }), [dbPath, page, rawTable])
+
   useEffect(() => sdk.onRequest('window.command', (payload) => {
     const command = (payload as { commandId: string }).commandId
     if (command === 'story.refresh') void load()
@@ -296,7 +312,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
             <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => void openRaw(match.table, match)} />
           </div>
           {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('beat')} onGenerate={openGenerator} onDelete={removal.open} />}
-          {page === 'tracks' && <Tracks rows={rows} dbPath={dbPath} loading={pageLoading || loading} onDirty={onDirty} onReload={load} onShotsSaved={handleSavedShots} />}
+          {page === 'tracks' && <Tracks rows={rows} dbPath={dbPath} loading={pageLoading || loading} onDirty={onDirty} onReload={load} onShotsSaved={handleSavedShots} historyTarget={trackHistory} />}
           {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} onDelete={removal.open} />}
           {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('world_rule')} onDelete={removal.open} />}
           {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} onDelete={removal.open} />}

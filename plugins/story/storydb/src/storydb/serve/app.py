@@ -41,6 +41,7 @@ def create_app(
     `skip_session_manager` 只给回归测试用：它复现"忘了跑 lifespan"的错误版本，
     用来钉住 500 这个症状（见 tests/test_serve_app.py）。
     """
+    from .history import HistoryMiddleware, build_history_routes
     from .jobs import JobManager
     from .mcp_app import create_server
 
@@ -78,5 +79,6 @@ def create_app(
         routes.extend(build_data_routes(connections=connections, jobs=jobs))
         routes.extend(build_record_routes(connections=connections, jobs=jobs))
         routes.extend(build_graph_routes(connections=connections))
+        routes.extend(build_history_routes(jobs, connections))
     app = Starlette(routes=[*routes, Mount("/", app=mcp_app)], lifespan=lifespan)
-    return BearerAuth(app, token)
+    return BearerAuth(HistoryMiddleware(app), token)

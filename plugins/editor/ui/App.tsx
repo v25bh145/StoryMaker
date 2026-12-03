@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import { EditorState } from '@codemirror/state'
+import { Annotation, EditorState } from '@codemirror/state'
 import {
   EditorView,
   drawSelection,
@@ -10,7 +10,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands'
+import { defaultKeymap, indentWithTab } from '@codemirror/commands'
 import {
   bracketMatching,
   defaultHighlightStyle,
@@ -36,6 +36,9 @@ interface EditorSessionState {
 }
 
 const sdk = bridge()
+sdk.enableHistoryShortcuts()
+const historyReplay = Annotation.define<boolean>()
+const historyScope = (path: string) => JSON.stringify(['text', path])
 const SAVE_STATE_DEBOUNCE_MS = 350
 
 const baseName = (target: string): string => target.split(/[\\/]/).filter(Boolean).pop() ?? target
@@ -126,6 +129,7 @@ export function App(): ReactElement {
   const mtimeRef = useRef<number | null>(null)
   const dirtyRef = useRef(false)
   const filePathRef = useRef('')
+  const savedText = useRef('')
   /** 引用的文件已经不在了：保存时问新位置，不往旧路径重建。 */
   const missingRef = useRef(false)
   const savedStateTimer = useRef<number | undefined>(undefined)
@@ -182,6 +186,8 @@ export function App(): ReactElement {
         'editor.writeFile',
         { path: picked, content: view.state.doc.toString(), expectedMtimeMs: null },
       )
+      sdk.clearHistoryDraft(historyScope(current))
+      savedText.current = view.state.doc.toString()
       filePathRef.current = picked
       setFilePath(picked)
       mtimeRef.current = result.mtimeMs
@@ -217,7 +223,9 @@ export function App(): ReactElement {
         },
       )
       mtimeRef.current = result.mtimeMs
-      setDirtyFlag(false)
+      savedText.current = content
+      sdk.clearHistoryDraft(historyScope(filePathRef.current))
+      setDirtyFlag(view.state.doc.toString() !== content)
       setExternalChanged(false)
       setStats((current) => ({ ...current, bytes: result.size }))
       flash('已保存')
@@ -245,7 +253,11 @@ export function App(): ReactElement {
         { path: filePathRef.current },
       )
       const cursor = Math.min(view.state.selection.main.head, file.content.length)
+      const before = view.state.doc.toString()
+      savedText.current = file.content
+      if (before !== file.content) sdk.recordHistory('重新加载文本', historyScope(filePathRef.current), before, file.content)
       view.dispatch({
+        annotations: historyReplay.of(true),
         changes: { from: 0, to: view.state.doc.length, insert: file.content },
         selection: { anchor: cursor },
       })
@@ -273,7 +285,6 @@ export function App(): ReactElement {
           lineNumbers(),
           highlightActiveLineGutter(),
           highlightActiveLine(),
-          history(),
           drawSelection(),
           dropCursor(),
           indentOnInput(),
@@ -283,7 +294,6 @@ export function App(): ReactElement {
           syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           keymap.of([
             ...defaultKeymap,
-            ...historyKeymap,
             ...searchKeymap,
             ...foldKeymap,
             indentWithTab,
@@ -292,7 +302,14 @@ export function App(): ReactElement {
           EditorView.lineWrapping,
           editorTheme,
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) setDirtyFlag(true)
+            if (update.docChanged) {
+              const before = update.startState.doc.toString()
+              const after = update.state.doc.toString()
+              if (!update.transactions.some((transaction) => transaction.annotation(historyReplay))) {
+                sdk.recordHistory('编辑文本', historyScope(filePathRef.current), before, after, 'text')
+              }
+              setDirtyFlag(after !== savedText.current)
+            }
             if (update.docChanged || update.selectionSet || update.geometryChanged) {
               const head = update.state.selection.main.head
               const line = update.state.doc.lineAt(head)
@@ -333,7 +350,11 @@ export function App(): ReactElement {
         mtimeRef.current = file.mtimeMs
         setStats((current) => ({ ...current, bytes: file.size }))
         sdk.setTitle(baseName(state.filePath))
-        mountEditor(file.content, state.cursor ?? 0, state.scroll ?? 0)
+        savedText.current = file.content
+        const recovered = await sdk.readHistory<string>(historyScope(state.filePath))
+        if (disposed) return
+        mountEditor(recovered ?? file.content, state.cursor ?? 0, state.scroll ?? 0)
+        setDirtyFlag(recovered != null && recovered !== file.content)
         void sdk.request('plugin:editor', 'editor.watch', { path: state.filePath }).catch(() => undefined)
         setPhase('ready')
       } catch (error) {
@@ -357,7 +378,18 @@ export function App(): ReactElement {
       viewRef.current?.destroy()
       viewRef.current = null
     }
-  }, [mountEditor])
+  }, [mountEditor, setDirtyFlag])
+
+  useEffect(() => sdk.onHistoryApply<string>(historyScope(filePath), (content) => {
+    const view = viewRef.current
+    if (!view) return
+    const anchor = Math.min(view.state.selection.main.head, content.length)
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: content },
+      annotations: historyReplay.of(true),
+      selection: { anchor },
+    })
+  }), [filePath])
 
   useEffect(() => {
     if (phase !== 'ready') return
@@ -366,14 +398,6 @@ export function App(): ReactElement {
       if (commandId === 'editor.save') {
         await save()
         return { handled: true }
-      }
-      if (commandId === 'app.undo' || commandId === 'app.redo') {
-        const view = viewRef.current
-        if (!view) return { handled: false }
-        // 只有真的撤销/重做了才说 handled，主进程据此决定要不要撤布局。
-        const done = commandId === 'app.undo' ? undo(view) : redo(view)
-        view.focus()
-        return { handled: done }
       }
       return { handled: false }
     })

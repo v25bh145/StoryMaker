@@ -8,6 +8,7 @@ import './tracks.css'
 
 type Row = Record<string, unknown>
 type Creation = Kind | 'episode' | 'draft'
+type TrackDraft = { spans: Spans; base: Record<string, Span | null> }
 type Drag = { clip: Clip; edge: 'start' | 'end' | 'move'; startX: number; moved: boolean; span: Span }
 const MIN_MS = 100
 const creationTypes = ['beat', 'shot', 'scene', 'episode', 'draft'] as const
@@ -26,11 +27,12 @@ function lanesFor(clips: Clip[]) {
   return lanes.length ? lanes : [[]]
 }
 
-export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved }: {
+export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved, historyTarget }: {
   rows: Record<string, Row[]>; dbPath: string; loading: boolean
   onDirty: (dirty: boolean) => void
   onReload: () => void
   onShotsSaved: (spans: Record<number, Span>) => void
+  historyTarget?: { episode: number }
 }) {
   const [episode, setEpisode] = useState<number>()
   const [preferredDraft, setPreferredDraft] = useState<number>()
@@ -71,6 +73,35 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
   clipDirtyRef.current = clipDirty
   const dirty = clipDirty || detailDirty
   const scale = zoom / 1000
+
+  const restoredEpisode = useRef<typeof historyTarget>()
+  useEffect(() => {
+    if (!historyTarget || historyTarget === restoredEpisode.current) return
+    const chapter = (rows.episode ?? []).find(({ id }) => Number(id) === historyTarget.episode)
+    if (!chapter) return
+    restoredEpisode.current = historyTarget
+    if (episodeId === historyTarget.episode) return
+    setPreferredDraft(Number(chapter.draft_id))
+    setEpisode(historyTarget.episode)
+    setSelected(undefined)
+    setInspector(undefined)
+  }, [episodeId, historyTarget, rows.episode])
+
+  const historyScope = JSON.stringify(['tracks', dbPath, episodeId])
+  const applyDraft = useCallback(({ spans, base }: TrackDraft) => {
+    draftBase.current = base
+    setDraft(spans)
+  }, [])
+  useEffect(() => {
+    let active = true
+    const off = sdk.onHistoryApply<TrackDraft>(historyScope, applyDraft)
+    if (episodeId != null) {
+      void sdk.readHistory<TrackDraft>(historyScope).then((saved) => {
+        if (active) applyDraft(saved ?? { spans: {}, base: {} })
+      }).catch(() => undefined)
+    }
+    return () => { active = false; off() }
+  }, [applyDraft, episodeId, historyScope])
 
   useEffect(() => {
     if (episodeId == null) return
@@ -129,15 +160,15 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
       onShotsSaved(Object.fromEntries(changes.filter(({ type }) => type === 'shot')
         .map(({ id, start, end }) => [id, { start, end }])))
       setStored((current) => ({ ...current, ...Object.fromEntries(Object.entries(draft).filter(([key]) => !key.startsWith('shot:'))) }))
-      setDraft({})
-      draftBase.current = {}
+      sdk.clearHistoryDraft(historyScope)
+      applyDraft({ spans: {}, base: {} })
       onReload()
       return true
     } catch (cause) {
       setError(messageOf(cause))
       return false
     } finally { setBusy(false) }
-  }, [clipDirty, episodeId, busy, originalByKey, draft, dbPath, onReload, onShotsSaved])
+  }, [applyDraft, clipDirty, episodeId, busy, originalByKey, draft, dbPath, historyScope, onReload, onShotsSaved])
 
   const saveAll = useCallback(async () => {
     if (!await saveTimeline()) return false
@@ -186,8 +217,8 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
   }
   const changeSelection = async (nextDraft: number | undefined, nextEpisode?: number) => {
     if (dirty && !await confirmDiscard('要放弃轨道和详情的修改，并切换草稿或章节吗？')) return
-    setDraft({})
-    draftBase.current = {}
+    sdk.clearHistoryDraft(historyScope)
+    applyDraft({ spans: {}, base: {} })
     setDetailDirty(false)
     setSelected(undefined)
     setInspector(undefined)
@@ -256,20 +287,25 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
     }
     const changes = linkedSpans(clips, editing.clip, editing.span)
     const next = { ...draft }
+    const baseSpans = { ...draftBase.current }
     for (const [key, span] of Object.entries(changes)) {
       if (sameSpan(clipByKey.get(key), span)) continue
       const base = originalByKey.get(key)
       if (sameSpan(base, span)) {
         delete next[key]
-        delete draftBase.current[key]
+        delete baseSpans[key]
         continue
       }
-      if (!(key in draftBase.current)) {
-        draftBase.current[key] = base?.type === 'shot' ? { start: base.start, end: base.end } : stored[key] ?? null
+      if (!(key in baseSpans)) {
+        baseSpans[key] = base?.type === 'shot' ? { start: base.start, end: base.end } : stored[key] ?? null
       }
       next[key] = span
     }
-    setDraft(next)
+    if (JSON.stringify(next) !== JSON.stringify(draft)) {
+      const after = { spans: next, base: baseSpans }
+      sdk.recordHistory('调整轨道片段', historyScope, { spans: draft, base: draftBase.current }, after)
+      applyDraft(after)
+    }
     setPlayhead(editing.span.start)
   }
 
@@ -335,7 +371,11 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
         <div>
           <button aria-pressed={snap} onClick={() => setSnap(!snap)}>吸附</button>
           <label>缩放 <input type="range" aria-label="轨道缩放" min="8" max="200" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} /></label>
-          {clipDirty && <button disabled={busy} onClick={() => { setDraft({}); draftBase.current = {} }}>撤销轨道修改</button>}
+          {clipDirty && <button disabled={busy} onClick={() => {
+            const after = { spans: {}, base: {} }
+            sdk.recordHistory('放弃轨道修改', historyScope, { spans: draft, base: draftBase.current }, after)
+            applyDraft(after)
+          }}>撤销轨道修改</button>}
           <button className="primary" disabled={!clipDirty || busy} onClick={() => void saveTimeline()}>{busy ? '保存中…' : '保存轨道'}</button>
         </div>
       </header>

@@ -27,6 +27,7 @@ from ..errors import StoryDBError
 from ..fsutil import fsync_dir, fsync_file
 from . import cleanup as cleanup_module
 from .kinds import KINDS, JobKind, register_kind
+from .history import History, request_history
 
 logger = logging.getLogger("storydb.serve.jobs")
 
@@ -91,6 +92,8 @@ class Job:
     cancel_requested: bool = False
     interrupted: bool = False
     pid: int | None = None
+    history_id: str | None = None
+    history_session: str | None = None
 
     @property
     def terminal(self) -> bool:
@@ -99,6 +102,8 @@ class Job:
     def as_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
+            "historyId": self.history_id,
+            "historySession": self.history_session,
             "kind": self.kind,
             "dbPath": self.db_path,
             "args": self.args,
@@ -126,6 +131,8 @@ class Job:
             db_path=str(raw.get("dbPath", "")),
             args=dict(raw.get("args") or {}),
         )
+        job.history_id = raw.get("historyId")
+        job.history_session = raw.get("historySession")
         job.state = str(raw.get("state", "queued"))
         job.phase = str(raw.get("phase", ""))
         job.progress = dict(raw.get("progress") or {})
@@ -162,6 +169,8 @@ class JobManager:
         self._lock = threading.RLock()
         self._jobs: dict[str, Job] = {}
         self._owners: dict[str, str] = {}
+        self.history = History(self.state_dir)
+        self._history_jobs = {}
         self._env_extra: dict[str, dict[str, str]] = {}
         self._external: dict[str, str] = {}
         self._on_finish = on_finish
@@ -239,12 +248,19 @@ class JobManager:
             raise JobError(f"未知作业类型 {kind}", details={"kind": kind, "known": sorted(KINDS)})
         path = resolve_db(db_path) if spec.writes or kind in {"beat_summary", "story_generate", "story_seed", "continuity"} else ""
         job_id = uuid.uuid4().hex[:12]
+        history = request_history.get()
+        capture_job = history and kind in {"build_text", "build_video", "init_story", "video_add_episode", "arrange", "template", "render"}
+        target = resolve_db((args or {}).get("out_db") or path) if kind == "template" else path
         with self._lock:
             if spec.writes:
-                owner = self._owners.get(path) or self._external.get(path)
-                if owner is not None:
-                    raise JobBusy(path, owner)
-                self._owners[path] = job_id
+                for destination in {path, target}:
+                    owner = self._owners.get(destination) or self._external.get(destination)
+                    if owner is not None:
+                        raise JobBusy(destination, owner)
+                if capture_job:
+                    self._history_jobs[job_id] = (history.session, target, self.history.begin(history.session, target))
+                for destination in {path, target}:
+                    self._owners[destination] = job_id
             job = Job(id=job_id, kind=kind, db_path=path, args=dict(args or {}))
             if env_extra:
                 self._env_extra[job.id] = dict(env_extra)
@@ -273,7 +289,7 @@ class JobManager:
 
     # ---------------------------------------------------------------- 外部写者
     @contextmanager
-    def write_guard(self, db_path: str | Path, owner: str = "review"):
+    def write_guard(self, db_path: str | Path, owner: str = "review", *, capture: bool = True):
         """非作业的短写（审阅修复、通用编辑、迁移）走同一把写锁，避免和作业互相覆盖。"""
         path = resolve_db(db_path)
         with self._lock:
@@ -281,8 +297,14 @@ class JobManager:
             if current is not None:
                 raise JobBusy(path, current)
             self._external[path] = owner
+        request = request_history.get() if capture else None
         try:
-            yield
+            snapshot = self.history.begin(request.session, path) if request else None
+            try:
+                yield
+            finally:
+                if snapshot is not None:
+                    request.entry = self.history.finish(request.session, path, snapshot)
         finally:
             with self._lock:
                 if self._external.get(path) == owner:
@@ -425,7 +447,17 @@ class JobManager:
                 job.state = "succeeded"
             job.finished_at = _now()
             job.pid = None
+            capture = self._history_jobs.pop(job.id, None)
+            if capture:
+                session, target, before = capture
+                try:
+                    job.history_id = self.history.finish(session, target, before)
+                    job.history_session = session
+                except (StoryDBError, OSError):
+                    logger.warning("无法记录故事库作业历史", exc_info=True)
             record = {"type": "cancelled" if job.state == "cancelled" else "finished", "state": job.state}
+            if job.history_id:
+                record.update(historyId=job.history_id, historySession=job.history_session, dbPath=target, kind=job.kind)
             if job.error is not None:
                 record["error"] = job.error
             self._append(job, record)
@@ -443,8 +475,9 @@ class JobManager:
         self._pump()
 
     def _release_write(self, job: Job) -> None:
-        if job.db_path and self._owners.get(job.db_path) == job.id:
-            self._owners.pop(job.db_path, None)
+        for path in (job.db_path, resolve_db(job.args["out_db"]) if job.kind == "template" and job.args.get("out_db") else job.db_path):
+            if self._owners.get(path) == job.id:
+                self._owners.pop(path, None)
 
     def _escalate(self, job: Job, proc: subprocess.Popen) -> None:
         """先给 pass 边界机会自己退；不听话就 SIGTERM，再 1.5s 就 SIGKILL。"""

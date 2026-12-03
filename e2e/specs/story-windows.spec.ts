@@ -1405,3 +1405,76 @@ with sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as origi
     await expect(frame.locator('tr.shot').first()).toBeVisible()
   } finally { await sm.dispose() }
 })
+
+test('故事摘要草稿、保存与窗口布局按同一历史顺序撤销和重做', async () => {
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-history-'))
+  const db = path.join(userDataDir, 'history.db')
+  fs.copyFileSync(currentDb, db)
+  const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
+  try {
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openDetail', { path: db, type: 'beat', id: 1 })
+    const frame = sm.frame(groupId)
+    const summary = frame.getByRole('textbox', { name: '摘要', exact: true })
+    const record = () => sm.request<{ fields: { summary: string } }>('plugin:story', 'story.record', { path: db, type: 'beat', id: 1 })
+    const original = (await record()).fields.summary
+    await expect(summary).toHaveText(original)
+    const modified = '改写拍摘要，用于检测跨焦点撤销。'
+    await summary.fill(modified)
+    await frame.locator('.detail-top h1').click()
+    await sm.request('main', 'window.focus', { id: 'g1' })
+
+    await sm.command('app.undo')
+    await expect(summary).toHaveText(original)
+    expect(await sm.windowById(groupId)).toBeTruthy()
+    await sm.command('app.redo')
+    await expect(summary).toHaveText(modified)
+
+    const save = frame.getByRole('button', { name: '保存', exact: true })
+    await save.click()
+    await expect.poll(async () => (await record()).fields.summary).toBe(modified)
+    await expect(save).toBeDisabled()
+    const before = (await sm.windowById(groupId))!.geometry
+    await sm.request('main', 'window.maximize', { id: groupId })
+    const maximized = (await sm.windowById(groupId))!.geometry
+    expect(maximized).not.toEqual(before)
+
+    await sm.command('app.undo')
+    await expect.poll(async () => (await sm.windowById(groupId))!.geometry).toEqual(before)
+    expect((await record()).fields.summary).toBe(modified)
+    await sm.command('app.undo')
+    await expect.poll(async () => (await record()).fields.summary).toBe(original)
+    await expect(summary).toHaveText(original)
+    expect(await sm.windowById(groupId)).toBeTruthy()
+
+    await sm.command('app.redo')
+    await expect.poll(async () => (await record()).fields.summary).toBe(modified)
+    await expect(summary).toHaveText(modified)
+    await sm.command('app.redo')
+    await expect.poll(async () => (await sm.windowById(groupId))!.geometry).toEqual(maximized)
+
+    await summary.fill('这次通过键盘撤销。')
+    await summary.press('ControlOrMeta+z')
+    await expect(summary).toHaveText(modified)
+    expect((await sm.windowById(groupId))!.geometry).toEqual(maximized)
+  } finally { await sm.dispose() }
+})
+
+test('后台建库完成后可以撤销和重做', async () => {
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-job-history-'))
+  const db = path.join(userDataDir, 'created.db')
+  const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
+  try {
+    const { job } = await sm.request<{ job: { id: string } }>('plugin:story', 'story.jobs.start', {
+      kind: 'init_story', path: db, args: { title: '可撤销的故事库', kind: 'novel' },
+    })
+    await expect.poll(async () => (await sm.request<{ job: { state: string } }>('plugin:story', 'tasks.detail', { id: job.id })).job.state)
+      .toBe('succeeded')
+    expect(fs.existsSync(db)).toBeTruthy()
+    await sm.command('app.undo')
+    expect(fs.existsSync(db)).toBeFalsy()
+    await sm.command('app.redo')
+    expect(fs.existsSync(db)).toBeTruthy()
+  } finally { await sm.dispose() }
+})

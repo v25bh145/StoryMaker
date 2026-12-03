@@ -71,12 +71,13 @@ function referenceQuery(editor: Editor) {
   return match ? { from: $from.pos - match[0].length, to: $from.pos, query: match[1] } : null
 }
 
-export function SummaryInput({ label, placeholder, value, nodes, onChange, disabled = false }: {
+export function SummaryInput({ label, placeholder, value, document, nodes, onChange, disabled = false }: {
   label: string
   placeholder: string
   value: string
+  document?: JSONContent | null
   nodes?: GraphNode[]
-  onChange: (value: string, references: SummaryReference[]) => void
+  onChange: (value: string, references: SummaryReference[], document: JSONContent) => void
   disabled?: boolean
 }) {
   const id = useId()
@@ -92,7 +93,7 @@ export function SummaryInput({ label, placeholder, value, nodes, onChange, disab
       StoryReference,
       Placeholder.configure({ placeholder }),
     ],
-    content: plainDocument(value),
+    content: document ?? plainDocument(value),
     editable: !disabled,
     editorProps: {
       attributes: { role: 'textbox', 'aria-labelledby': id, 'aria-multiline': 'true', class: 'reference-editor' },
@@ -104,7 +105,7 @@ export function SummaryInput({ label, placeholder, value, nodes, onChange, disab
         const reference = node.attrs as SummaryReference
         references.set(`${reference.type}:${reference.id}`, reference)
       })
-      update.current(plainText(editor), [...references.values()])
+      update.current(plainText(editor), [...references.values()], editor.getJSON())
       setMatch(referenceQuery(editor))
       setIndex(0)
     },
@@ -112,11 +113,14 @@ export function SummaryInput({ label, placeholder, value, nodes, onChange, disab
   })
 
   useEffect(() => {
-    if (editor && plainText(editor) !== value) {
-      editor.commands.setContent(plainDocument(value), { emitUpdate: false })
+    if (!editor) return
+    const next = document ?? plainDocument(value)
+    const changed = document === undefined ? plainText(editor) !== value : JSON.stringify(editor.getJSON()) !== JSON.stringify(next)
+    if (changed) {
+      editor.commands.setContent(next, { emitUpdate: false })
       setMatch(null)
     }
-  }, [editor, value])
+  }, [document, editor, value])
 
   useEffect(() => {
     editor?.setEditable(!disabled, false)

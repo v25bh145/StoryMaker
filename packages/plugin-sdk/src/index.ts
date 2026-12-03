@@ -415,6 +415,43 @@ export class WindowBridge {
     })
   }
 
+  recordHistory(label: string, scope: string, before: unknown, after: unknown, group?: string): void {
+    this.emit('main', 'history.window', { label, scope, before, after, group })
+  }
+
+  readHistory<T>(scope: string): Promise<T | null> {
+    return this.request<T | null>('main', 'history.read', { scope })
+  }
+
+  clearHistoryDraft(scope: string): void {
+    void this.request('main', 'history.clearDraft', { scope }).catch(() => undefined)
+  }
+
+  onHistoryApply<T>(scope: string, apply: (value: T) => void): () => void {
+    return this.onRequest('window.history.apply', (payload) => {
+      const entry = payload as { scope: string; value: T }
+      if (entry.scope !== scope) return undefined
+      apply(entry.value)
+      return { applied: true }
+    })
+  }
+
+  enableHistoryShortcuts(editableScope?: string): () => void {
+    const keydown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase()
+      const redo = (key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.metaKey)
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || (key !== 'z' && !redo)) return
+      const target = event.target
+      if (editableScope && target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')
+        && !target.closest(editableScope)) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      void this.request('main', 'command.execute', { commandId: redo ? 'app.redo' : 'app.undo' }).catch(() => undefined)
+    }
+    window.addEventListener('keydown', keydown, true)
+    return () => window.removeEventListener('keydown', keydown, true)
+  }
+
   onBeforeClose(callback: () => boolean | Promise<boolean>): () => void {
     this.#beforeClose.push(callback)
     return () => {

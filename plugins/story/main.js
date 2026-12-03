@@ -11,6 +11,7 @@
  */
 
 const fs = require('node:fs/promises')
+const { randomUUID } = require('node:crypto')
 const http = require('node:http')
 const path = require('node:path')
 const { storyError, toPayload } = require('./lib/errors')
@@ -42,6 +43,26 @@ const DETAIL_TYPES = new Set([
   'entity', 'beat', 'relation', 'alias', 'fact', 'knowledge', 'timeline',
   'plotline', 'theme', 'world_rule', 'state_change', 'foreshadow', 'shot', 'scene', 'episode', 'draft',
 ])
+
+const WRITE_LABELS = {
+  'story.mutateRows': '编辑故事数据',
+  'story.deleteTableRow': '删除故事数据',
+  'story.deleteTableRows': '批量删除故事数据',
+  'story.saveRecord': '保存故事记录',
+  'story.createRecord': '新增故事记录',
+  'story.deleteRecord': '删除故事记录',
+  'story.applyBeatSummary': '应用拍摘要变更',
+  'story.applySeed': '从开场创建故事库',
+  'story.applyGenerated': '应用故事生成结果',
+  'story.mergeRecords': '合并故事记录',
+  'story.saveTimeline': '保存轨道',
+  'story.migrate': '迁移故事库',
+  'story.review.save': '应用审阅修复',
+}
+const JOB_LABELS = {
+  build_text: '导入文本建库', build_video: '导入视频建库', init_story: '创建故事库',
+  video_add_episode: '追加视频', arrange: '编排故事库', template: '生成模板故事库', render: '更新正文统计',
+}
 
 function checkMemoryEdits(args, features = []) {
   if (Object.keys(args?.memory?.edits ?? {}).length && !features.includes('storyMemoryEdits')) {
@@ -100,6 +121,47 @@ module.exports = {
     let service = null
     let stream = null
     const handledJobs = new Set()
+    const handledHistoryJobs = new Map()
+    const projectHistory = new Map()
+    const historySession = randomUUID().replaceAll('-', '')
+    const historyRoute = (id) => `/api/history/${historySession}/${encodeURIComponent(id)}`
+    const recordHistory = (id, label) => ctx.bus.request('main', 'history.story', { id, label })
+    const recordJobHistory = (job) => {
+      if (!job?.historyId || job.historySession !== historySession) return
+      const existing = handledHistoryJobs.get(job.historyId)
+      if (existing) return existing
+      const pending = recordHistory(job.historyId, JOB_LABELS[job.kind] ?? '运行故事库任务').then(() => {
+        if (job.dbPath) broadcastDbChanged(job.dbPath, [])
+      }).catch((error) => {
+        handledHistoryJobs.delete(job.historyId)
+        log(`记录故事库历史失败：${safe(error.message)}`)
+      })
+      handledHistoryJobs.set(job.historyId, pending)
+      return pending
+    }
+    const recordJobs = (jobs) => Promise.all((jobs ?? [])
+      .filter((job) => job.historyId)
+      .slice().sort((a, b) => String(a.finishedAt).localeCompare(String(b.finishedAt)))
+      .map(recordJobHistory))
+
+    function withHistory(api, label, features) {
+      if (!label || !features?.includes('operationHistory')) return api
+      const track = (method) => async (route, body, options) => {
+        const result = await api[method](route, body, { ...options, historySession })
+        if (result.historyId) await recordHistory(result.historyId, label)
+        return result
+      }
+      return { ...api, post: track('post'), patch: track('patch'), del: track('del') }
+    }
+
+    async function updateProjects(next, label) {
+      if (JSON.stringify(projects) === JSON.stringify(next)) return
+      const id = `projects:${randomUUID()}`
+      projectHistory.set(id, { before: projects, after: next })
+      projects = next
+      ctx.storage.set(PROJECTS_KEY, next)
+      await recordHistory(id, label)
+    }
     // SSE 连上时会把历史作业当快照重放一遍；只有这个时刻之后完成的作业才算「刚完成」。
     const sessionStartedAt = Date.now()
     let creationRequest = null
@@ -197,9 +259,10 @@ module.exports = {
         try {
           if ((['build_text', 'build_video', 'init_story'].includes(job.kind) ||
             (job.kind === 'template' && job.result?.db_path)) && job.dbPath) {
-            projects = addProject(projects, job.dbPath)
+            const dbPath = job.result?.db_path || job.dbPath
+            projects = addProject(projects, dbPath)
             ctx.storage.set(PROJECTS_KEY, projects)
-            notifyWindows('story.refresh', { reason: 'build', dbPath: job.dbPath })
+            notifyWindows('story.refresh', { reason: 'build', dbPath })
           } else {
             const outDir = job.result && typeof job.result.out_dir === 'string' ? job.result.out_dir : ''
             if (outDir) await openFirstRendered(job)
@@ -256,7 +319,10 @@ module.exports = {
             const parsed = parseSseChunk(buffer + chunk)
             buffer = parsed.rest
             for (const event of parsed.events) {
-              if (aggregator.apply(event)) scheduleFlush()
+              if (!aggregator.apply(event)) continue
+              if (event.type === 'snapshot') void recordJobs(event.jobs)
+              else void recordJobHistory(event)
+              scheduleFlush()
             }
           })
           response.on('end', () => {
@@ -460,14 +526,12 @@ module.exports = {
       if (!probe || probe.kind !== 'story') {
         throw storyError('E_INVALID', '这个文件不是 storyDB 故事库', { path: real, probe })
       }
-      projects = addProject(projects, real)
-      ctx.storage.set(PROJECTS_KEY, projects)
+      await updateProjects(addProject(projects, real), '添加故事库到项目列表')
       return { ok: true, projects: describeProjects(), probe }
     })
 
     handle('story.projects.remove', async (payload) => {
-      projects = removeProject(projects, projectPath(payload))
-      ctx.storage.set(PROJECTS_KEY, projects)
+      await updateProjects(removeProject(projects, projectPath(payload)), '从项目列表移除故事库')
       return { ok: true, projects: describeProjects() }
     })
 
@@ -576,6 +640,31 @@ module.exports = {
         return builder(api, encoded, payload, target)
       })
 
+    handle('story.history.apply', async (payload) => {
+      const { id, direction } = payload
+      const projectEdit = projectHistory.get(id)
+      if (projectEdit) {
+        projects = projectEdit[direction === 'undo' ? 'before' : 'after']
+        ctx.storage.set(PROJECTS_KEY, projects)
+        notifyWindows('story.refresh', { reason: 'history' })
+        return { ok: true }
+      }
+      const api = await client()
+      const result = await api.post(`${historyRoute(id)}/${direction}`, {})
+      if (result.created) {
+        projects = result.exists ? addProject(projects, result.path) : removeProject(projects, result.path)
+        ctx.storage.set(PROJECTS_KEY, projects)
+        notifyWindows('story.refresh', { reason: 'history', dbPath: result.path })
+      }
+      broadcastDbChanged(result.path, [])
+      return result
+    })
+    handle('story.history.drop', async ({ id }) => {
+      if (projectHistory.delete(id)) return { ok: true }
+      const api = await client()
+      return api.del(historyRoute(id))
+    })
+
     handle('story.service.ensure', async () => {
       const { health } = await ensureApiV2()
       return { ok: true, health, status: statusPayload() }
@@ -597,7 +686,7 @@ module.exports = {
         const target = projectPath(payload)
         const { api, health } = await ensureApiV2()
         const encoded = payload.projectId || encodeProjectId(target)
-        return fn(api, encoded, payload, target, health)
+        return fn(withHistory(api, WRITE_LABELS[topic], health.features), encoded, payload, target, health)
       })
 
     v2('story.schema', (api, id) => api.get(`/api/projects/${id}/schema`))
@@ -628,6 +717,18 @@ module.exports = {
       const result = await api.del(`/api/projects/${id}/tables/${encodeURIComponent(String(payload.table || ''))}/${encodeURIComponent(String(payload.pk || ''))}`, payload.body ?? { actions: [] })
       broadcastDbChanged(target, [payload.table])
       return result
+    })
+    v2('story.deleteTableRows', async (api, id, payload, target, health) => {
+      const table = encodeURIComponent(String(payload.table || ''))
+      if (health.features?.includes('operationHistory')) {
+        await api.post(`/api/projects/${id}/tables/${table}/delete-rows`, { rows: payload.rows })
+      } else {
+        for (const { pk, actions } of payload.rows) {
+          await api.del(`/api/projects/${id}/tables/${table}/${encodeURIComponent(pk)}`, { actions })
+        }
+      }
+      broadcastDbChanged(target, [payload.table])
+      return { ok: true }
     })
     v2('story.graph', (api, id, payload) =>
       api.get(`/api/projects/${id}/graph`, {
@@ -716,7 +817,7 @@ module.exports = {
 
     const taskList = async (payload = {}) => {
       const { api } = await ensureApiV2()
-      return api.get('/api/jobs', {
+      const result = await api.get('/api/jobs', {
         query: {
           offset: payload.offset,
           limit: payload.limit,
@@ -724,11 +825,14 @@ module.exports = {
           state: payload.state,
         },
       })
+      await recordJobs(result.jobs)
+      return result
     }
     const taskDetail = async (payload = {}) => {
       if (!payload.id) throw storyError('E_INVALID', '缺少任务 id')
       const { api } = await ensureApiV2()
       const result = await api.get(`/api/jobs/${encodeURIComponent(String(payload.id))}`)
+      await recordJobHistory(result.job)
       return { job: { ...result.job, outputs: jobOutputs(result.job) } }
     }
     const taskLogs = async (payload = {}) => {
@@ -795,16 +899,17 @@ module.exports = {
 
     handle('story.migrate', async (payload) => {
       const encoded = payload.projectId || encodeProjectId(projectPath(payload))
-      const api = await client()
-      const result = await api.post(`/api/projects/${encoded}/migrate`, { confirm: true }, { timeoutMs: 60_000 })
+      const { api, health } = await ensureApiV2()
+      const result = await withHistory(api, WRITE_LABELS['story.migrate'], health.features).post(`/api/projects/${encoded}/migrate`, { confirm: true }, { timeoutMs: 60_000 })
+      if (typeof payload.path === 'string') broadcastDbChanged(payload.path, [])
       return result
     })
 
     handle('story.review.save', async (payload) => {
       const encoded = payload.projectId || encodeProjectId(projectPath(payload))
       if (!encoded) throw storyError('E_INVALID', '缺少 projectId')
-      const api = await client()
-      const result = await api.patch(`/api/projects/${encoded}/review`, payload.patch ?? payload.body ?? payload)
+      const { api, health } = await ensureApiV2()
+      const result = await withHistory(api, WRITE_LABELS['story.review.save'], health.features).patch(`/api/projects/${encoded}/review`, payload.patch ?? payload.body ?? payload)
       if (typeof payload.path === 'string') broadcastDbChanged(payload.path, [])
       return result
     })
@@ -863,7 +968,7 @@ module.exports = {
       const result = await api.post(
         '/api/jobs',
         { kind: request.kind, dbPath: request.dbPath, args: request.args, models },
-        { timeoutMs: 15_000 },
+        { timeoutMs: 15_000, historySession: features.includes('operationHistory') ? historySession : undefined },
       )
       aggregator.apply({
         type: 'queued',
@@ -934,7 +1039,9 @@ module.exports = {
 
     handle('story.jobs.list', async () => {
       const api = await client()
-      return api.get('/api/jobs', { query: { limit: 50 } })
+      const result = await api.get('/api/jobs', { query: { limit: 50 } })
+      await recordJobs(result.jobs)
+      return result
     })
 
     handle('story.jobs.cancel', async (payload) => {
@@ -1017,6 +1124,7 @@ module.exports = {
           log(`停止故事服务失败：${safe(error && error.message)}`)
         }
       }
+      await fs.rm(path.join(serviceStateDir(), 'history', historySession), { recursive: true, force: true }).catch(() => undefined)
     })
 
     log(`已加载（状态目录 ${serviceStateDir()}）`)

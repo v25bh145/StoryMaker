@@ -205,6 +205,13 @@ def build_record_routes(
 
         return await guard(run)
 
+    async def remove_rows(request: Request) -> JSONResponse:
+        body = await _body(request)
+        return await guard(lambda: {"plans": records_module.delete_rows(
+            project_path(request), request.path_params["table"], body.get("rows"),
+            connections=connections, jobs=jobs,
+        )})
+
     async def merge(request: Request) -> JSONResponse:
         body = await _body(request)
         return await guard(lambda: merge_records.merge_records(project_path(request), request.path_params["type"], body,
@@ -233,6 +240,7 @@ def build_record_routes(
         Route("/api/projects/{projectId}/records/{type}/{id}/save", save_record, methods=["POST"]),
         Route("/api/projects/{projectId}/records/{type}/{id}/delete-plan", record_plan, methods=["GET"]),
         Route("/api/projects/{projectId}/records/{type}/{id}", remove_record, methods=["DELETE"]),
+        Route("/api/projects/{projectId}/tables/{table}/delete-rows", remove_rows, methods=["POST"]),
         Route("/api/projects/{projectId}/tables/{table}/{pk}/delete-plan", table_plan, methods=["GET"]),
         Route("/api/projects/{projectId}/tables/{table}/{pk}", remove_row, methods=["DELETE"]),
     ]

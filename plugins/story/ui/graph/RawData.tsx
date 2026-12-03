@@ -41,6 +41,9 @@ function defaultFor(column: Column): unknown {
   return Number.isFinite(numeric) ? numeric : undefined
 }
 
+type RawDraft = { edits: Record<string, { row: Row; values: Row }>; inserts: Row[] }
+const emptyDraft: RawDraft = { edits: {}, inserts: [] }
+
 export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: string; table: string; initialMatch?: RawMatch; onDirty: (dirty: boolean) => void }) {
   const [schema, setSchema] = useState<Schema | null>(null)
   const [rows, setRows] = useState<Row[]>([])
@@ -52,9 +55,29 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
   const [filterOp, setFilterOp] = useState(initialMatch ? 'eq' : 'contains')
   const [filterValue, setFilterValue] = useState(initialMatch?.value ?? '')
   const [appliedFilter, setAppliedFilter] = useState(initialMatch ? [{ column: initialMatch.field, op: 'eq', value: initialMatch.value }] : [])
-  const [edits, setEdits] = useState<Map<string, { row: Row; values: Row }>>(new Map())
-  const [inserts, setInserts] = useState<Row[]>([])
-  const [deletes, setDeletes] = useState<Set<string>>(new Set())
+  const [draft, setDraft] = useState(emptyDraft)
+  const { edits, inserts } = draft
+  const historyScope = JSON.stringify(['raw', dbPath, table])
+  const draftRef = useRef(draft)
+  const applyDraft = useCallback((next: RawDraft) => {
+    draftRef.current = next
+    setDraft(next)
+  }, [])
+  const editDraft = (label: string, update: (before: RawDraft) => RawDraft, group?: string) => {
+    const before = draftRef.current
+    const next = update(before)
+    if (JSON.stringify(before) === JSON.stringify(next)) return
+    sdk.recordHistory(label, historyScope, before, next, group)
+    applyDraft(next)
+  }
+  useEffect(() => {
+    let active = true
+    const off = sdk.onHistoryApply<RawDraft>(historyScope, applyDraft)
+    void sdk.readHistory<RawDraft>(historyScope).then((saved) => {
+      if (active && saved && draftRef.current === emptyDraft) applyDraft(saved)
+    }).catch(() => undefined)
+    return () => { active = false; off() }
+  }, [applyDraft, historyScope])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
@@ -72,8 +95,8 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
   }, [schema, table])
   const oldSchema = (schema?.schemaVersion ?? 25) < (schema?.currentSchemaVersion ?? 25)
   const readonly = oldSchema || !meta || meta.readonly || !schema?.tables.some((item) => item.name === table)
-  const dirty = edits.size > 0 || inserts.length > 0 || deletes.size > 0
-  const dirtyCount = edits.size + inserts.length + deletes.size
+  const dirtyCount = Object.keys(edits).length + inserts.length
+  const dirty = dirtyCount > 0
 
   const load = useCallback(async () => {
     const request = ++requestRef.current
@@ -102,18 +125,22 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
   }, [dbPath, dir, appliedFilter, offset, order, schema, table])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => sdk.onEvent('story.dbChanged', (payload) => {
+    if ((payload as { dbPath?: string })?.dbPath === dbPath && !dirty) void load()
+  }), [dbPath, dirty, load])
 
   const setCell = (row: Row, column: Column, value: unknown) => {
     if (!meta || readonly || isReadonly(column)) return
     const key = keyOf(meta, row)
-    setEdits((previous) => {
-      const next = new Map(previous)
-      const current = next.get(key) ?? { row, values: { ...row } }
+    editDraft('编辑故事数据', (previous) => {
+      const next = { ...previous.edits }
+      const current = next[key] ?? { row, values: { ...row } }
       const values = { ...current.values, [column.name]: value }
       const changed = Object.keys(values).some((name) => JSON.stringify(values[name] ?? null) !== JSON.stringify(current.row[name] ?? null))
-      if (changed) next.set(key, { row: current.row, values }); else next.delete(key)
-      return next
-    })
+      if (changed) next[key] = { row: current.row, values }
+      else delete next[key]
+      return { ...previous, edits: next }
+    }, `${key}:${column.name}`)
   }
 
 
@@ -145,10 +172,10 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
     const ask = bulkAsk
     setBulkAsk(null)
     try {
-      for (const { pk, plan } of ask.prepared) {
-        const actions = (plan.blockers ?? []).map((blocker) => ({ table: blocker.table, column: blocker.column, action: 'null' }))
-        await call('story.deleteTableRow', { path: dbPath, table, pk, body: { actions } }, 30_000)
-      }
+      const rows = ask.prepared.map(({ pk, plan }) => ({
+        pk, actions: (plan.blockers ?? []).map((blocker) => ({ table: blocker.table, column: blocker.column, action: 'null' })),
+      }))
+      await call('story.deleteTableRows', { path: dbPath, table, rows }, 30_000)
       setSelected(new Set())
       setSaved(`已删除 ${ask.count} 行`)
       await load()
@@ -186,7 +213,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
     setConflictRows([])
     setError('')
     try {
-      const updates = [...edits.values()].map(({ row, values }) => {
+      const updates = Object.values(edits).map(({ row, values }) => {
         const changedNames = Object.keys(values).filter((name) => JSON.stringify(values[name] ?? null) !== JSON.stringify(row[name] ?? null))
         const base = Object.fromEntries(changedNames.map((name) => [name, row[name] ?? null]))
         const next = Object.fromEntries(changedNames.map((name) => [name, values[name] ?? null]))
@@ -195,10 +222,10 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
       const body = {
         updates,
         inserts: inserts.map((row) => ({ values: Object.fromEntries(meta.columns.filter((column) => !isReadonly(column, true) && row[column.name] !== undefined).map((column) => [column.name, row[column.name]])) })),
-        deletes: [...deletes].map((key) => ({ pk: JSON.parse(key) })),
       }
       await call('story.mutateRows', { path: dbPath, table, body }, 30_000)
-      setEdits(new Map()); setInserts([]); setDeletes(new Set())
+      sdk.clearHistoryDraft(historyScope)
+      applyDraft(emptyDraft)
       setSaved(`已保存 ${new Date().toLocaleTimeString()}`)
       await load()
       return true
@@ -216,7 +243,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
       saving.current = false
       setBusy(false)
     }
-  }, [busy, dbPath, deletes, dirty, edits, inserts, load, meta, readonly, table])
+  }, [applyDraft, busy, dbPath, dirty, edits, historyScope, inserts, load, meta, readonly, table])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -255,7 +282,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
 
   const display: DisplayRow[] = [
     ...inserts.map((row, index) => ({ row: { ...row, __new: true, __index: index }, key: `new:${index}`, isNew: true, index })),
-    ...rows.filter((row) => !deletes.has(keyOf(meta!, row))).map((row) => ({ row: (edits.get(keyOf(meta!, row))?.values ?? row) as Row, key: keyOf(meta!, row) })),
+    ...rows.map((row) => ({ row: edits[keyOf(meta!, row)]?.values ?? row, key: keyOf(meta!, row) })),
   ]
   return (
     <div className="raw-page">
@@ -263,7 +290,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
         <h2>{table} <small>{total} 行</small></h2>
         <div className="raw-actions">
           <button onClick={() => void load()} disabled={busy}>刷新</button>
-          <button onClick={() => { setInserts((previous) => [...previous, Object.fromEntries(meta.columns.map((column) => [column.name, defaultFor(column)]))]) }} disabled={busy || readonly || table === 'T0_1_meta'}>新增行</button>
+          <button onClick={() => { editDraft('新增数据行', (previous) => ({ ...previous, inserts: [...previous.inserts, Object.fromEntries(meta.columns.map((column) => [column.name, defaultFor(column)]))] })) }} disabled={busy || readonly || table === 'T0_1_meta'}>新增行</button>
           <button onClick={() => void removeSelected()} disabled={busy || readonly || selected.size === 0}>删除选中{selected.size ? ` (${selected.size})` : ''}</button>
           <button className="primary" onClick={() => void save()} disabled={!dirty || busy || readonly || jobBusy}>保存{dirty ? ` (${dirtyCount})` : ''}</button>
         </div>
@@ -275,7 +302,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
         <div className="banner warn">
           数据已被外部修改，保存被拒绝。
           {conflictRows.length > 0 && <ul className="conflict-list">{conflictRows.map((row) => <li key={row}>{row}</li>)}</ul>}
-          <button onClick={() => { setConflict(false); setConflictRows([]); setEdits(new Map()); setInserts([]); setDeletes(new Set()); void load() }}>重新加载</button>
+          <button onClick={() => { setConflict(false); setConflictRows([]); editDraft('放弃数据修改', () => emptyDraft); void load() }}>重新加载</button>
           <button onClick={() => { setConflict(false); setConflictRows([]) }}>取消</button>
         </div>
       )}
@@ -293,7 +320,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
             <button onClick={() => setOffset(Math.max(0, offset - PAGE))} disabled={busy || offset === 0}>上一页</button>
             <button onClick={() => setOffset(offset + PAGE)} disabled={busy || offset + PAGE >= total}>下一页</button>
           </div>
-          <div className="raw-grid-wrap">
+          <div className="raw-grid-wrap" data-history-edit>
             <table className="raw-grid">
               <thead><tr><th><input type="checkbox" checked={display.length > 0 && display.every((item) => item.isNew || selected.has(item.key))} onChange={(event) => setSelected(event.target.checked ? new Set(display.filter((item) => !item.isNew).map((item) => item.key)) : new Set())} /></th><th>#</th><th>操作</th>{meta!.columns.map((column) => <th key={column.name} className={column.primaryKey ? 'pk' : ''}>{column.name}<small>{column.type}</small></th>)}</tr></thead>
               <tbody>
@@ -302,7 +329,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
                     <td><input type="checkbox" checked={selected.has(key)} disabled={isNew} onChange={(event) => { setSelected((previous) => { const next = new Set(previous); if (event.target.checked) next.add(key); else next.delete(key); return next }) }} /></td>
                     <td className="num">{rowIndex + 1}</td>
                     <td><button className="row-del" disabled={busy || readonly} onClick={() => {
-                      if (isNew) setInserts((previous) => previous.filter((_, itemIndex) => itemIndex !== index))
+                      if (isNew) editDraft('移除未保存的数据行', (previous) => ({ ...previous, inserts: previous.inserts.filter((_, itemIndex) => itemIndex !== index) }))
                       else { void removeRow(row) }
                     }}>删除</button></td>
                     {meta!.columns.map((column) => (
@@ -313,7 +340,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
                           readonly={readonly || isReadonly(column, isNew)}
                           disabled={busy}
                           onChange={(value) => isNew
-                            ? setInserts((previous) => previous.map((item, itemIndex) => itemIndex === index ? { ...item, [column.name]: value } : item))
+                            ? editDraft('编辑新增数据行', (previous) => ({ ...previous, inserts: previous.inserts.map((item, itemIndex) => itemIndex === index ? { ...item, [column.name]: value } : item) }), `${key}:${column.name}`)
                             : setCell(row, column, value)}
                         />
                       </td>

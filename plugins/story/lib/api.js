@@ -43,6 +43,7 @@ function createClient(options = {}) {
         method,
         headers: {
           Authorization: `Bearer ${token}`,
+          ...(requestOptions.historySession ? { 'X-Story-History': requestOptions.historySession } : {}),
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -78,7 +79,8 @@ function createClient(options = {}) {
       throw storyError(`E_STORY_HTTP_${response.status}`, `请求失败（${response.status}）：${method} ${route}`)
     }
 
-    return payload && typeof payload === 'object' && 'ok' in payload ? payload : (payload ?? {})
+    const historyId = requestOptions.historySession ? response.headers.get('X-Story-History') : null
+    return historyId ? { ...payload, historyId } : (payload ?? {})
   }
 
   return {

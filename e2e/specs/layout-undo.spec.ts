@@ -2,13 +2,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '../support/fixtures'
 
-/**
- * 「编辑 → 撤销/重做」不只管文本，也管布局。
- *
- * 分流规则：先问焦点窗口（文本编辑器能撤就撤文本），它回 handled:false
- * 才回退到布局历史——移动/调整窗口、新建、关闭、合并、拆出、应用预设。
- */
-
 test('拖窗口后撤销回到原位，重做再挪回去', async ({ sm }) => {
   const before = (await sm.windowById('g1'))!.geometry
 
@@ -65,7 +58,7 @@ test('合并窗口后撤销，两个组各自回来', async ({ sm, tmpDir }) => 
   await sm.waitForReady(restoredEditor.id)
 })
 
-test('焦点在文本编辑器时，撤销先撤文本、不动布局', async ({ sm, tmpDir }) => {
+test('文本编辑后焦点切到另一窗口，撤销仍先回退文本', async ({ sm, tmpDir }) => {
   const file = path.join(tmpDir, 'b.txt')
   fs.writeFileSync(file, 'hello', 'utf8')
 
@@ -75,13 +68,31 @@ test('焦点在文本编辑器时，撤销先撤文本、不动布局', async ({
   await content.press('End')
   await content.pressSequentially(' world')
   await expect(content).toContainText(' world')
+  await sm.request('main', 'window.focus', { id: 'g1' })
 
   await sm.command('app.undo')
   await expect.poll(async () => content.textContent()).not.toContain(' world')
-  // 文本撤销没有动布局：两个窗口都还在。
+  // 编辑和打开窗口按时间排序。
   expect((await sm.windows()).length).toBe(2)
 
-  // 文本撤销栈空了以后再撤，才轮到布局。
+  // 再撤销一步时回退打开窗口。
   await sm.command('app.undo')
   await expect.poll(async () => (await sm.windows()).length).toBe(1)
+})
+
+
+test('保存和删除布局预设可撤销和重做', async ({ sm }) => {
+  const first = await sm.request<{ id: string }>('main', 'layout.presets.save')
+  const getPresets = () => sm.request<Array<{ id: string }>>('main', 'layout.presets.list')
+  await sm.request('main', 'layout.presets.delete', { id: first.id })
+  expect(await getPresets()).toHaveLength(0)
+
+  await sm.command('app.undo')
+  expect(await getPresets()).toMatchObject([{ id: first.id }])
+  await sm.command('app.undo')
+  expect(await getPresets()).toHaveLength(0)
+  await sm.command('app.redo')
+  expect(await getPresets()).toMatchObject([{ id: first.id }])
+  await sm.command('app.redo')
+  expect(await getPresets()).toHaveLength(0)
 })

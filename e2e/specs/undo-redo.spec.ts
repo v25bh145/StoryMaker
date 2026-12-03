@@ -8,7 +8,7 @@ const editMenu = (items: NativeMenuItem[]): NativeMenuItem[] =>
   items.find((item) => item.label === '编辑')?.submenu ?? []
 
 test.describe('撤销与重做', () => {
-  test('编辑菜单里的撤销/重做接到焦点窗口，Markdown 与源码编辑器都能用', async ({ tmpDir }) => {
+  test('Markdown 与源码编辑器都使用编辑菜单里的撤销和重做', async ({ tmpDir }) => {
     const markdown = path.join(tmpDir, 'note.md')
     const text = path.join(tmpDir, 'note.txt')
     fs.writeFileSync(markdown, '', 'utf8')

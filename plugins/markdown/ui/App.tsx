@@ -2,13 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
-import { EditorState } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import Placeholder from '@tiptap/extension-placeholder'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
-import { mergeAttributes } from '@tiptap/core'
+import { mergeAttributes, type JSONContent } from '@tiptap/core'
 import Image from '@tiptap/extension-image'
 import { TableKit } from '@tiptap/extension-table'
 import { Mathematics } from '@tiptap/extension-mathematics'
@@ -17,6 +16,8 @@ import { bridge } from '@storymaker/plugin-sdk'
 import { setImagePicker, setLatexPrompt, SlashCommands } from './slash-menu'
 
 const sdk = bridge()
+sdk.enableHistoryShortcuts()
+const historyScope = (path: string) => JSON.stringify(['markdown', path])
 
 const MARKDOWN_EXTENSIONS = ['.md', '.markdown', '.mkd']
 
@@ -118,6 +119,7 @@ export function App(): ReactElement {
   /** 引用的文件已经不在了：保存时问新位置。 */
   const missingRef = useRef(false)
   const applyingRef = useRef(true)
+  const savedDocument = useRef('')
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const flash = useCallback((kind: 'info' | 'error', text: string) => {
@@ -160,7 +162,7 @@ export function App(): ReactElement {
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ link: { openOnClick: false, autolink: true } }),
+      StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true } }),
       Markdown.configure({ indentation: { style: 'space', size: 2 } }),
       Placeholder.configure({ placeholder: '开始写 Markdown…（输入 “/” 插入块）' }),
       TaskList,
@@ -172,9 +174,14 @@ export function App(): ReactElement {
     ],
     content: '',
     editorProps: { attributes: { class: 'md-prose', spellcheck: 'false' } },
-    onUpdate: () => {
+    onUpdate: ({ editor, transaction }) => {
       if (applyingRef.current) return
-      if (!dirtyRef.current) setDirtyFlag(true)
+      const before = transaction.before.toJSON() as JSONContent
+      const after = editor.getJSON()
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        sdk.recordHistory('编辑 Markdown', historyScope(pathRef.current), before, after, 'markdown')
+      }
+      setDirtyFlag(JSON.stringify(after) !== savedDocument.current)
     },
   })
 
@@ -189,12 +196,7 @@ export function App(): ReactElement {
       applyingRef.current = true
       try {
         editor.commands.setContent(content, { contentType: 'markdown', emitUpdate: false })
-        // 载入文件不算一次用户编辑：重建 state 把撤销栈清空。
-        // 否则第一次撤销会退回「空文档」，看起来就是刚打开的文件被清空了。
-        const { view, state } = editor
-        view.updateState(
-          EditorState.create({ schema: state.schema, doc: state.doc, plugins: state.plugins }),
-        )
+        savedDocument.current = JSON.stringify(editor.getJSON())
       } finally {
         applyingRef.current = false
       }
@@ -238,6 +240,7 @@ export function App(): ReactElement {
     if (!picked) return false
     setBusy(true)
     try {
+      const document = JSON.stringify(editor.getJSON())
       const markdown = editor.getMarkdown()
       const content = markdown.endsWith('\n') ? markdown : `${markdown}\n`
       const result = await sdk.request<WriteResult>('plugin:markdown', 'markdown.writeFile', {
@@ -245,6 +248,8 @@ export function App(): ReactElement {
         content,
         expectedMtimeMs: null,
       })
+      sdk.clearHistoryDraft(historyScope(current))
+      savedDocument.current = document
       pathRef.current = picked
       setFilePath(picked)
       mtimeRef.current = result.mtimeMs
@@ -270,6 +275,7 @@ export function App(): ReactElement {
     if (missingRef.current) return saveAs()
     setBusy(true)
     try {
+      const document = JSON.stringify(editor.getJSON())
       const markdown = editor.getMarkdown()
       const content = markdown.endsWith('\n') ? markdown : `${markdown}\n`
       const result = await sdk.request<WriteResult>('plugin:markdown', 'markdown.writeFile', {
@@ -278,7 +284,9 @@ export function App(): ReactElement {
         expectedMtimeMs: mtimeRef.current ?? undefined,
       })
       mtimeRef.current = result.mtimeMs
-      setDirtyFlag(false)
+      savedDocument.current = document
+      sdk.clearHistoryDraft(historyScope(target))
+      setDirtyFlag(JSON.stringify(editor.getJSON()) !== document)
       setExternal(null)
       flash('info', '已保存')
       return true
@@ -318,6 +326,11 @@ export function App(): ReactElement {
         sdk.setTitle(baseName(target))
         void sdk.request('plugin:markdown', 'markdown.watch', { path: target }).catch(() => undefined)
         applyContent(file.content)
+        const recovered = await sdk.readHistory<JSONContent>(historyScope(target))
+        if (!disposed && recovered && !dirtyRef.current) {
+          editor.commands.setContent(recovered, { emitUpdate: false })
+          setDirtyFlag(JSON.stringify(recovered) !== savedDocument.current)
+        }
       } catch (error) {
         if (disposed) return
         if (errorCode(error) === 'E_NOT_FOUND') {
@@ -387,28 +400,27 @@ export function App(): ReactElement {
     return () => setImagePicker(null)
   }, [])
 
+  useEffect(() => sdk.onHistoryApply<JSONContent>(historyScope(filePath), (document) => {
+    editor?.commands.setContent(document, { emitUpdate: false })
+    setDirtyFlag(JSON.stringify(document) !== savedDocument.current)
+  }), [editor, filePath, setDirtyFlag])
+
   useEffect(() => {
-    void sdk.onRequest('window.command', async (payload) => {
+    const offCommand = sdk.onRequest('window.command', async (payload) => {
       const commandId = (payload as { commandId?: string } | null)?.commandId
       if (commandId === 'markdown.save') {
         await save()
         return { handled: true }
       }
-      if (commandId === 'app.undo' || commandId === 'app.redo') {
-        const chain = editor?.chain().focus()
-        if (!chain) return { handled: false }
-        const done = commandId === 'app.undo' ? chain.undo().run() : chain.redo().run()
-        return { handled: done === true }
-      }
       return { handled: false }
     })
-    void sdk.onRequest('window.save', async (payload) => {
+    const offSave = sdk.onRequest('window.save', async (payload) => {
       if ((payload as { dryRun?: boolean } | null)?.dryRun) return { supported: true }
       const saved = await save()
       if (!saved) throw new Error('保存失败')
       return { saved: true }
     })
-    void sdk.onBeforeClose(async () => {
+    const offClose = sdk.onBeforeClose(async () => {
       if (!dirtyRef.current) return true
       const choice = await sdk.confirm({
         title: '关闭窗口',
@@ -421,6 +433,7 @@ export function App(): ReactElement {
       if (choice === 2) return save()
       return choice === 1
     })
+    return () => { offCommand(); offSave(); offClose() }
   }, [save])
 
   const onKeyDown = useCallback(

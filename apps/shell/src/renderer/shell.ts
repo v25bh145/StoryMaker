@@ -181,7 +181,7 @@ export interface LayoutTabSnapshot {
  * 布局历史里的一条：只记「窗口怎么摆」。
  *
  * 标签的 sessionState 会原样存下来，撤销「关闭窗口」时窗口回到原来的位置，
- * 里面打开的文件/文件夹也跟着回来；撤销文本编辑不在这一层。
+ * 里面打开的文件/文件夹也跟着回来；内容编辑另有同栈记录。
  */
 export interface LayoutSnapshot {
   label: string
@@ -190,6 +190,13 @@ export interface LayoutSnapshot {
   focusedId: string | null
   zCounter: number
 }
+
+type HistoryDirection = 'undo' | 'redo'
+type HistoryEntry =
+  | { kind: 'layout'; label: string; snapshot: LayoutSnapshot }
+  | { kind: 'story'; label: string; id: string }
+  | { kind: 'presets'; label: string; presets: LayoutPreset[] }
+  | { kind: 'window'; label: string; tabId: string; scope: string; before: unknown; after: unknown; group?: string; at: number }
 
 export interface ShellState {
   phase: 'loading' | 'ready' | 'error'
@@ -303,9 +310,12 @@ export class ShellRuntime {
   #z = 0
   #seq = 0
   #gseq = 0
-  /** 布局撤销/重做栈；只放窗口怎么摆，不放标签内容。 */
-  #undoStack: LayoutSnapshot[] = []
-  #redoStack: LayoutSnapshot[] = []
+  #undoStack: HistoryEntry[] = []
+  #redoStack: HistoryEntry[] = []
+  #historyBusy = false
+  #historyQueue = Promise.resolve()
+  #historyVersion = 0
+  #windowHistory = new Map<string, unknown>()
   /** 文件拖拽期间挂在 window 上的指针监听（插件 iframe 拿不到出框后的事件）。 */
   #entryPointerCleanup: (() => void) | null = null
   /** 拖动/拉伸开始前的布局，松手时只有真的动了才入栈。 */
@@ -416,6 +426,26 @@ export class ShellRuntime {
       )
     }
 
+    hub.handle('main', 'history.story', (payload, { from }) => {
+      if (from !== 'plugin:story') throw busError('E_INVALID', '故事库历史只能由故事插件记录')
+      const { id, label } = payload as { id: string; label: string }
+      this.#recordHistory({ kind: 'story', id, label })
+    })
+    hub.handle('main', 'history.read', (payload, { from }) => {
+      const { scope } = payload as { scope: string }
+      return this.#windowHistory.get(JSON.stringify([from.slice(4), scope])) ?? null
+    })
+    hub.handle('main', 'history.clearDraft', (payload, { from }) => {
+      const { scope } = payload as { scope: string }
+      this.#windowHistory.delete(JSON.stringify([from.slice(4), scope]))
+    })
+    hub.subscribe('main', 'history.window', (payload, { from }) => {
+      if (!from.startsWith('win:') || !this.getTab(from.slice(4))) return
+      const edit = payload as { label: string; scope: string; before: unknown; after: unknown; group?: string }
+      const tabId = from.slice(4)
+      this.#windowHistory.set(JSON.stringify([tabId, edit.scope]), edit.after)
+      this.#recordHistory({ ...edit, kind: 'window', tabId, at: Date.now() })
+    })
     hub.handle('main', 'window.create', async (payload) =>
       this.createWindow(payload as CreateWindowInput),
     )
@@ -1488,7 +1518,7 @@ export class ShellRuntime {
     this.store.setState({ guides: [], drag: null })
     const pending = this.#pendingInteraction
     this.#pendingInteraction = null
-    if (pending && this.#layoutChanged(pending)) this.#pushUndo(pending)
+    if (pending && this.#layoutChanged(pending)) this.#recordHistory({ kind: 'layout', label: pending.label, snapshot: pending })
     const group = this.resolveGroup(id)
     if (!group) return
     // 联动拉伸可能改了两个窗口的几何，逐个通知，插件才知道自己的窗口变了。
@@ -1506,41 +1536,89 @@ export class ShellRuntime {
     this.#pendingInteraction = this.#captureLayout(label)
   }
 
-  /** 布局撤销：先让焦点窗口处理文本撤销，它说没处理才回退到布局。 */
-  layoutUndo(): boolean {
-    const entry = this.#undoStack.pop()
+  async #replayHistory(direction: HistoryDirection): Promise<void> {
+    const version = this.#historyVersion
+    const source = direction === 'undo' ? this.#undoStack : this.#redoStack
+    const destination = direction === 'undo' ? this.#redoStack : this.#undoStack
+    const index = source.length - 1
+    const destinationIndex = destination.length
+    const entry = source.pop()
+    const verb = direction === 'undo' ? '撤销' : '重做'
     if (!entry) {
-      this.toast('info', '没有可撤销的布局操作')
-      return false
+      this.toast('info', `没有可${verb}的操作`)
+      return
     }
-    this.#redoStack.push(this.#captureLayout(entry.label))
-    this.#applyLayout(entry)
-    this.toast('info', `已撤销：${entry.label}`)
-    return true
-  }
-
-  layoutRedo(): boolean {
-    const entry = this.#redoStack.pop()
-    if (!entry) {
-      this.toast('info', '没有可重做的布局操作')
-      return false
+    this.#historyBusy = true
+    try {
+      let inverse = entry
+      if (entry.kind === 'layout') {
+        inverse = { ...entry, snapshot: this.#captureLayout(entry.label) }
+        this.#applyLayout(entry.snapshot)
+      } else if (entry.kind === 'presets') {
+        inverse = { ...entry, presets: this.presets }
+        this.store.setState({ presets: entry.presets })
+        this.scheduleMenuRebuild()
+        this.scheduleSave()
+      } else if (entry.kind === 'story') {
+        await this.hub.request('main', 'plugin:story', 'story.history.apply', { id: entry.id, direction }, { timeoutMs: 60_000 })
+      } else {
+        const value = direction === 'undo' ? entry.before : entry.after
+        const key = JSON.stringify([entry.tabId, entry.scope])
+        const previous = this.#windowHistory.get(key)
+        this.#windowHistory.set(key, value)
+        try {
+          if (this.getTab(entry.tabId)?.iframeReady) {
+            await this.hub.request('main', `win:${entry.tabId}`, 'window.history.apply', { scope: entry.scope, value })
+              .catch((error) => { if ((error as BusError)?.code !== 'E_UNKNOWN_TOPIC') throw error })
+          }
+        } catch (error) {
+          if (this.#windowHistory.get(key) === value) this.#windowHistory.set(key, previous)
+          throw error
+        }
+      }
+      if (version === this.#historyVersion) destination.push(inverse)
+      else if (direction === 'redo') destination.splice(destinationIndex, 0, inverse)
+      else this.#dropHistory(inverse)
+      if (entry.kind === 'window') entry.at = 0
+      this.toast('info', `已${verb}：${entry.label}`)
+    } catch (error) {
+      if (direction === 'undo' || version === this.#historyVersion) source.splice(index, 0, entry)
+      else this.#dropHistory(entry)
+      this.toast('error', messageOf(error))
+    } finally {
+      this.#historyBusy = false
     }
-    this.#undoStack.push(this.#captureLayout(entry.label))
-    this.#applyLayout(entry)
-    this.toast('info', `已重做：${entry.label}`)
-    return true
   }
 
   #recordLayout(label: string): void {
     if (!this.#historyEnabled) return
-    this.#pushUndo(this.#captureLayout(label))
+    this.#recordHistory({ kind: 'layout', label, snapshot: this.#captureLayout(label) })
   }
 
-  #pushUndo(snapshot: LayoutSnapshot): void {
-    this.#undoStack.push(snapshot)
-    if (this.#undoStack.length > 60) this.#undoStack.shift()
-    // 新的操作把重做栈截断：历史是一条线，不是树。
-    this.#redoStack = []
+  #recordHistory(entry: HistoryEntry): void {
+    if (!this.#historyEnabled) return
+    this.#historyVersion += 1
+    const prior = this.#undoStack.at(-1)
+    if (entry.kind === 'window' && prior?.kind === 'window' && entry.group
+      && prior.tabId === entry.tabId && prior.scope === entry.scope && prior.group === entry.group
+      && entry.at - prior.at < 600 && !this.#historyBusy && !this.#redoStack.length) {
+      this.#undoStack[this.#undoStack.length - 1] = { ...entry, before: prior.before }
+      return
+    }
+    this.#undoStack.push(entry)
+    const dropped = this.#redoStack.splice(0)
+    if (this.#undoStack.length > 60) dropped.push(this.#undoStack.shift()!)
+    for (const action of dropped) this.#dropHistory(action)
+  }
+
+  #dropHistory(entry: HistoryEntry): void {
+    if (entry.kind === 'story') {
+      void this.hub.request('main', 'plugin:story', 'story.history.drop', { id: entry.id }).catch(() => undefined)
+    }
+  }
+
+  #recordPresets(label: string): void {
+    this.#recordHistory({ kind: 'presets', label, presets: this.presets })
   }
 
   #captureLayout(label: string): LayoutSnapshot {
@@ -3181,24 +3259,6 @@ export class ShellRuntime {
     }
   }
 
-  /** 让焦点窗口处理文本撤销；返回 true 表示它真的动了（布局不要跟着动）。 */
-  async #undoInFocusedWindow(commandId: string): Promise<boolean> {
-    const tab = this.focusedWindow()
-    if (!tab) return false
-    try {
-      const result = await this.hub.request<{ handled?: boolean }>(
-        'main',
-        `win:${tab.id}`,
-        'window.command',
-        { commandId },
-        { timeoutMs: 1_500 },
-      )
-      return result?.handled === true
-    } catch {
-      return false
-    }
-  }
-
   async #runBuiltin(commandId: string): Promise<void> {
     const focused = this.focusedWindow()
     switch (commandId) {
@@ -3234,10 +3294,8 @@ export class ShellRuntime {
       }
       case 'app.undo':
       case 'app.redo': {
-        // 先问焦点窗口：文本编辑器能撤就撤文本，它说没处理（或没有焦点窗口）才撤布局。
-        if (await this.#undoInFocusedWindow(commandId)) return
-        if (commandId === 'app.undo') this.layoutUndo()
-        else this.layoutRedo()
+        this.#historyQueue = this.#historyQueue.then(() => this.#replayHistory(commandId === 'app.undo' ? 'undo' : 'redo'))
+        await this.#historyQueue
         return
       }
       case 'app.openFolderWindow': {
@@ -3299,6 +3357,7 @@ export class ShellRuntime {
       zCounter: snap.zCounter,
       groups: snap.groups,
     }
+    this.#recordPresets('保存布局预设')
     this.store.setState((state) => ({ presets: [...state.presets, preset] }))
     this.scheduleMenuRebuild()
     this.scheduleSave()
@@ -3309,7 +3368,8 @@ export class ShellRuntime {
     const next = name.trim()
     if (!next) return false
     const preset = this.presets.find((item) => item.id === id)
-    if (!preset) return false
+    if (!preset || preset.name === next) return false
+    this.#recordPresets('重命名布局预设')
     this.store.setState((state) => ({
       presets: state.presets.map((item) => (item.id === id ? { ...item, name: next } : item)),
     }))
@@ -3322,6 +3382,7 @@ export class ShellRuntime {
   overwritePreset(id: string): boolean {
     if (!this.presets.some((item) => item.id === id)) return false
     const snap = this.#presetSnapshot()
+    this.#recordPresets('更新布局预设')
     this.store.setState((state) => ({
       presets: state.presets.map((item) =>
         item.id === id
@@ -3342,6 +3403,7 @@ export class ShellRuntime {
 
   deletePreset(id: string): boolean {
     if (!this.presets.some((item) => item.id === id)) return false
+    this.#recordPresets('删除布局预设')
     this.store.setState((state) => ({ presets: state.presets.filter((item) => item.id !== id) }))
     this.scheduleMenuRebuild()
     this.scheduleSave()
@@ -3407,8 +3469,6 @@ export class ShellRuntime {
       this.#broadcastWindowEvent('window.closed', before.tabs[tabId]!)
     }
     this.store.setState({ groups: {}, tabs: {}, focusedId: null, drag: null, guides: [] })
-    this.#seq = 0
-    this.#gseq = 0
     this.#z = 0
 
     const desktop = this.desktop()

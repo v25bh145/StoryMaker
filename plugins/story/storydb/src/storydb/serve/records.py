@@ -696,35 +696,39 @@ def delete_row(
     connections,
     jobs,
 ) -> dict[str, Any]:
+    plans = delete_rows(db_path, table, [{**body, "pk": raw_pk}], connections=connections, jobs=jobs)
+    return {"deleted": True, "plan": plans[0]}
+
+
+def delete_rows(db_path, table, rows, *, connections, jobs) -> list[dict[str, Any]]:
+    if not isinstance(rows, list) or not rows or len(rows) > 500:
+        raise read_module.InvalidError("请选择要删除的数据行")
     path = str(Path(db_path).expanduser().resolve())
-    db = connections.get(path)
-    meta = data_module.table_meta(db, table)
-    pk = _parse_pk(meta, raw_pk)
-    actions = body.get("actions") or []
-    if not isinstance(actions, list):
-        raise read_module.InvalidError("actions 必须是数组")
-    action_map = {
-        (item.get("table"), item.get("column")): item
-        for item in actions
-        if isinstance(item, dict)
-    }
     guard = jobs.write_guard(path, owner="edit") if jobs is not None else data_module._null_guard()
-    write = data_module._open_write(path)
+    plans = []
     try:
-        with guard, write.transaction():
-            revision = body.get("revision")
-            if revision is not None and revision != data_module.revision(write):
-                raise StaleError("故事库已修改，请重新查看删除影响")
-            plan = _plan(write, table, pk)
-            _execute_delete(write, table, pk, plan, action_map)
+        with guard, data_module._open_write(path) as write, write.transaction():
+            meta = data_module.table_meta(write, table)
+            revision = data_module.revision(write) if any(isinstance(row, dict) and row.get("revision") is not None for row in rows) else None
+            for row in rows:
+                if not isinstance(row, dict) or "pk" not in row:
+                    raise read_module.InvalidError("缺少要删除的主键")
+                if row.get("revision") is not None and row["revision"] != revision:
+                    raise StaleError("故事库已修改，请重新查看删除影响")
+                pk = _parse_pk(meta, row["pk"])
+                actions = row.get("actions") or []
+                if not isinstance(actions, list):
+                    raise read_module.InvalidError("actions 必须是数组")
+                action_map = {(item.get("table"), item.get("column")): item for item in actions if isinstance(item, dict)}
+                plan = _plan(write, table, pk)
+                _execute_delete(write, table, pk, plan, action_map)
+                plans.append(plan)
     except sqlite3.IntegrityError as exc:
         raise data_module.ConflictError(
             str(exc), details={"table": table, "sqlite": getattr(exc, "sqlite_errorname", "")}
         ) from exc
-    finally:
-        write.close()
     connections.invalidate(path)
-    return {"deleted": True, "plan": plan}
+    return plans
 
 
 def record_delete_plan(db, kind: str, row_id: int) -> dict[str, Any]:
