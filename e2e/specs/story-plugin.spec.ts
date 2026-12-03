@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, StoryMakerApp } from '../support/fixtures'
+import { storyTestPython as PYTHON } from '../support/story-runtime'
 
-const PYTHON = process.env.STORYMAKER_TEST_STORY_PYTHON ?? '/Users/v25bh145/Documents/storyDB/.venv/bin/python'
 const hasPython = fs.existsSync(PYTHON)
 const BUNDLED = path.resolve('resources/python/bin/python3')
 const hasBundled = fs.existsSync(BUNDLED)

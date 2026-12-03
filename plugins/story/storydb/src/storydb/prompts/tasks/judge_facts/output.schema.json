@@ -1,0 +1,151 @@
+{
+  "type": "object",
+  "properties": {
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "truth": {
+            "type": "boolean"
+          },
+          "about": {
+            "type": "string"
+          },
+          "reveal_beat": {
+            "type": "string"
+          },
+          "importance": {
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "statement",
+          "kind",
+          "truth"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "knowledge": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "fact": {
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "since_beat": {
+            "type": "string"
+          },
+          "learned_from": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fact",
+          "entity",
+          "state",
+          "since_beat"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "knows"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "learned_from"
+              ],
+              "properties": {
+                "learned_from": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ],
+        "additionalProperties": true
+      }
+    },
+    "world_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "cost": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "string"
+          },
+          "exceptions": {
+            "type": "string"
+          },
+          "enforcement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "name",
+          "statement",
+          "description"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "facts",
+    "knowledge",
+    "world_rules"
+  ],
+  "additionalProperties": true
+}

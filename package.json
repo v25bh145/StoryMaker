@@ -2,6 +2,7 @@
   "name": "storymaker",
   "version": "0.1.1",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Electron in-app window framework with pluginable windows, menus and a message bus",
   "scripts": {
@@ -18,7 +19,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
-    "verify": "pnpm run typecheck && pnpm test && pnpm run verify:python && pnpm run build && pnpm run test:e2e"
+    "verify": "pnpm run typecheck && pnpm run build && pnpm test && pnpm run verify:python && pnpm run test:e2e"
   },
   "dependencies": {
     "@codemirror/commands": "^6.7.1",

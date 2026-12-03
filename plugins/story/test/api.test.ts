@@ -24,14 +24,14 @@ describe('createClient', () => {
       fetchImpl: async (url: string, init: { headers: Record<string, string> }) => {
         seen.url = url
         seen.headers = init.headers
-        return jsonResponse({ ok: true, title: '秒速五厘米' })
+        return jsonResponse({ ok: true, title: '灯塔来信' })
       },
     })
     const payload = await client.get('/api/projects/abc/overview')
     expect(client.base).toBe('http://127.0.0.1:4321')
     expect(seen.url).toBe('http://127.0.0.1:4321/api/projects/abc/overview')
     expect(seen.headers?.Authorization).toBe('Bearer tok-1')
-    expect(payload.title).toBe('秒速五厘米')
+    expect(payload.title).toBe('灯塔来信')
   })
 
   it('把 query 拼进去，跳过空值', async () => {

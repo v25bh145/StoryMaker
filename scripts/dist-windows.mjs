@@ -10,7 +10,7 @@ const archiveName = `python-${version}-embed-amd64.zip`
 const archiveHash = '59ff76e16e6597de47474fb22be69e7191a89116910d728ab735079b078e52db'
 const cacheDir = path.join(root, '.cache', 'python-runtime')
 const output = path.join(root, 'resources', 'python-win-x64')
-const storydb = path.resolve(root, process.env.STORYMAKER_STORYDB_SOURCE || '../storyDB')
+const storydb = path.resolve(root, process.env.STORYMAKER_STORYDB_SOURCE || 'plugins/story/storydb')
 const uv = process.env.STORYMAKER_UV || 'uv'
 
 function run(command, args, options) {

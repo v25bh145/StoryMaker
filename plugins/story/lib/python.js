@@ -12,7 +12,7 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { storyError } = require('./errors')
 
-const HINT = '运行 `pnpm run prepare:python` 生成内置运行时，或把 STORYMAKER_STORY_PYTHON 指向本机 venv 的 python'
+const HINT = '在 Apple Silicon Mac 上运行 `pnpm run prepare:python --download`，或把 STORYMAKER_STORY_PYTHON 指向已安装 StoryDB 的 Python'
 const MIN_VERSION = [3, 11]
 
 /** 支持双引号、单引号与反斜杠转义；不做变量展开。 */
@@ -109,7 +109,8 @@ function resolvePython(options = {}) {
 
   const override = String(env.STORYMAKER_STORY_PYTHON ?? '').trim()
   if (override) {
-    const parts = splitCommandLine(override)
+    // A literal executable path may contain spaces or Windows backslashes.
+    const parts = existsSync(override) ? [override] : splitCommandLine(override)
     if (parts.length > 0) {
       candidates.push({ source: 'env', command: parts[0], args: parts.slice(1) })
     }

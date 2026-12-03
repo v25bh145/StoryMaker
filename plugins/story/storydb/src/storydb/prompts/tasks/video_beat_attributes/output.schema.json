@@ -1,0 +1,57 @@
+{
+  "type": "object",
+  "required": [
+    "beats"
+  ],
+  "properties": {
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "function_tag": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "obstacle": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "value_from": {
+            "type": "string"
+          },
+          "value_to": {
+            "type": "string"
+          },
+          "emotion": {
+            "type": "integer",
+            "minimum": -5,
+            "maximum": 5
+          },
+          "tension": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "story_time": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

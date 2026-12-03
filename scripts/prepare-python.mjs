@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
   FFMPEG_SOURCE,
@@ -32,7 +32,7 @@ import {
   validateRelease,
 } from './lib/python-runtime.mjs'
 
-const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const RUNTIME_DIR = path.join(ROOT, RUNTIME_LAYOUT.dir)
 const CACHE_DIR = path.join(ROOT, '.cache', 'python-runtime')
 
@@ -43,7 +43,7 @@ function parseArgs(argv) {
     skipFfmpeg: false,
     fromCache: null,
     ffprobePath: null,
-    storydbPath: path.resolve(ROOT, '..', 'storyDB'),
+    storydbPath: path.resolve(ROOT, process.env.STORYMAKER_STORYDB_SOURCE || 'plugins/story/storydb'),
   }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -199,11 +199,12 @@ async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (!options.download) {
     console.log(describePlan().join('\n'))
+    log(`StoryDB 源码：${path.relative(ROOT, options.storydbPath)}`)
     if (await exists(path.join(RUNTIME_DIR, RUNTIME_LAYOUT.manifest))) {
       log(`已有产物：${path.relative(ROOT, path.join(RUNTIME_DIR, RUNTIME_LAYOUT.manifest))}`)
     } else {
       log('还没有产物；上面是真跑时要做的五步。')
-      log('要真跑：node scripts/prepare-python.mjs --download   # 或 pnpm --silent run prepare:python -- --download')
+    log('要真跑：pnpm run prepare:python --download')
     }
     return
   }

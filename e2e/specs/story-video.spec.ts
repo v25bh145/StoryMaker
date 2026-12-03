@@ -1,9 +1,16 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, repoRoot, test, StoryMakerApp } from '../support/fixtures'
+import { expect, repoRoot, StoryMakerApp } from '../support/fixtures'
+import { storyTestPython as PYTHON } from '../support/story-runtime'
+import { test } from '../support/story'
+
+let currentDb: string
+test.beforeAll(async ({ storyDbs }) => {
+  if (storyDbs) currentDb = storyDbs.current
+})
 
 /**
  * 视频链路。
@@ -13,8 +20,6 @@ import { expect, repoRoot, test, StoryMakerApp } from '../support/fixtures'
  * 不调模型。真跑的验收留给配了密钥的机器（见票 11 的备注）。
  */
 
-const PYTHON = process.env.STORYMAKER_TEST_STORY_PYTHON ?? '/Users/v25bh145/Documents/storyDB/.venv/bin/python'
-const V23 = '/Users/v25bh145/Documents/storyDB/example/ai短剧-示例/重生归来：嫁给煞神做靠山 1.db'
 const PHASES = ['probe', 'dialogue', 'shots', 'keyframes', 'vision', 'scenes', 'beats', 'entities', 'persist']
 
 function sandbox(): { userDataDir: string; work: string } {
@@ -83,7 +88,7 @@ test.describe('story 视频链路', () => {
     const video = path.join(work, 'clip.mp4')
     fs.writeFileSync(video, 'not-a-real-video')
     // 库里得先有「一本项目」才会渲染任务页；用示例库的副本占位（假视频作业不碰它）。
-    fs.copyFileSync(V23, dbPath)
+    fs.copyFileSync(currentDb, dbPath)
     const sm = await StoryMakerApp.launch({
       userDataDir,
       env: {
@@ -141,8 +146,9 @@ test.describe('story 视频链路', () => {
 })
 
 test('新建故事库的视频导入遇到持续限流时保留重试入口', async ({ tmpDir }) => {
-  const ffmpeg = path.join(repoRoot, 'resources/python/bin', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
-  test.skip(!fs.existsSync(PYTHON) || !fs.existsSync(ffmpeg), '需要 storyDB Python 与 ffmpeg')
+  const bundled = path.join(repoRoot, 'resources', 'python', 'bin', 'ffmpeg')
+  const ffmpeg = fs.existsSync(bundled) ? bundled : 'ffmpeg'
+  test.skip(!fs.existsSync(PYTHON) || spawnSync(ffmpeg, ['-version']).status !== 0, '需要 StoryDB 测试环境与 ffmpeg')
   const source = path.join(tmpDir, 'clip.mp4')
   const output = path.join(tmpDir, 'video.db')
   execFileSync(ffmpeg, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=24:d=2', '-c:v', 'libx264', source])
@@ -165,7 +171,7 @@ test('新建故事库的视频导入遇到持续限流时保留重试入口', as
       STORYMAKER_STORY_SKIP_IMPORT: '1',
       STORYMAKER_TEST_OPEN_FILE: source,
       STORYMAKER_TEST_SAVE_FILE: output,
-      PATH: [path.dirname(ffmpeg), process.env.PATH].filter(Boolean).join(path.delimiter),
+      PATH: [ffmpeg === bundled ? path.dirname(bundled) : '', process.env.PATH].filter(Boolean).join(path.delimiter),
     } })
     try {
       const config = { key: 'test-key', baseUrl: `http://127.0.0.1:${port}/v1`, model: 'vision-test' }

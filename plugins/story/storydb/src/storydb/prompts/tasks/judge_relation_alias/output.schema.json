@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "properties": {
+    "relation_events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "relation": {
+            "type": "string"
+          },
+          "beat": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "publicity": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "relation",
+          "beat",
+          "status",
+          "description"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "alias_events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "beat": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias",
+          "beat",
+          "status",
+          "description"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "relation_events",
+    "alias_events"
+  ],
+  "additionalProperties": true
+}

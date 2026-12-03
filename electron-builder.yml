@@ -11,6 +11,7 @@ directories:
   buildResources: build
 
 files:
+  - LICENSE
   - apps/shell/**/*
   - packages/**/dist/**/*
   - packages/**/package.json

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "storydb configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "default_profile", "default_tier", "profiles", "tasks"],
+  "properties": {
+    "version": {"const": 1},
+    "default_profile": {"type": "string", "minLength": 1},
+    "default_tier": {"enum": ["fast", "standard", "deep"]},
+    "profiles": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"$ref": "#/$defs/profile"}
+    },
+    "tasks": {
+      "type": "object",
+      "additionalProperties": {"enum": ["fast", "standard", "deep"]}
+    }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_url", "tiers"],
+      "properties": {
+        "base_url": {"type": "string", "minLength": 1},
+        "api_key": {"type": ["string", "null"]},
+        "api_key_env": {"type": ["string", "null"]},
+        "timeout_sec": {"type": "number", "exclusiveMinimum": 0},
+        "max_retries": {"type": "integer", "minimum": 0},
+        "tiers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fast", "standard", "deep"],
+          "properties": {
+            "fast": {"$ref": "#/$defs/tier"},
+            "standard": {"$ref": "#/$defs/tier"},
+            "deep": {"$ref": "#/$defs/tier"}
+          }
+        }
+      }
+    },
+    "tier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "max_tokens", "temperature"],
+      "properties": {
+        "model": {"type": "string", "minLength": 1},
+        "max_tokens": {"type": "integer", "minimum": 1},
+        "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+        "context_tokens": {"type": "integer", "minimum": 1000}
+      }
+    }
+  }
+}

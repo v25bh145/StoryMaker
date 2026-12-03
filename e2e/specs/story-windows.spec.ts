@@ -3,12 +3,21 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, folderWorkspace, repoRoot, test, StoryMakerApp } from '../support/fixtures'
+import { expect, folderWorkspace, StoryMakerApp } from '../support/fixtures'
+import { storyTestPython as PYTHON } from '../support/story-runtime'
+import { test } from '../support/story'
 
-const PYTHON = process.env.STORYMAKER_TEST_STORY_PYTHON ?? '/Users/v25bh145/Documents/storyDB/.venv/bin/python'
-const V23 = '/Users/v25bh145/Documents/storyDB/example/ai短剧-示例/重生归来：嫁给煞神做靠山 1.db'
-const V20 = '/Users/v25bh145/Documents/storyDB/tests/fixtures/秒速五厘米_v20.db'
-const hasFixtures = fs.existsSync(PYTHON) && fs.existsSync(V23) && fs.existsSync(V20)
+let currentDb: string
+let legacyDb: string
+let paginationDb: string
+
+test.beforeAll(async ({ storyDbs }) => {
+  if (!storyDbs) return
+  currentDb = storyDbs.current
+  legacyDb = storyDbs.legacy
+  paginationDb = storyDbs.pagination
+})
+
 
 async function countTabs(sm: StoryMakerApp, typeId: string): Promise<number> {
   const groups = await sm.windows({ typeId })
@@ -17,37 +26,37 @@ async function countTabs(sm: StoryMakerApp, typeId: string): Promise<number> {
 
 test.describe('故事图谱/详情窗口底座', () => {
   test('同库图谱去重、不同库多开，详情按 type+id 去重', async () => {
-    test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+    test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-windows-'))
     const sm = await StoryMakerApp.launch({
       userDataDir,
       env: {
         STORYMAKER_STORY_PYTHON: PYTHON,
         STORYMAKER_STORY_SKIP_IMPORT: '1',
-        STORYMAKER_TEST_STORY_DB: V23,
+        STORYMAKER_TEST_STORY_DB: currentDb,
       },
     })
     try {
-      const first = await sm.request<{ windowId: string; created: boolean }>('plugin:story', 'story.openGraph', { dbPath: V23 })
+      const first = await sm.request<{ windowId: string; created: boolean }>('plugin:story', 'story.openGraph', { dbPath: currentDb })
       expect(first.created).toBe(true)
       await expect.poll(async () => countTabs(sm, 'story-graph')).toBe(1)
 
-      const again = await sm.request<{ windowId: string; created: boolean }>('plugin:story', 'story.openGraph', { dbPath: V23 })
+      const again = await sm.request<{ windowId: string; created: boolean }>('plugin:story', 'story.openGraph', { dbPath: currentDb })
       expect(again.created).toBe(false)
       await expect.poll(async () => countTabs(sm, 'story-graph')).toBe(1)
 
-      const second = await sm.request<{ created: boolean }>('plugin:story', 'story.openGraph', { dbPath: V20 })
+      const second = await sm.request<{ created: boolean }>('plugin:story', 'story.openGraph', { dbPath: legacyDb })
       expect(second.created).toBe(true)
       await expect.poll(async () => countTabs(sm, 'story-graph')).toBe(2)
 
       const detail = await sm.request<{ created: boolean; groupId: string }>('plugin:story', 'story.openDetail', {
-        dbPath: V23,
+        dbPath: currentDb,
         type: 'entity',
         id: 1,
       })
       expect(detail.created).toBe(true)
       const detailAgain = await sm.request<{ created: boolean }>('plugin:story', 'story.openDetail', {
-        dbPath: V23,
+        dbPath: currentDb,
         type: 'entity',
         id: 1,
       })
@@ -55,7 +64,7 @@ test.describe('故事图谱/详情窗口底座', () => {
       await expect.poll(async () => countTabs(sm, 'story-detail')).toBe(1)
 
       const create = await sm.request<{ created: boolean }>('plugin:story', 'story.openDetail', {
-        dbPath: V23,
+        dbPath: currentDb,
         type: 'entity',
         draft: true,
       })
@@ -68,8 +77,8 @@ test.describe('故事图谱/详情窗口底座', () => {
       expect(graphGroup.tabs.filter((tab) => tab.typeId === 'story-detail')).toHaveLength(2)
       await sm.command(`window.focus-tab:${graphTab.id}`)
       const frame = sm.frame(graphGroup.id)
-      await expect(frame.locator('.story-file strong')).toHaveText(path.basename(V23))
-      expect(graphTab.title).toBe(path.basename(V23))
+      await expect(frame.locator('.story-file strong')).toHaveText(path.basename(currentDb))
+      expect(graphTab.title).toBe(path.basename(currentDb))
       await expect(frame.locator('.graph-canvas')).toBeVisible()
     } finally {
       await sm.dispose()
@@ -77,7 +86,7 @@ test.describe('故事图谱/详情窗口底座', () => {
   })
 
   test('probePaths 批量识别故事库/旧版本/普通 SQLite', async () => {
-    test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+    test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-probe-'))
     const plain = path.join(userDataDir, 'plain.db')
     const sqlite = await import('node:sqlite').catch(() => null)
@@ -94,12 +103,12 @@ test.describe('故事图谱/详情窗口底座', () => {
       const result = await sm.request<{ results: Array<{ kind: string; schemaVersion: number; title: string; needsMigration: boolean }> }>(
         'plugin:story',
         'story.probePaths',
-        { paths: [V23, V20, plain] },
+        { paths: [currentDb, legacyDb, plain] },
       )
       expect(result.results.map((item) => item.kind)).toEqual(['story', 'story', 'sqlite'])
       expect(result.results[0].schemaVersion).toBe(25)
       expect(result.results[1].needsMigration).toBe(true)
-      expect(result.results[0].title).toContain('重生归来')
+      expect(result.results[0].title).toContain('灯塔来信')
     } finally {
       await sm.dispose()
     }
@@ -107,22 +116,22 @@ test.describe('故事图谱/详情窗口底座', () => {
 })
 
 test('全图默认显示全部节点，可筛选镜头', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-graph-render-'))
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
   })
   try {
-    await sm.request('plugin:story', 'story.openGraph', { path: V23 })
+    await sm.request('plugin:story', 'story.openGraph', { path: currentDb })
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
     await expect(frame.getByRole('button', { name: '全图', exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(frame.locator('.graph-canvas')).toBeVisible()
-    await expect(frame.locator('.graph-meta')).toContainText('670 / 670 节点', { timeout: 40_000 })
+    await expect(frame.locator('.graph-meta')).toContainText('564 / 564 节点', { timeout: 40_000 })
     await frame.locator('.graph-types button', { hasText: '镜头' }).click()
-    await expect(frame.locator('.graph-meta')).toContainText('345 / 670 节点')
+    await expect(frame.locator('.graph-meta')).toContainText('345 / 564 节点')
     await expect(frame.locator('.graph-loading')).toHaveCount(0, { timeout: 30_000 })
   } finally {
     await sm.dispose()
@@ -130,7 +139,7 @@ test('全图默认显示全部节点，可筛选镜头', async () => {
 })
 
 test('story v2 代理：schema/rows/record 与 serve 一致', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-proxy-'))
   const sm = await StoryMakerApp.launch({
     userDataDir,
@@ -140,7 +149,7 @@ test('story v2 代理：schema/rows/record 与 serve 一致', async () => {
     const schema = await sm.request<{ apiVersion: number; tables: Array<{ name: string }>; views: unknown[] }>(
       'plugin:story',
       'story.schema',
-      { path: V23 },
+      { path: currentDb },
     )
     expect(schema.apiVersion).toBe(2)
     expect(schema.tables.length).toBe(27)
@@ -148,14 +157,14 @@ test('story v2 代理：schema/rows/record 与 serve 一致', async () => {
     const rows = await sm.request<{ rows: Array<Record<string, unknown>>; total: number }>(
       'plugin:story',
       'story.rows',
-      { path: V23, table: 'T1_2_entity', limit: 5, order: 'id', dir: 'asc' },
+      { path: currentDb, table: 'T1_2_entity', limit: 5, order: 'id', dir: 'asc' },
     )
     expect(rows.rows.length).toBe(5)
     expect(rows.total).toBeGreaterThan(5)
     const record = await sm.request<{ meta: { type: string; label: string }; fields: Record<string, unknown> }>(
       'plugin:story',
       'story.record',
-      { path: V23, type: 'entity', id: 1 },
+      { path: currentDb, type: 'entity', id: 1 },
     )
     expect(record.meta.type).toBe('entity')
     expect(record.fields.id).toBe(1)
@@ -166,14 +175,14 @@ test('story v2 代理：schema/rows/record 与 serve 一致', async () => {
 
 test.describe('story provider', () => {
   test('任务管理聚合 story 任务并取消', async () => {
-    test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+    test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-tasks-story-'))
     const sm = await StoryMakerApp.launch({
       userDataDir,
       env: {
         STORYMAKER_STORY_PYTHON: PYTHON,
         STORYMAKER_STORY_SKIP_IMPORT: '1',
-        STORYMAKER_TEST_STORY_DB: V23,
+        STORYMAKER_TEST_STORY_DB: currentDb,
         STORYMAKER_TEST_STORY_FAKE: '1',
       },
     })
@@ -213,10 +222,10 @@ test.describe('story provider', () => {
 })
 
 test('图谱过滤、搜索与新增入口', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-graph-controls-'))
   const db = path.join(userDataDir, 'search.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
@@ -226,11 +235,11 @@ test('图谱过滤、搜索与新增入口', async () => {
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
-    await expect(frame.locator('.graph-meta')).toContainText('670 / 670 节点', { timeout: 40_000 })
-    await frame.locator('.graph-search input').fill('沈春草')
-    await expect(frame.locator('.graph-search-results button').filter({ hasText: '沈春草' }).first()).toBeVisible()
-    await frame.locator('.graph-search-results button').filter({ hasText: '沈春草' }).first().click()
-    await expect(frame.locator('.graph-selection strong')).toContainText('沈春草')
+    await expect(frame.locator('.graph-meta')).toContainText('564 / 564 节点', { timeout: 40_000 })
+    await frame.locator('.graph-search input').fill('叶小舟')
+    await expect(frame.locator('.graph-search-results button').filter({ hasText: '叶小舟' }).first()).toBeVisible()
+    await frame.locator('.graph-search-results button').filter({ hasText: '叶小舟' }).first().click()
+    await expect(frame.locator('.graph-selection strong')).toContainText('叶小舟')
     await frame.getByRole('button', { name: '清除', exact: true }).click()
 
     const canvas = frame.getByLabel('节点图谱')
@@ -239,7 +248,7 @@ test('图谱过滤、搜索与新增入口', async () => {
     const rect = (await canvas.boundingBox())!
     const position = { x: rect.width / 2, y: rect.height / 2 }
     await canvas.click({ position })
-    await expect(frame.locator('.graph-selection strong')).toHaveText('沈春草')
+    await expect(frame.locator('.graph-selection strong')).toHaveText('叶小舟')
     await expect(frame.locator('.graph-inspector')).toHaveCount(0)
     await canvas.dblclick({ position })
     await expect.poll(async () => countTabs(sm, 'story-detail')).toBe(1)
@@ -254,17 +263,17 @@ test('图谱过滤、搜索与新增入口', async () => {
     const match = frame.locator('.graph-search-results button').filter({ hasText: 'unique-full-database-needle' })
     await expect(match).toBeVisible()
     await match.click()
-    await expect(frame.locator('.graph-selection strong')).toHaveText('沈春草')
+    await expect(frame.locator('.graph-selection strong')).toHaveText('叶小舟')
     await frame.getByRole('button', { name: '清除', exact: true }).click()
 
 
     await frame.locator('.graph-types button', { hasText: '实体' }).click()
-    await expect(frame.locator('.graph-meta')).toContainText('52 / 670 节点')
+    await expect(frame.locator('.graph-meta')).toContainText('52 / 564 节点')
     const entityFilters = frame.getByRole('region', { name: '实体的条件' })
     await entityFilters.getByRole('button', { name: '加条件' }).click()
     await entityFilters.getByLabel('筛选字段').first().selectOption('kind')
     await entityFilters.getByLabel('筛选值').first().selectOption('character')
-    await expect(frame.locator('.graph-meta')).not.toContainText('52 / 670 节点')
+    await expect(frame.locator('.graph-meta')).not.toContainText('52 / 564 节点')
     await entityFilters.getByRole('button', { name: '加条件' }).click()
     await entityFilters.getByLabel('筛选字段').nth(1).selectOption('importance')
     await entityFilters.getByLabel('比较方式').nth(1).selectOption('gte')
@@ -299,10 +308,10 @@ test('图谱过滤、搜索与新增入口', async () => {
 })
 
 test('详情编辑：改实体名称并保存', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-detail-save-'))
   const db = path.join(userDataDir, 'edit.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
@@ -313,16 +322,16 @@ test('详情编辑：改实体名称并保存', async () => {
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
     const name = frame.locator('.field[data-field="name"] input')
-    await expect(name).toHaveValue('沈春草', { timeout: 20_000 })
-    await name.fill('沈春草E2E')
+    await expect(name).toHaveValue('叶小舟', { timeout: 20_000 })
+    await name.fill('叶小舟E2E')
     await frame.locator('.detail-actions button.primary').click()
     await expect(frame.locator('.detail-foot')).toContainText('已保存', { timeout: 20_000 })
     const record = await sm.request<{ fields: Record<string, unknown> }>('plugin:story', 'story.record', { path: db, type: 'entity', id: 1 })
-    expect(record.fields.name).toBe('沈春草E2E')
+    expect(record.fields.name).toBe('叶小舟E2E')
     await expect(frame.locator('.detail-file')).toHaveText('edit.db')
     await frame.getByRole('button', { name: '关联图谱', exact: true }).click()
-    await expect(frame.locator('.graph-selection strong')).toHaveText('沈春草E2E')
-    await expect(frame.locator('.graph-meta')).not.toContainText('670 / 670')
+    await expect(frame.locator('.graph-selection strong')).toHaveText('叶小舟E2E')
+    await expect(frame.locator('.graph-meta')).not.toContainText('564 / 564')
     await frame.getByLabel('搜索范围').selectOption('full')
     await frame.getByLabel('搜索节点').fill('完全不存在的节点')
     await expect(frame.locator('.graph-search-results')).toContainText('0 个结果')
@@ -334,14 +343,14 @@ test('详情编辑：改实体名称并保存', async () => {
 })
 
 test('侧边栏：概览、拍、编排、世界观、审阅、任务', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-sidebar-'))
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
   })
   try {
-    await sm.request('plugin:story', 'story.openGraph', { path: V23 })
+    await sm.request('plugin:story', 'story.openGraph', { path: currentDb })
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
@@ -360,7 +369,7 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await focusGraph()
 
     await frame.locator('.story-sidebar nav button', { hasText: '编排' }).click()
-    await expect(frame.locator('.tree-row.draft').first()).toContainText('重生归来')
+    await expect(frame.locator('.tree-row.draft').first()).toContainText('灯塔来信')
     await frame.locator('.tree-row.scene .chevron').first().click()
     const shot = frame.locator('.tree-row.shot').first()
     await expect(shot).toBeVisible({ timeout: 20_000 })
@@ -418,10 +427,10 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
 })
 
 test('详情新建：Ctrl+S 才插入，取消不落库', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-create-'))
   const db = path.join(userDataDir, 'create.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
@@ -444,10 +453,10 @@ test('详情新建：Ctrl+S 才插入，取消不落库', async () => {
 })
 
 test('原始数据：改单元格、新增行、删除行', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-raw-'))
   const db = path.join(userDataDir, 'raw.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
@@ -466,11 +475,11 @@ test('原始数据：改单元格、新增行、删除行', async () => {
     await expect(frame.locator('.raw-grid tbody tr')).toHaveCount(52, { timeout: 20_000 })
 
     const firstName = frame.locator('.raw-grid tbody tr').first().locator('td[data-column="name"] input')
-    await firstName.fill('沈春草RAW')
+    await firstName.fill('叶小舟RAW')
     await frame.locator('.raw-grid tbody tr').first().locator('td[data-column="importance"] select').selectOption('4')
     await frame.locator('.raw-actions button.primary').click()
     await expect(frame.locator('.banner.ok')).toContainText('已保存', { timeout: 20_000 })
-    await expect(firstName).toHaveValue('沈春草RAW')
+    await expect(firstName).toHaveValue('叶小舟RAW')
     const edited = await sm.request<{ fields: Record<string, unknown> }>('plugin:story', 'story.record', { path: db, type: 'entity', id: 1 })
     expect(edited.fields.importance).toBe(4)
 
@@ -489,12 +498,12 @@ test('原始数据：改单元格、新增行、删除行', async () => {
 })
 
 test('folder：.db 批量探测并标记故事库', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-folder-db-'))
   const folder = path.join(userDataDir, 'books')
   fs.mkdirSync(folder)
   const filename = '故事 #1 %.db'
-  fs.copyFileSync(V23, path.join(folder, filename))
+  fs.copyFileSync(currentDb, path.join(folder, filename))
   fs.writeFileSync(path.join(folder, 'plain.db'), 'not sqlite')
   const workspace = folderWorkspace({ roots: [folder] })
   const sm = await StoryMakerApp.launch({
@@ -516,7 +525,7 @@ test('folder：.db 批量探测并标记故事库', async () => {
 })
 
 test('独立的新建故事库窗口可创建并打开空白库', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-new-db-'))
   const db = path.join(userDataDir, '新故事.db')
   const sm = await StoryMakerApp.launch({
@@ -557,10 +566,10 @@ test('独立的新建故事库窗口可创建并打开空白库', async () => {
 })
 
 test('原始数据：外部修改后保存显示冲突行', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-raw-conflict-'))
   const db = path.join(userDataDir, 'raw-conflict.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
@@ -591,10 +600,10 @@ test('原始数据：外部修改后保存显示冲突行', async () => {
 
 
 test('图谱：称呼与知晓节点生成对应边', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-graph-connect-'))
   const db = path.join(userDataDir, 'graph-connect.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
@@ -634,10 +643,10 @@ test('图谱：称呼与知晓节点生成对应边', async () => {
 })
 
 test('详情：P0 六类节点都能打开', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-detail-p0-'))
   const db = path.join(userDataDir, 'detail-p0.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
@@ -665,10 +674,10 @@ test('详情：P0 六类节点都能打开', async () => {
 })
 
 test('设置：打开已有故事库直接开图谱', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-open-existing-'))
   const db = path.join(userDataDir, 'open-existing.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_OPEN_FILE: db },
@@ -693,10 +702,10 @@ test('设置：打开已有故事库直接开图谱', async () => {
 })
 
 test('设置：从最近库迁移旧 schema', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-migrate-'))
   const db = path.join(userDataDir, 'old.db')
-  fs.copyFileSync(V20, db)
+  fs.copyFileSync(legacyDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '1' },
@@ -722,10 +731,10 @@ test('设置：从最近库迁移旧 schema', async () => {
 
 
 test('原始数据：多选并批量删除', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-raw-bulk-'))
   const db = path.join(userDataDir, 'raw-bulk.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir,
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
@@ -753,15 +762,15 @@ test('原始数据：多选并批量删除', async () => {
 })
 
 test('详情：P1 九类都能打开', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const sm = await StoryMakerApp.launch({ env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   try {
-    const graph = await sm.request<{ nodes: Array<{ id: string; type: string }> }>('plugin:story', 'story.graph', { path: V23 })
+    const graph = await sm.request<{ nodes: Array<{ id: string; type: string }> }>('plugin:story', 'story.graph', { path: currentDb })
     const types = ['alias', 'knowledge', 'timeline', 'plotline', 'theme', 'world_rule', 'shot', 'episode', 'draft']
     for (const type of types) {
       const node = graph.nodes.find((item) => item.type === type)
       expect(node, type).toBeTruthy()
-      await sm.request('plugin:story', 'story.openDetail', { path: V23, type, id: Number(node!.id.split(':')[1]) })
+      await sm.request('plugin:story', 'story.openDetail', { path: currentDb, type, id: Number(node!.id.split(':')[1]) })
       const deadline = Date.now() + 15_000
       let frame
       while (Date.now() < deadline) {
@@ -791,10 +800,10 @@ test('详情：P1 九类都能打开', async () => {
 })
 
 test('详情：P1 称谓保存', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-alias-save-'))
   const db = path.join(userDataDir, 'alias.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   try {
     const graph = await sm.request<{ nodes: Array<{ id: string; type: string }> }>('plugin:story', 'story.graph', { path: db })
@@ -832,10 +841,10 @@ test('详情：P1 称谓保存', async () => {
 })
 
 test('任务页：打开任务管理', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const sm = await StoryMakerApp.launch({ env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   try {
-    await sm.request('plugin:story', 'story.openGraph', { path: V23 })
+    await sm.request('plugin:story', 'story.openGraph', { path: currentDb })
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
@@ -851,10 +860,10 @@ test('任务页：打开任务管理', async () => {
 })
 
 test('详情：世界观必填校验与保存', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-world-rule-'))
   const db = path.join(userDataDir, 'world.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   try {
     await sm.request('plugin:story', 'story.openDetail', { path: db, type: 'world_rule', draft: true })
@@ -894,10 +903,10 @@ test('详情：世界观必填校验与保存', async () => {
 })
 
 test('图谱：搜索选中后 Delete 删除节点', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-delete-'))
   const db = path.join(userDataDir, 'delete.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   try {
     await sm.request('plugin:story', 'story.openGraph', { path: db })
@@ -923,7 +932,7 @@ test('图谱：搜索选中后 Delete 删除节点', async () => {
     expect(frame).toBeTruthy()
     await expect(frame!.locator('.graph-canvas')).toBeVisible({ timeout: 20_000 })
     const search = frame!.locator('.graph-search input')
-    await search.fill('沈春草')
+    await search.fill('叶小舟')
     await search.press('Enter')
     await expect(frame!.locator('.graph-search-results button').first()).toBeVisible({ timeout: 15_000 })
     await frame!.locator('.graph-search-results button').first().click()
@@ -936,7 +945,7 @@ test('图谱：搜索选中后 Delete 删除节点', async () => {
     await frame!.locator('.graph-modal button.danger', { hasText: '确认删除' }).click()
     await expect.poll(async () => {
       const rows = await sm.request<{ rows: Array<Record<string, unknown>> }>('plugin:story', 'story.rows', { path: db, table: 'T1_2_entity', limit: 100 })
-      return rows.rows.filter((row) => row.name === '沈春草').length
+      return rows.rows.filter((row) => row.name === '叶小舟').length
     }, { timeout: 20_000 }).toBe(0)
   } finally {
     await sm.dispose()
@@ -944,10 +953,10 @@ test('图谱：搜索选中后 Delete 删除节点', async () => {
 })
 
 test('升级：旧 story 标签恢复时被丢弃并提示', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-upgrade-'))
   const db = path.join(userDataDir, 'upgrade.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const first = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   await first.request('plugin:story', 'story.openGraph', { path: db })
   await expect.poll(async () => (await first.windows({ typeId: 'story-graph' })).length, { timeout: 20_000 }).toBe(1)
@@ -981,11 +990,11 @@ test('升级：旧 story 标签恢复时被丢弃并提示', async () => {
 })
 
 test('空库：图谱空态与概览零计数', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python')
+  test.skip(!fs.existsSync(PYTHON), '缺少 storyDB Python')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-empty-'))
   const db = path.join(userDataDir, 'empty.db')
   const { execFileSync } = await import('node:child_process')
-  execFileSync(PYTHON, ['-c', `from storydb.db.database import create_db; import sqlite3; create_db(${JSON.stringify(db)}); con=sqlite3.connect(${JSON.stringify(db)}); con.execute("INSERT INTO T0_1_meta(id,title,kind,language) VALUES(1,'空库','novel','zh')"); con.commit(); con.close()`], { cwd: '/Users/v25bh145/Documents/storyDB' })
+  execFileSync(PYTHON, ['-c', `from storydb.db.database import create_db; import sqlite3; create_db(${JSON.stringify(db)}); con=sqlite3.connect(${JSON.stringify(db)}); con.execute("INSERT INTO T0_1_meta(id,title,kind,language) VALUES(1,'空库','novel','zh')"); con.commit(); con.close()`])
   const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   try {
     await sm.request('plugin:story', 'story.openGraph', { path: db })
@@ -1019,10 +1028,10 @@ test('空库：图谱空态与概览零计数', async () => {
 
 
 test('详情关联通过名称选择外键，可新增、编辑并删除', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-related-'))
   const db = path.join(userDataDir, 'related.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({ userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   try {
     const { node: beat } = await sm.request<{ node: { id: number } }>('plugin:story', 'story.createRecord', {
@@ -1056,15 +1065,15 @@ test('详情关联通过名称选择外键，可新增、编辑并删除', async
 })
 
 test('摘要分析显示阶段、兼容模型的包装格式，并在确认后写入', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-beat-summary-'))
   const db = path.join(userDataDir, 'summary.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const name = '验收用送信人'
   let modelInput = ''
   const result = {
     beat: { title: '送来的信' },
-    summary: '[[entity:1|沈春草]]拆开了信。',
+    summary: '[[entity:1|叶小舟]]拆开了信。',
     nodes: [{ op: 'create', ref: '@person', entity: { name, kind: 'character' } }],
     related: [{ table: 'T2_2_beat_entity', create: [{ entity_id: '@person' }], update: [], delete: [] }],
   }
@@ -1109,10 +1118,10 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     await expect(memory.getByLabel('叙事位置')).toHaveCount(0)
     await insertAt.selectOption('end')
     await expect(memory.getByLabel('叙事位置')).toHaveCount(0)
-    const entry = memory.locator('.memory-entry').filter({ hasText: '彩礼风波' }).first()
+    const entry = memory.locator('.memory-entry').filter({ hasText: '潮汐异常' }).first()
     await entry.locator(':scope > summary').click()
     const rememberedSummary = entry.locator('dt:text-is("摘要") + dd')
-    await expect(rememberedSummary).toContainText('男子因彩礼与老妇起冲突')
+    await expect(rememberedSummary).toContainText('叶小舟发现潮位与旧表格不符')
     const layout = await rememberedSummary.evaluate((description) => {
       const range = document.createRange()
       range.selectNodeContents(description)
@@ -1129,7 +1138,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     const list = memory.getByRole('region', { name: '节点列表' })
     const pinned = memory.getByRole('region', { name: '已固定节点' })
     await list.getByLabel('节点类型').selectOption('beat')
-    await list.getByRole('searchbox').fill('彩礼风波')
+    await list.getByRole('searchbox').fill('潮汐异常')
     await list.getByRole('button', { name: '修改', exact: true }).click()
     await list.getByLabel('标题', { exact: true }).fill('仅本次分析使用的拍名')
     await list.getByRole('button', { name: '保存上下文修改' }).click()
@@ -1137,10 +1146,10 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     await memory.locator(':scope > summary').click()
     const editor = frame.getByRole('textbox', { name: '摘要' })
     const pickReference = async () => {
-      await editor.fill('/沈春草')
-      await frame.getByRole('group', { name: '引用故事节点' }).getByRole('button', { name: '沈春草 实体', exact: true }).click()
+      await editor.fill('/叶小舟')
+      await frame.getByRole('group', { name: '引用故事节点' }).getByRole('button', { name: '叶小舟 实体', exact: true }).click()
     }
-    const chip = editor.getByRole('button', { name: '移除引用 沈春草' })
+    const chip = editor.getByRole('button', { name: '移除引用 叶小舟' })
     await pickReference()
     await expect(chip).toBeVisible()
     await chip.click()
@@ -1164,12 +1173,12 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     const involvement = analysis.locator('.summary-change').filter({ hasText: '新增出场与参与' })
     await involvement.locator('summary').click()
     await expect(involvement.getByLabel('修改实体').locator('option:checked')).toHaveText(name)
-    await involvement.getByLabel('修改实体').selectOption({ label: '沈春草' })
+    await involvement.getByLabel('修改实体').selectOption({ label: '叶小舟' })
     const search = () => sm!.request<{ results: Array<{ label: string }> }>('plugin:story', 'story.search', { path: db, q: name })
     expect((await search()).results).toHaveLength(0)
     await apply.click()
     await expect.poll(async () => (await search()).results.map((node) => node.label)).toContain(name)
-    await expect(frame.getByRole('textbox', { name: '摘要' })).toHaveText('沈春草拆开了信。')
+    await expect(frame.getByRole('textbox', { name: '摘要' })).toHaveText('叶小舟拆开了信。')
     const { rows } = await sm.request<{ rows: Array<{ id: number; title: string }> }>('plugin:story', 'story.rows', {
       path: db, table: 'T2_1_beat', order: 'ordinal', limit: 4,
     })
@@ -1193,10 +1202,10 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
 })
 
 test('轨道可拖动、保存并在丢弃修改前确认', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-track-edit-'))
   const db = path.join(userDataDir, 'track.db')
-  fs.copyFileSync(V23, db)
+  fs.copyFileSync(currentDb, db)
   const sm = await StoryMakerApp.launch({
     userDataDir, env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '0,1' },
   })
@@ -1245,7 +1254,7 @@ test('轨道可拖动、保存并在丢弃修改前确认', async () => {
 })
 
 test('全图拖至同类节点时可选择关联或预览合并', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-drag-merge-'))
   const db = path.join(userDataDir, 'merge.db')
   const { execFileSync } = await import('node:child_process')
@@ -1316,7 +1325,7 @@ test('全图拖至同类节点时可选择关联或预览合并', async () => {
 })
 
 test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', async () => {
-  test.skip(!hasFixtures, '缺少 storyDB Python 或示例库')
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-track-create-'))
   const db = path.join(userDataDir, 'new.db')
   const { execFileSync } = await import('node:child_process')
@@ -1354,11 +1363,10 @@ test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', as
   } finally { await sm.dispose() }
 })
 
-test('秒速五厘米的镜头跨分页显示，并可按草稿切换轨道章节', async ({ tmpDir }) => {
-  const fixture = path.resolve(repoRoot, '../storyDB/example/秒速五厘米/秒速五厘米.db')
-  test.skip(!fs.existsSync(PYTHON) || !fs.existsSync(fixture), '缺少 storyDB Python 或秒速五厘米示例库')
+test('分镜库的镜头跨分页显示，并可按草稿切换轨道章节', async ({ tmpDir }) => {
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const { execFileSync } = await import('node:child_process')
-  const db = path.join(tmpDir, '秒速五厘米.db')
+  const db = path.join(tmpDir, '灯塔分镜.db')
   const counts = JSON.parse(execFileSync(PYTHON, ['-c', `
 import json, sqlite3, sys
 from pathlib import Path
@@ -1369,7 +1377,7 @@ with sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as origi
         JOIN T3_2_scene s ON s.episode_id=e.id JOIN T3_4_shot sh ON sh.scene_id=s.id
         GROUP BY d.id, e.id ORDER BY e.no, e.id""").fetchall()
     print(json.dumps({"timed": shots, "untimed": copy.execute("SELECT min(id) FROM T3_5_draft").fetchone()[0]}))
-`, fixture, db], { encoding: 'utf8' })) as { timed: [number, number, number][]; untimed: number }
+`, paginationDb, db], { encoding: 'utf8' })) as { timed: [number, number, number][]; untimed: number }
   const [timedDraft, timedEpisode, chapterShots] = counts.timed[0]!
   const draftShots = counts.timed.filter(([draft]) => draft === timedDraft).reduce((sum, [,, count]) => sum + count, 0)
   expect(draftShots).toBeGreaterThan(500)

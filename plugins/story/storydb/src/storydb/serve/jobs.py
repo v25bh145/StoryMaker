@@ -1,0 +1,573 @@
+"""作业表：写锁、worker 监管、事件日志、取消升级。
+
+不变量：
+
+- 一个库路径（realpath）同一时刻只允许一个**写**作业；冲突立即 `E_JOB_BUSY`，不排队。
+- 事件只写一处：`<state-dir>/jobs/<id>.jsonl`。SSE 从文件尾读，重启也能续。
+- 作业状态只由 `_drain` / `_finalize` 改，取消线程只改 `cancel_requested` 与发信号。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import logging
+import sys
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from ..errors import StoryDBError
+from ..fsutil import fsync_dir, fsync_file
+from . import cleanup as cleanup_module
+from .kinds import KINDS, JobKind, register_kind
+
+logger = logging.getLogger("storydb.serve.jobs")
+
+JOBS_DIR = "jobs"
+CANCEL_GRACE_SECONDS = 1.5
+TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
+ACTIVE_STATES = frozenset({"queued", "running"})
+
+
+class JobError(StoryDBError):
+    code = "E_JOB"
+
+
+class JobBusy(JobError):
+    code = "E_JOB_BUSY"
+
+    def __init__(self, db_path: str, job_id: str) -> None:
+        super().__init__(
+            f"{db_path} 上已有作业在写",
+            details={"dbPath": db_path, "jobId": job_id},
+        )
+        self.job_id = job_id
+
+
+class JobNotFound(JobError):
+    code = "E_JOB_NOT_FOUND"
+
+
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _work_dir(job: "Job") -> str | None:
+    args = job.args or {}
+    value = args.get("work_dir") or args.get("workDir")
+    return str(value) if value else None
+
+
+def resolve_db(db_path: str | Path) -> str:
+    return str(Path(db_path).expanduser().resolve())
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str
+    db_path: str
+    args: dict[str, Any] = field(default_factory=dict)
+    state: str = "queued"
+    phase: str = ""
+    progress: dict[str, Any] = field(default_factory=dict)
+    usage: dict[str, Any] | None = None
+    warnings: list[dict[str, Any]] = field(default_factory=list)
+    result: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
+    seq: int = 0
+    created_at: str = field(default_factory=_now)
+    started_at: str | None = None
+    finished_at: str | None = None
+    cancel_requested: bool = False
+    interrupted: bool = False
+    pid: int | None = None
+
+    @property
+    def terminal(self) -> bool:
+        return self.state in TERMINAL_STATES
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "dbPath": self.db_path,
+            "args": self.args,
+            "state": self.state,
+            "phase": self.phase,
+            "progress": self.progress,
+            "usage": self.usage,
+            "warnings": self.warnings,
+            "result": self.result,
+            "error": self.error,
+            "seq": self.seq,
+            "createdAt": self.created_at,
+            "startedAt": self.started_at,
+            "finishedAt": self.finished_at,
+            "cancelRequested": self.cancel_requested,
+            "interrupted": self.interrupted,
+            "pid": self.pid,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "Job":
+        job = cls(
+            id=str(raw["id"]),
+            kind=str(raw["kind"]),
+            db_path=str(raw.get("dbPath", "")),
+            args=dict(raw.get("args") or {}),
+        )
+        job.state = str(raw.get("state", "queued"))
+        job.phase = str(raw.get("phase", ""))
+        job.progress = dict(raw.get("progress") or {})
+        job.usage = raw.get("usage")
+        job.warnings = list(raw.get("warnings") or [])
+        job.result = raw.get("result")
+        job.error = raw.get("error")
+        job.seq = int(raw.get("seq", 0))
+        job.created_at = str(raw.get("createdAt", job.created_at))
+        job.started_at = raw.get("startedAt")
+        job.finished_at = raw.get("finishedAt")
+        job.cancel_requested = bool(raw.get("cancelRequested", False))
+        job.interrupted = bool(raw.get("interrupted", False))
+        job.pid = raw.get("pid")
+        return job
+
+
+class JobManager:
+    def __init__(
+        self,
+        state_dir: str | Path,
+        *,
+        max_workers: int = 2,
+        python: str | None = None,
+        worker_module: str = "storydb.serve.worker",
+        on_finish: "Callable[[Job], None] | None" = None,
+    ) -> None:
+        self.state_dir = Path(state_dir).expanduser()
+        self.dir = self.state_dir / JOBS_DIR
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.max_workers = max(1, int(max_workers))
+        self.python = python or sys.executable
+        self.worker_module = worker_module
+        self._lock = threading.RLock()
+        self._jobs: dict[str, Job] = {}
+        self._owners: dict[str, str] = {}
+        self._env_extra: dict[str, dict[str, str]] = {}
+        self._external: dict[str, str] = {}
+        self._on_finish = on_finish
+        self._procs: dict[str, subprocess.Popen] = {}
+        self._stopping = False
+
+    # ---------------------------------------------------------------- 路径
+    def record_path(self, job_id: str) -> Path:
+        return self.dir / f"{job_id}.json"
+
+    def events_path(self, job_id: str) -> Path:
+        return self.dir / f"{job_id}.jsonl"
+
+    def log_path(self, job_id: str) -> Path:
+        return self.dir / f"{job_id}.log"
+
+    def cancel_path(self, job_id: str) -> Path:
+        return self.dir / f"{job_id}.cancel"
+
+    # ---------------------------------------------------------------- 查询
+    def get(self, job_id: str) -> Job:
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            raise JobNotFound(f"没有作业 {job_id}", details={"jobId": job_id})
+        return job
+
+    def maybe_get(self, job_id: str) -> Job | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def _filtered(self, *, q: str | None = None, state: str | None = None) -> list[Job]:
+        with self._lock:
+            jobs = list(self._jobs.values())
+        if state:
+            jobs = [job for job in jobs if job.state == state]
+        if q:
+            needle = q.lower()
+
+            def hit(job: Job) -> bool:
+                if needle in job.id.lower() or needle in job.kind.lower() or needle in job.db_path.lower():
+                    return True
+                return bool(job.error and needle in str(job.error).lower())
+
+            jobs = [job for job in jobs if hit(job)]
+        jobs.sort(key=lambda item: item.created_at, reverse=True)
+        return jobs
+
+    def list(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        q: str | None = None,
+        state: str | None = None,
+    ) -> list[Job]:
+        jobs = self._filtered(q=q, state=state)
+        start = max(0, int(offset))
+        return jobs[start : start + max(0, int(limit))]
+
+    def count(self, *, q: str | None = None, state: str | None = None) -> int:
+        return len(self._filtered(q=q, state=state))
+
+    # ---------------------------------------------------------------- 提交
+    def submit(
+        self,
+        kind: str,
+        db_path: str | Path,
+        args: dict[str, Any] | None = None,
+        *,
+        env_extra: dict[str, str] | None = None,
+    ) -> Job:
+        spec = KINDS.get(kind)
+        if spec is None:
+            raise JobError(f"未知作业类型 {kind}", details={"kind": kind, "known": sorted(KINDS)})
+        path = resolve_db(db_path) if spec.writes or kind in {"beat_summary", "story_generate", "story_seed", "continuity"} else ""
+        job_id = uuid.uuid4().hex[:12]
+        with self._lock:
+            if spec.writes:
+                owner = self._owners.get(path) or self._external.get(path)
+                if owner is not None:
+                    raise JobBusy(path, owner)
+                self._owners[path] = job_id
+            job = Job(id=job_id, kind=kind, db_path=path, args=dict(args or {}))
+            if env_extra:
+                self._env_extra[job.id] = dict(env_extra)
+            self._jobs[job.id] = job
+            self._append(job, {"type": "queued"})
+            self._write_record(job)
+            self._pump()
+            return job
+
+    def cancel(self, job_id: str) -> Job:
+        with self._lock:
+            job = self.get(job_id)
+            if job.terminal:
+                return job
+            job.cancel_requested = True
+            self._append(job, {"type": "cancel-requested"})
+            self.cancel_path(job.id).touch()
+            queued = job.state == "queued"
+            proc = self._procs.get(job.id)
+        if queued:
+            self._finalize(job, 0, forced="cancelled")
+            return job
+        if proc is not None:
+            threading.Thread(target=self._escalate, args=(job, proc), daemon=True).start()
+        return job
+
+    # ---------------------------------------------------------------- 外部写者
+    @contextmanager
+    def write_guard(self, db_path: str | Path, owner: str = "review"):
+        """非作业的短写（审阅修复、通用编辑、迁移）走同一把写锁，避免和作业互相覆盖。"""
+        path = resolve_db(db_path)
+        with self._lock:
+            current = self._owners.get(path) or self._external.get(path)
+            if current is not None:
+                raise JobBusy(path, current)
+            self._external[path] = owner
+        try:
+            yield
+        finally:
+            with self._lock:
+                if self._external.get(path) == owner:
+                    self._external.pop(path, None)
+
+    async def settle(self, job_id: str, wait_seconds: int) -> "Job":
+        """等作业到终态或等到上限；两种结局都返回作业本身（不抛超时）。
+
+        用 `asyncio.sleep` 而不是 `time.sleep`：等待期间事件循环还要接 health 与 SSE。
+        """
+        deadline = time.monotonic() + max(0, wait_seconds)
+        while True:
+            job = self.get(job_id)
+            if job.terminal or time.monotonic() >= deadline:
+                return job
+            await asyncio.sleep(0.1)
+
+    def writing_job(self, db_path: str | Path) -> str | None:
+        with self._lock:
+            return self._owners.get(resolve_db(db_path)) or self._external.get(resolve_db(db_path))
+
+    # ---------------------------------------------------------------- 调度
+    def _pump(self) -> None:
+        with self._lock:
+            if self._stopping:
+                return
+            running = sum(1 for job in self._jobs.values() if job.state == "running")
+            for job in sorted(self._jobs.values(), key=lambda item: item.created_at):
+                if running >= self.max_workers:
+                    return
+                if job.state != "queued":
+                    continue
+                running += 1
+                self._start(job)
+
+    def _start(self, job: Job) -> None:
+        job.state = "running"
+        job.started_at = _now()
+        cleanup_module.sweep_project_dir(job.db_path)
+        cleanup_module.sweep_work_dir(_work_dir(job))
+        record = self.record_path(job.id)
+        self._write_record(job)
+        self._append(job, {"type": "started"})
+        log = self.log_path(job.id).open("w", encoding="utf-8")
+        env = self._worker_env(job)
+        env["PYTHONUNBUFFERED"] = "1"
+        source = str(Path(__file__).resolve().parents[2])
+        env["PYTHONPATH"] = source + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        proc = subprocess.Popen(
+            [self.python, "-m", self.worker_module, "--job-file", str(record)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=log,
+            text=True,
+            bufsize=1,
+            env=env,
+            cwd=str(self.state_dir),
+        )
+        self._env_extra.pop(job.id, None)
+        job.pid = proc.pid
+        self._procs[job.id] = proc
+        self._append(job, {"type": "worker", "pid": proc.pid})
+        self._write_record(job)
+        threading.Thread(target=self._drain, args=(job, proc, log), daemon=True).start()
+
+    def _worker_env(self, job: Job) -> dict[str, str]:
+        """Pass per-request secrets to the worker without writing them to the job record."""
+        from ..model_api import WORKER_MODELS
+        env = os.environ.copy()
+        env.pop(WORKER_MODELS, None)
+        env["STORYDB_STATE_DIR"] = str(self.state_dir)
+        env["PYTHONUNBUFFERED"] = "1"
+        source = str(Path(__file__).resolve().parents[2])
+        env["PYTHONPATH"] = source + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env.update(self._env_extra.get(job.id, {}))
+        return env
+
+    def _drain(self, job: Job, proc: subprocess.Popen, log) -> None:
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                text = line.strip()
+                if not text:
+                    continue
+                try:
+                    payload = json.loads(text)
+                except ValueError:
+                    self._append(job, {"type": "log", "message": text})
+                    continue
+                if isinstance(payload, dict):
+                    self._ingest(job, payload)
+                else:  # pragma: no cover - worker 只会写对象
+                    self._append(job, {"type": "log", "message": text})
+            proc.wait(timeout=30)
+        except Exception as exc:  # pragma: no cover - 兜底
+            self._append(job, {"type": "log", "message": f"读取 worker 输出失败：{exc}"})
+        finally:
+            try:
+                log.close()
+            except Exception:
+                pass
+        self._finalize(job, proc.returncode if proc.returncode is not None else 1)
+
+    def _ingest(self, job: Job, payload: dict[str, Any]) -> None:
+        kind = payload.get("type")
+        with self._lock:
+            if kind == "phase":
+                job.phase = str(payload.get("stage", ""))
+                job.progress = {k: payload[k] for k in ("done", "total", "note") if k in payload}
+            elif kind == "warning":
+                job.warnings.append(payload)
+            elif kind == "usage":
+                job.usage = dict(payload.get("usage") or {})
+            elif kind == "usage_delta":
+                previous = job.usage or {}
+                delta = payload.get("usage") or {}
+                job.usage = {key: previous.get(key, 0) + delta.get(key, 0)
+                             for key in ("prompt_tokens", "completion_tokens", "total_tokens", "calls")}
+                payload = {"type": "usage", "usage": job.usage}
+            elif kind == "result":
+                job.result = payload.get("result")
+            elif kind == "error":
+                job.error = payload.get("error") or {"code": "E_WORKER", "message": "worker 未给出错误"}
+            self._append(job, payload)
+
+    def _finalize(self, job: Job, returncode: int, *, forced: str | None = None) -> None:
+        with self._lock:
+            if job.terminal:
+                return
+            if forced == "cancelled" or job.cancel_requested or returncode == 3:
+                job.state = "cancelled"
+            elif job.error is not None or returncode != 0:
+                job.state = "failed"
+                if job.error is None:
+                    job.error = {
+                        "code": "E_WORKER_EXIT",
+                        "message": f"worker 退出码 {returncode}",
+                    }
+            else:
+                job.state = "succeeded"
+            job.finished_at = _now()
+            job.pid = None
+            record = {"type": "cancelled" if job.state == "cancelled" else "finished", "state": job.state}
+            if job.error is not None:
+                record["error"] = job.error
+            self._append(job, record)
+            self._procs.pop(job.id, None)
+            self._env_extra.pop(job.id, None)
+            self._release_write(job)
+            self._write_record(job)
+            self.cancel_path(job.id).unlink(missing_ok=True)
+            callback = self._on_finish
+        if callback is not None:
+            try:
+                callback(job)
+            except Exception:  # pragma: no cover - 回调不能毁掉作业表
+                logger.warning("作业结束回调失败", exc_info=True)
+        self._pump()
+
+    def _release_write(self, job: Job) -> None:
+        if job.db_path and self._owners.get(job.db_path) == job.id:
+            self._owners.pop(job.db_path, None)
+
+    def _escalate(self, job: Job, proc: subprocess.Popen) -> None:
+        """先给 pass 边界机会自己退；不听话就 SIGTERM，再 1.5s 就 SIGKILL。"""
+        for _ in range(int(CANCEL_GRACE_SECONDS / 0.02)):
+            if proc.poll() is not None:
+                return
+            time.sleep(0.02)
+        try:
+            proc.terminate()
+        except ProcessLookupError:  # pragma: no cover
+            return
+        for _ in range(int(CANCEL_GRACE_SECONDS / 0.02)):
+            if proc.poll() is not None:
+                return
+            time.sleep(0.02)
+        try:
+            proc.kill()
+        except ProcessLookupError:  # pragma: no cover
+            pass
+
+    # ---------------------------------------------------------------- 事件
+    def _append(self, job: Job, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            job.seq += 1
+            event = {"jobId": job.id, "seq": job.seq, "ts": _now()}
+            event.update(payload)
+            line = json.dumps(event, ensure_ascii=False)
+            with self.events_path(job.id).open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        return event
+
+    def read_events(self, job_id: str, *, after_seq: int = 0) -> Iterator[dict[str, Any]]:
+        path = self.events_path(job_id)
+        try:
+            handle = path.open("r", encoding="utf-8")
+        except FileNotFoundError:
+            return iter(())
+        def generator():
+            with handle:
+                for line in handle:
+                    text = line.strip()
+                    if not text:
+                        continue
+                    try:
+                        event = json.loads(text)
+                    except ValueError:  # pragma: no cover - 半行
+                        continue
+                    if int(event.get("seq", 0)) > after_seq:
+                        yield event
+        return generator()
+
+    def _record_payload(self, job: Job) -> dict[str, Any]:
+        """worker 需要的两个路径必须每次都在：_start 之后还会再写一次记录。"""
+        payload = job.as_dict()
+        payload["stateDir"] = str(self.state_dir)
+        payload["cancelFile"] = str(self.cancel_path(job.id))
+        return payload
+
+    def _write_record(self, job: Job) -> None:
+        path = self.record_path(job.id)
+        tmp = path.with_name(path.name + ".tmp")
+        with self._lock:
+            tmp.write_text(json.dumps(self._record_payload(job), ensure_ascii=False), encoding="utf-8")
+            fsync_file(tmp)
+            os.replace(tmp, path)
+            fsync_dir(path.parent)
+
+    # ---------------------------------------------------------------- 恢复
+    def recover(self) -> list[Job]:
+        """守护进程重启：内存里没有的作业从记录里捞回来，残留 running 标 interrupted。"""
+        recovered: list[Job] = []
+        for path in sorted(self.dir.glob("*.json")):
+            if path.name.endswith(".json.tmp"):
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                job = Job.from_dict(raw)
+            except (OSError, ValueError, KeyError):
+                continue
+            with self._lock:
+                self._jobs.setdefault(job.id, job)
+                if job.state in ACTIVE_STATES:
+                    job.state = "failed"
+                    job.interrupted = True
+                    job.error = {
+                        "code": "E_INTERRUPTED",
+                        "message": "守护进程重启时作业仍在运行",
+                    }
+                    job.finished_at = _now()
+                    job.pid = None
+                    self._append(job, {"type": "error", "error": job.error})
+                    self._append(job, {"type": "finished", "state": "failed"})
+                    self._write_record(job)
+                    self.cancel_path(job.id).unlink(missing_ok=True)
+                    # 被 SIGKILL 的 worker 来不及跑 finally，这里替它收尾
+                    cleanup_module.sweep_project_dir(job.db_path)
+                    cleanup_module.sweep_work_dir(_work_dir(job))
+                    recovered.append(job)
+        return recovered
+
+    # ---------------------------------------------------------------- 退出
+    def shutdown(self) -> None:
+        with self._lock:
+            self._stopping = True
+            active = [job for job in self._jobs.values() if job.state in ACTIVE_STATES]
+            procs = dict(self._procs)
+        for job in active:
+            self.cancel_path(job.id).touch()
+        for job, proc in ((job, procs.get(job.id)) for job in active):
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except ProcessLookupError:  # pragma: no cover
+                    pass
+        deadline = time.monotonic() + 2.0
+        for job in active:
+            proc = procs.get(job.id)
+            while proc is not None and proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:  # pragma: no cover
+                    pass
+            with self._lock:
+                self._finalize(job, 3, forced="cancelled")

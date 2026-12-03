@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "properties": {
+    "beat_entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "beat": {
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "appearance": {
+            "type": "string"
+          },
+          "emotion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "beat",
+          "entity",
+          "role"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "beat_entities"
+  ],
+  "additionalProperties": true
+}

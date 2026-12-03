@@ -1,7 +1,7 @@
 # storyDB 整合：故事窗口 + agent 双入口
 
 > 状态：待实现 · 2026-11-24（v2，按十项裁决与三路校核修订）
-> 源自：调研 [`docs/research/storydb-integration.md`](../research/storydb-integration.md)（v2）＋ 六轮逐题确认 ＋ 十项裁决 ＋ 三路独立校核（[`storydb-integration-review.md`](../research/storydb-integration-review.md)）
+> 背景与架构决策见 [ADR-0016](../adr/0016-storydb-service-and-dual-entry.md)。StoryDB 已合入 `plugins/story/storydb`。
 > 新增约定：插件 `story`；storyDB 仓新增服务层 `src/storydb/serve/`（**契约扩张，需同步 ADR 与 `docs/11` 修订**）；ADR-0016；`resources/python` 运行时；本仓首次入站监听
 > 不改的约定：九个公共函数签名不变；`CONTEXT.md` 的六条不变量；agent 侧仍由 dsh 跑 agent 循环（ADR-0014）
 > 取代关系：旧「故事窗口」部分由 [`story-graph-and-detail.md`](story-graph-and-detail.md) 取代；serve v2 见 ADR-0017，任务窗口见 ADR-0018。
@@ -175,7 +175,7 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 
 - `STORYMAKER_TEST_STORY_PYTHON`：指到测试用解释器（CI 里可用系统 python + 已装依赖）。
 - `STORYMAKER_TEST_STORY_FAKE=1`：服务层跑假 worker（不调模型，按脚本先发 `phase` 再发 `call` 再成功/失败/超时），e2e 因此不依赖密钥与网络。**假 worker 必须同时发 phase 与 call 两类**，只发 phase 会掩盖 sink 装错。
-- `STORYMAKER_TEST_STORY_DB=<path>`：故事窗口打开时直接载入这个库。默认用 `../storyDB/example/ai短剧-示例/*.db`（v24，实测 entities=52）的临时副本；版本提示条另用 v20 库（如 `../storyDB/tests/fixtures/秒速五厘米_v20.db`）。示例库不在本仓，测试前由脚本复制。
+- `STORYMAKER_TEST_STORY_DB=<path>`：测试时让故事窗口直接载入指定库。端到端测试通过 `plugins/story/storydb/tests/story_fixtures.py` 生成当前版本、v20 和镜头分页的临时数据库。
 - 审阅编辑的 e2e 用临时副本库，绝不写仓库外的示例库原件。
 
 ### 测试决策
@@ -218,5 +218,5 @@ storyDB 正好能把这些做出来：一本书 → 可查询、可编排、可�
 - **为什么不用 contextvars 传进度**：`ThreadPoolExecutor` 不复制调用方 context，实测池线程读到默认值；症状是单线程判定阶段有进度、并发抽取阶段没有，最难查。
 - **与 ADR-0005 的关系**：插件仍然"安装即信任"，但它监管一个外部进程，崩溃隔离由进程边界提供——比纯 JS 插件多一层，写进 ADR-0016。
 - **与 ADR-0009 的关系**：`story` 会是第 5 个内置插件、带 500MB 运行时与三栏 UI，明显超出"只做两个、周末规模"的表述；ADR-0016 要明写这条范围变更。
-- **仍待拍的三个未知**：storyDB 的定版方式（当前 `18686bd` + 未提交改动，`RELEASE.json` 不可复现）；Apple 证书与 notarytool 凭据（没有会直接卡住 M6）；agent 会话 `cwd` 与项目目录的边界（`main.js:443` 的 `cwd` 是对话选的工作区文件夹，故事项目是否必须在其中）。
+- macOS 发布需要 Apple 签名与公证凭据。agent 会话的 `cwd` 和故事项目目录仍需按各自用途处理。
 - **体积**：实测 407MB（python 65 + 依赖约 290 + ffmpeg 52；`resources/python` 里 imageio-ffmpeg 自带的那份 ffmpeg 与 `bin/ffmpeg` 是两份，省 52MB 可改成硬链接）。决策 3 选了全内置，这是直接代价。

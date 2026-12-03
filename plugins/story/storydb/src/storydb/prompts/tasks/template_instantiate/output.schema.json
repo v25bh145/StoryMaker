@@ -1,0 +1,1141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "template.instantiate",
+  "type": "object",
+  "required": [
+    "meta",
+    "timelines",
+    "characters",
+    "entities",
+    "aliases",
+    "relations",
+    "relation_beats",
+    "alias_beats",
+    "plotlines",
+    "beats",
+    "edges",
+    "foreshadows",
+    "facts",
+    "knowledge",
+    "state_changes",
+    "world_rules",
+    "themes"
+  ],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": [
+        "title",
+        "kind",
+        "language"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "novel",
+            "short_story",
+            "script",
+            "treatment",
+            "synopsis"
+          ]
+        },
+        "language": {
+          "type": "string"
+        },
+        "logline": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "premise": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "synopsis": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "theme_line": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "timelines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "kind"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "main",
+              "flashback",
+              "reincarnation",
+              "parallel",
+              "dream",
+              "simulation"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 2,
+      "maxItems": 8
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "role",
+          "description",
+          "occupation",
+          "identity",
+          "true_identity",
+          "appearance",
+          "voice",
+          "verbal_tics",
+          "backstory",
+          "importance"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "importance": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "occupation": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "true_identity": {
+            "type": "string"
+          },
+          "appearance": {
+            "type": "string"
+          },
+          "want": {
+            "type": "string"
+          },
+          "need": {
+            "type": "string"
+          },
+          "wound": {
+            "type": "string"
+          },
+          "lie": {
+            "type": "string"
+          },
+          "arc_start": {
+            "type": "string"
+          },
+          "arc_end": {
+            "type": "string"
+          },
+          "voice": {
+            "type": "string"
+          },
+          "verbal_tics": {
+            "type": "string"
+          },
+          "backstory": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "alias"
+                  ],
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 3,
+      "maxItems": 16
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "description",
+          "importance"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "character",
+              "location",
+              "faction",
+              "item",
+              "concept",
+              "organization",
+              "creature",
+              "event",
+              "other"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "importance": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "profile": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "geography": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "atmosphere": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rules_note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parent": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "goal": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resources": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ideology": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rules_text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "leader": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "territory": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 3,
+      "maxItems": 40
+    },
+    "aliases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "alias",
+          "type"
+        ],
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "alias": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "formal",
+              "intimate",
+              "mocking",
+              "official",
+              "kinship",
+              "hostile",
+              "nickname",
+              "title",
+              "screen_name",
+              "pen_name",
+              "code_name",
+              "misname",
+              "other"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_beat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end_beat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 3,
+      "maxItems": 30
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "kind",
+          "note",
+          "directed",
+          "strength",
+          "publicity"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "directed": {
+            "type": "boolean"
+          },
+          "strength": {
+            "type": "integer"
+          },
+          "publicity": {
+            "type": "string",
+            "enum": [
+              "public",
+              "secret",
+              "rumored"
+            ],
+            "default": "public"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 3,
+      "maxItems": 30
+    },
+    "relation_beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "relation",
+          "status",
+          "beat",
+          "publicity",
+          "meaning"
+        ],
+        "properties": {
+          "relation": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "start",
+              "changed",
+              "end"
+            ]
+          },
+          "beat": {
+            "type": "integer"
+          },
+          "publicity": {
+            "type": "string",
+            "enum": [
+              "public",
+              "secret",
+              "rumored"
+            ],
+            "default": "public"
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "relation_key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 3,
+      "maxItems": 60
+    },
+    "alias_beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "alias",
+          "status",
+          "beat",
+          "meaning"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "start",
+              "end"
+            ]
+          },
+          "beat": {
+            "type": "integer"
+          },
+          "meaning": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 2,
+      "maxItems": 30
+    },
+    "plotlines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "main",
+              "sub",
+              "romance",
+              "revenge",
+              "mystery",
+              "growth",
+              "other"
+            ]
+          },
+          "premise": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 2,
+      "maxItems": 10
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "ordinal",
+          "title",
+          "summary",
+          "timeline",
+          "location",
+          "pov",
+          "characters",
+          "plotlines",
+          "story_time_text",
+          "function_tag",
+          "goal",
+          "obstacle",
+          "outcome",
+          "value_from",
+          "value_to",
+          "emotion",
+          "tension",
+          "story_time_order"
+        ],
+        "properties": {
+          "ordinal": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "function_tag": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "obstacle": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "value_from": {
+            "type": "string"
+          },
+          "value_to": {
+            "type": "string"
+          },
+          "emotion": {
+            "type": "integer",
+            "minimum": -5,
+            "maximum": 5
+          },
+          "tension": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "story_time_text": {
+            "type": "string"
+          },
+          "story_time_order": {
+            "type": "integer"
+          },
+          "timeline": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "pov": {
+            "type": "string"
+          },
+          "characters": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "key"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "actor",
+                        "witness",
+                        "mentioned"
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            }
+          },
+          "plotlines": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "meaning"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "meaning": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 5,
+      "maxItems": 120
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "note",
+          "kind"
+        ],
+        "properties": {
+          "from": {
+            "type": "integer"
+          },
+          "to": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "causes",
+              "enables",
+              "blocks",
+              "prevents",
+              "echoes"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 0,
+      "maxItems": 120
+    },
+    "foreshadows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "subject",
+          "kind",
+          "plant_beat",
+          "note",
+          "importance",
+          "plant_meaning"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mystery",
+              "character_secret",
+              "world_mystery",
+              "relationship_tension",
+              "prophecy",
+              "chekhov_gun",
+              "unfinished_business",
+              "hidden_identity",
+              "other"
+            ]
+          },
+          "importance": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "plant_beat": {
+            "type": "integer"
+          },
+          "payoff_beat": {
+            "type": [
+              "string",
+              "integer",
+              "null"
+            ]
+          },
+          "emphasize_beats": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "beat"
+                  ],
+                  "properties": {
+                    "beat": {
+                      "type": "integer"
+                    },
+                    "meaning": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 4
+          },
+          "note": {
+            "type": "string"
+          },
+          "plant_meaning": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payoff_meaning": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 1,
+      "maxItems": 12
+    },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "statement",
+          "kind",
+          "about",
+          "reveal_beat",
+          "note",
+          "truth",
+          "importance"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "identity",
+              "secret",
+              "event",
+              "ability",
+              "relationship",
+              "world",
+              "possession"
+            ]
+          },
+          "truth": {
+            "type": "boolean"
+          },
+          "about": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "reveal_beat": {
+            "type": [
+              "string",
+              "integer",
+              "null"
+            ]
+          },
+          "importance": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 3,
+      "maxItems": 30
+    },
+    "knowledge": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "entity",
+          "state",
+          "since_beat",
+          "note",
+          "learned_from"
+        ],
+        "properties": {
+          "fact": {
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "knows",
+              "suspects",
+              "unaware",
+              "misled"
+            ]
+          },
+          "since_beat": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "fact_key": {
+            "type": "string"
+          },
+          "learned_from": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 3,
+      "maxItems": 50
+    },
+    "state_changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "entity",
+          "beat",
+          "field",
+          "to",
+          "reason"
+        ],
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "beat": {
+            "type": "integer"
+          },
+          "field": {
+            "type": "string",
+            "enum": [
+              "status",
+              "location",
+              "identity",
+              "ability",
+              "possession",
+              "appearance",
+              "affiliation"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 1,
+      "maxItems": 30
+    },
+    "world_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "statement",
+          "cost",
+          "limits",
+          "exceptions",
+          "enforcement",
+          "note"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "physical",
+              "social",
+              "magic",
+              "tech",
+              "legal",
+              "other"
+            ]
+          },
+          "statement": {
+            "type": "string"
+          },
+          "cost": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "string"
+          },
+          "exceptions": {
+            "type": "string"
+          },
+          "enforcement": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 2,
+      "maxItems": 12
+    },
+    "themes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "statement",
+          "motif",
+          "note"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "motif": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 2,
+      "maxItems": 8
+    },
+    "foreshadow_beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "foreshadow",
+          "status",
+          "beat",
+          "meaning"
+        ],
+        "properties": {
+          "foreshadow": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planted",
+              "emphasized",
+              "paid",
+              "subverted"
+            ]
+          },
+          "beat": {
+            "type": "integer"
+          },
+          "meaning": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "minItems": 0,
+      "maxItems": 360
+    }
+  },
+  "additionalProperties": true
+}

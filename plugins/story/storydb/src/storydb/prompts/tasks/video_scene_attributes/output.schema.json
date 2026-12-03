@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "required": [
+    "scenes"
+  ],
+  "properties": {
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "slugline": {
+            "type": "string"
+          },
+          "int_ext": {
+            "type": "string",
+            "enum": [
+              "内",
+              "外",
+              "内外"
+            ]
+          },
+          "time_of_day": {
+            "type": "string",
+            "enum": [
+              "日",
+              "夜",
+              "晨",
+              "黄昏",
+              "不定"
+            ]
+          },
+          "location": {
+            "type": "string"
+          },
+          "pov": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

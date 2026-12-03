@@ -3,7 +3,8 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium, type Browser } from '@playwright/test'
-import { expect, folderWorkspace, repoRoot, test, StoryMakerApp } from '../support/fixtures'
+import type { Address } from '@storymaker/manifest'
+import { expect, folderWorkspace, repoRoot, test, StoryMakerApp, type WindowGroupInfo } from '../support/fixtures'
 
 /** 预置一个以 `root` 为根的 folder 窗口，用来测「folder 里点文件 → 开 editor」。 */
 function seedWorkspace(root: string) {
@@ -13,10 +14,12 @@ function seedWorkspace(root: string) {
 test.describe('插件桥', () => {
   test('macOS 开发启动器加载内置插件并恢复插件窗口', async ({ tmpDir }) => {
     test.skip(process.platform !== 'darwin', '校验 macOS 品牌化应用包的开发启动路径')
-    const root = fs.realpathSync(tmpDir)
+    const workspace = path.join(tmpDir, 'workspace')
+    fs.mkdirSync(workspace)
+    const root = fs.realpathSync(workspace)
     const file = path.join(root, 'launch.txt')
     fs.writeFileSync(file, 'StoryMaker\n')
-    fs.writeFileSync(path.join(root, 'workspace.json'), JSON.stringify(seedWorkspace(root)))
+    fs.writeFileSync(path.join(tmpDir, 'workspace.json'), JSON.stringify(seedWorkspace(root)))
     const child = spawn(process.execPath, ['scripts/start.mjs', '--remote-debugging-port=0'], {
       cwd: repoRoot,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, STORYMAKER_TEST: '1', STORYMAKER_USER_DATA: tmpDir },
@@ -39,8 +42,12 @@ test.describe('插件桥', () => {
         expect.objectContaining({ id: 'folder', enabled: true }),
         expect.objectContaining({ id: 'story', enabled: true }),
       ]))
-      const folder = page.frameLocator('[data-window-id="g1"] iframe:not([hidden])')
-      await expect(folder.getByText('launch.txt', { exact: true })).toBeVisible()
+      await expect.poll(() => page.evaluate(async () => {
+        const group = await window.__sm!.hub.request('test' as Address, 'main', 'window.get', { id: 'g1' }) as WindowGroupInfo | null
+        return group?.tabs.find((tab) => tab.id === group.activeTabId)
+      })).toMatchObject({ id: 'w1', pluginId: 'folder', ready: true })
+      const read = await page.evaluate((dir) => window.__sm!.hub.request('test' as Address, 'plugin:folder', 'folder.readDir', { path: dir }), root)
+      expect(read).toEqual([expect.objectContaining({ name: 'launch.txt', kind: 'file' })])
     } finally {
       await browser?.close()
       child.kill('SIGTERM')

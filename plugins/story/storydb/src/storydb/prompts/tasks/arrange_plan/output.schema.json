@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "draft",
+    "episodes"
+  ],
+  "properties": {
+    "draft": {
+      "type": "object",
+      "required": [
+        "title",
+        "form"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "logline": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "form": {
+          "enum": [
+            "novel",
+            "short_story",
+            "script",
+            "treatment",
+            "synopsis",
+            "outline"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "episodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "title",
+          "logline",
+          "hook",
+          "cliffhanger",
+          "beat_ordinals"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "logline": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hook": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cliffhanger": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reversal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_sec": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "beat_ordinals": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "dropped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "beat_ordinal",
+          "reason"
+        ],
+        "properties": {
+          "beat_ordinal": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,34 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 密钥：只提交 .env.example
+.env
+.env.local
+
+# 构建产物
+dist/
+build/
+*.egg-info/
+*.spec
+
+# 库文件不入库
+*.db
+*.db-journal
+
+# 抽取缓存与中间文本（可随时重建）
+tmp/
+
+# 示例书目与成品库不入库，只保留目录结构
+example/**
+!example/.gitkeep
+!example/*/.gitkeep
+*.epub

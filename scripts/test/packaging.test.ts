@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 import { describe, expect, test } from 'vitest'
 
-const ROOT = path.resolve(new URL('../..', import.meta.url).pathname)
+const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const MANIFEST = path.join(ROOT, 'resources', 'python', 'RELEASE.json')
 const hasRuntime = fs.existsSync(MANIFEST)
 
@@ -13,6 +14,7 @@ function run(script: string, args: string[] = []): { status: number | null; stdo
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 60_000,
+    env: { ...process.env, STORYMAKER_STORYDB_SOURCE: undefined },
   })
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
@@ -23,6 +25,7 @@ describe('prepare-python 默认不联网', () => {
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('RELEASE.json')
     expect(result.stdout).toContain('ffmpeg')
+    expect(result.stdout).toContain(path.join('plugins', 'story', 'storydb'))
   })
 
   test('不认识的参数直接报错，不静默忽略', () => {

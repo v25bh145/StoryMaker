@@ -571,9 +571,9 @@ type ChatSseEvent =
 ### 9.4 三条 follow-up 建议：`<od-next key value/>`
 
 ```html
-<od-next key="a7f3c91ed2b40561" value="再加一页订单列表"/>
-<od-next key="a7f3c91ed2b40561" value="把商品卡换成两列布局"/>
-<od-next key="a7f3c91ed2b40561" value="补一套深色模式"/>
+<od-next key="{turnNonce}" value="再加一页订单列表"/>
+<od-next key="{turnNonce}" value="把商品卡换成两列布局"/>
+<od-next key="{turnNonce}" value="补一套深色模式"/>
 ```
 
 - `key` 与 done marker 共用同一个 nonce（省一次造 key、省一条事件，且模型本轮已经抄过这个字符串）。
@@ -584,8 +584,8 @@ type ChatSseEvent =
 ### 9.5 artifact focus 与标题
 
 ```html
-<od-focus key="a7f3c91ed2b40561" open="index.html"/>
-<od-focus key="a7f3c91ed2b40561" show="index.html, report.md"/>
+<od-focus key="{turnNonce}" open="index.html"/>
+<od-focus key="{turnNonce}" show="index.html, report.md"/>
 ```
 
 - `artifact_focus`：keyed 标记，`open=` 指定主预览文件、`show=` 指定多文件列表；宿主读取并渲染到预览区。keyed 的理由同 9.4：防止 agent 只是「读过」的文档劫持预览。

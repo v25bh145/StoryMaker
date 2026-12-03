@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import { createRequire } from 'node:module'
-import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { hasStoryTestPython, storyTestPython } from '../../../e2e/support/story-runtime'
 
 const require = createRequire(import.meta.url)
 const { StoryService } = require('../lib/service.js') as {
@@ -14,9 +14,6 @@ const { StoryService } = require('../lib/service.js') as {
     child: { pid: number; kill: (signal: string) => boolean } | null
   }
 }
-
-const PYTHON = process.env.STORYMAKER_TEST_STORY_PYTHON ?? '/Users/v25bh145/Documents/storyDB/.venv/bin/python'
-const available = existsSync(PYTHON)
 
 const dirs: string[] = []
 afterAll(async () => {
@@ -32,14 +29,14 @@ async function waitFor(predicate: () => boolean, timeoutMs = 20_000) {
   throw new Error('waitFor 超时')
 }
 
-describe.skipIf(!available)('真守护进程（集成）', () => {
+describe.skipIf(!hasStoryTestPython)('真守护进程（集成）', () => {
   it(
     '起得来、serve.json 是 0600、被 kill 后自动重启、stop 后不留孤儿',
     async () => {
       const stateDir = await mkdtemp(path.join(tmpdir(), 'story-plugin-'))
       dirs.push(stateDir)
       const story = new StoryService({
-        python: { command: PYTHON, args: [], version: '3.13.3' },
+        python: { command: storyTestPython, args: [], version: '3.11' },
         stateDir,
         env: { ...process.env, STORYDB_LOG_LEVEL: '2' },
         healthTimeoutMs: 20_000,
@@ -53,8 +50,7 @@ describe.skipIf(!available)('真守护进程（集成）', () => {
       expect(firstPid).toBeGreaterThan(0)
 
       const stateFile = path.join(stateDir, 'serve.json')
-      const mode = (await stat(stateFile)).mode & 0o777
-      expect(mode).toBe(0o600)
+      if (process.platform !== 'win32') expect((await stat(stateFile)).mode & 0o777).toBe(0o600)
       const payload = JSON.parse(await readFile(stateFile, 'utf8'))
       expect(payload.port).toBe(story.status().port)
 

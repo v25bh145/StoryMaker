@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["beat_ordinals", "slugline", "int_ext", "time_of_day", "summary"],
+  "properties": {
+    "slugline": {"type": "string", "minLength": 1},
+    "int_ext": {"type": "string", "enum": ["内", "外", "内外"]},
+    "location": {"type": ["string", "null"]},
+    "pov": {"type": ["string", "null"]},
+    "story_time_text": {"type": ["string", "null"]},
+    "time_of_day": {"type": "string", "enum": ["日", "夜", "晨", "黄昏", "不定"]},
+    "summary": {"type": "string", "minLength": 1},
+    "continuity_notes": {"type": ["string", "null"]},
+    "beat_ordinals": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "integer", "minimum": 1}
+    },
+    "reason": {"type": ["string", "null"]}
+  },
+  "additionalProperties": true
+}

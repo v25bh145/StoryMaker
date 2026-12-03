@@ -4,10 +4,9 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { repoRoot, StoryMakerApp } from '../support/driver'
+import { StoryMakerApp } from '../support/driver'
+import { storyTestPython as python, storydbSource as storydb } from '../support/story-runtime'
 
-const storydb = path.resolve(repoRoot, '../storyDB')
-const python = process.env.STORYMAKER_TEST_STORY_PYTHON || path.join(storydb, '.venv/bin/python')
 const env = { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1' }
 
 async function fakeModel(reply: (system: string, input: string) => unknown | Promise<unknown>) {

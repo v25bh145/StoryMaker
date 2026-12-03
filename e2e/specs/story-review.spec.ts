@@ -2,47 +2,38 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, test, StoryMakerApp } from '../support/fixtures'
+import { expect, StoryMakerApp } from '../support/fixtures'
+import { storyTestPython as PYTHON } from '../support/story-runtime'
+import { test } from '../support/story'
+
+let currentDb: string
+test.beforeAll(async ({ storyDbs }) => {
+  if (storyDbs) currentDb = storyDbs.current
+})
 
 /**
  * 审阅编辑：只开三类（open_relation / unpaid_foreshadow / suspicious_kind），
- * 其余只读 + 定位。全部在临时副本上跑，`../storyDB/example/` 的文件一个字节都不能动。
+ * 其余只读 + 定位。写操作使用独立的临时数据库。
  */
 
-const EXAMPLE_DIR = '/Users/v25bh145/Documents/storyDB/example'
-const V23 = path.join(EXAMPLE_DIR, 'ai短剧-示例', '重生归来：嫁给煞神做靠山 1.db')
 
 function sha256(file: string): string {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 }
 
-function sha256Tree(dir: string): string {
-  const parts: string[] = []
-  const walk = (current: string) => {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const full = path.join(current, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (entry.name.endsWith('.db')) parts.push(`${path.relative(dir, full)}:${sha256(full)}`)
-    }
-  }
-  walk(dir)
-  return parts.sort().join('\n')
-}
-
 test.describe('story 审阅编辑', () => {
-  test.skip(!fs.existsSync(V23), `没有 ${V23}`)
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
 
   test('三类可改，只读行可定位，示例库一个字节都没动', async () => {
-    const before = sha256Tree(EXAMPLE_DIR)
+    const before = sha256(currentDb)
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-review-'))
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-review-db-'))
     const dbCopy = path.join(work, 'review.db')
-    fs.copyFileSync(V23, dbCopy)
+    fs.copyFileSync(currentDb, dbCopy)
     const sm = await StoryMakerApp.launch({
       userDataDir,
       env: {
-        STORYMAKER_STORY_PYTHON:
-          process.env.STORYMAKER_TEST_STORY_PYTHON ?? '/Users/v25bh145/Documents/storyDB/.venv/bin/python',
+        STORYMAKER_STORY_PYTHON: PYTHON,
         STORYMAKER_STORY_SKIP_IMPORT: '1',
         STORYMAKER_TEST_STORY_DB: dbCopy,
       },
@@ -112,7 +103,7 @@ test.describe('story 审阅编辑', () => {
       await expect(rebuild).toHaveCount(1)
       await expect(rebuild).toHaveAttribute('title', /缓存/)
 
-      expect(sha256Tree(EXAMPLE_DIR)).toBe(before)
+      expect(sha256(currentDb)).toBe(before)
     } finally {
       await sm.close()
     }

@@ -1,0 +1,70 @@
+{
+  "type": "object",
+  "properties": {
+    "foreshadows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "importance": {
+            "type": "integer"
+          },
+          "payoff_expectation": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "subject",
+          "kind",
+          "description"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "foreshadow_events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "foreshadow": {
+            "type": "string"
+          },
+          "beat": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "foreshadow",
+          "beat",
+          "status",
+          "description"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "foreshadows",
+    "foreshadow_events"
+  ],
+  "additionalProperties": true
+}

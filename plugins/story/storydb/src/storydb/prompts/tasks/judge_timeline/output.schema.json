@@ -1,0 +1,64 @@
+{
+  "type": "object",
+  "properties": {
+    "timelines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "kind",
+          "description"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "beat": {
+            "type": "string"
+          },
+          "timeline": {
+            "type": "string"
+          },
+          "story_time_text": {
+            "type": "string"
+          },
+          "story_time_order": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "beat",
+          "timeline",
+          "story_time_text",
+          "story_time_order"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "timelines",
+    "beats"
+  ],
+  "additionalProperties": true
+}

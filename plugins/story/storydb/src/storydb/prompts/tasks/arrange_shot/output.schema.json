@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["scenes"],
+  "properties": {
+    "scenes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["scene_ordinal", "shots"],
+        "properties": {
+          "scene_ordinal": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "shots": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "duration_ms",
+                "shot_size",
+                "camera_pos",
+                "camera_mov",
+                "camera_zoom",
+                "camera_angle",
+                "description"
+              ],
+              "properties": {
+                "ordinal": {
+                  "type": ["integer", "null"]
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 1000,
+                  "maximum": 5000
+                },
+                "shot_size": {
+                  "enum": ["特写", "近景", "中景", "远景"]
+                },
+                "camera_pos": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "camera_mov": {
+                  "enum": ["定", "拉", "推"]
+                },
+                "camera_zoom": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "camera_angle": {
+                  "enum": ["平", "俯", "仰"]
+                },
+                "effect": {
+                  "type": ["string", "null"]
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

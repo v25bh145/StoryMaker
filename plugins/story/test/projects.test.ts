@@ -11,7 +11,7 @@ const projects = require('../lib/projects.js') as {
   findProject: (list: { path: string }[], dbPath: string) => { path: string; name?: string } | null
 }
 
-const DB = '/Users/me/wiki/example/秒速五厘米/秒速五厘米.db'
+const DB = '/workspace/stories/灯塔来信/灯塔来信.db'
 
 describe('project id', () => {
   it('base64url 往返，且不含 +/=', () => {
@@ -27,7 +27,7 @@ describe('project id', () => {
 
 describe('项目列表', () => {
   it('项目名去掉 .db', () => {
-    expect(projects.projectName(DB)).toBe('秒速五厘米')
+    expect(projects.projectName(DB)).toBe('灯塔来信')
   })
 
   it('重复添加置顶而不是追加，最多 20 条', () => {
@@ -43,8 +43,8 @@ describe('项目列表', () => {
   })
 
   it('删除与查找按路径精确匹配', () => {
-    const list = [{ path: DB, name: '秒速五厘米' }]
-    expect(projects.findProject(list, DB)?.name).toBe('秒速五厘米')
+    const list = [{ path: DB, name: '灯塔来信' }]
+    expect(projects.findProject(list, DB)?.name).toBe('灯塔来信')
     expect(projects.removeProject(list, DB)).toEqual([])
   })
 })

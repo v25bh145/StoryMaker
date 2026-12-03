@@ -442,13 +442,17 @@ test.describe('文件拖拽', () => {
       })
       const group = await windowById(app, target.id)
       const hovered = group.tabs.at(-1)!
-      // 先把焦点放回第一个标签（新建的标签默认就是激活的）。
-      await app.page.locator(`[data-window-id="${group.id}"] .window-tab[data-tab-id="${group.tabs[0]!.id}"]`).click()
+      // 切换起始标签后再测试指针悬停。
+      await app.command(`window.focus-tab:${group.tabs[0]!.id}`)
       expect((await app.activeTab(group.id))?.id).toBe(group.tabs[0]!.id)
 
       const sourceGroup = await windowById(app, source.id)
       const dragged = sourceGroup.tabs.at(-1)!
-      await app.beginTabDrag(source.id, dragged.id)
+      await app.focusWindow(source.id)
+      await app.page.locator(`[data-window-id="${source.id}"] [data-tab-id="${dragged.id}"] .window-tab-title`).hover()
+      await app.page.mouse.down()
+      await app.moveWindowDrag(470, 160)
+      await expect(app.page.locator('.drag-ghost')).toBeVisible()
       // 拖起来之后再量目标标签：标签条会因为「投放目标」而出现或换行。
       const box = await app.page
         .locator(`[data-window-id="${group.id}"] .window-tab[data-tab-id="${hovered.id}"]`)

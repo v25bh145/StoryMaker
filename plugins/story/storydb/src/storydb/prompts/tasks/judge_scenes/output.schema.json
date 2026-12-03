@@ -1,0 +1,52 @@
+{
+  "type": "object",
+  "properties": {
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "beat": {
+            "type": "string"
+          },
+          "slugline": {
+            "type": "string"
+          },
+          "int_ext": {
+            "type": "string"
+          },
+          "time_of_day": {
+            "type": "string"
+          },
+          "story_time_text": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "pov": {
+            "type": "string"
+          },
+          "bgm": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "beat",
+          "slugline",
+          "int_ext",
+          "time_of_day",
+          "summary"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "scenes"
+  ],
+  "additionalProperties": true
+}

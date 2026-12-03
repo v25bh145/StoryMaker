@@ -11,10 +11,11 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 import { RUNTIME_LAYOUT, sha256, validateRelease } from './lib/python-runtime.mjs'
 
-const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const RUNTIME_DIR = path.join(ROOT, RUNTIME_LAYOUT.dir)
 const MANIFEST = path.join(RUNTIME_DIR, RUNTIME_LAYOUT.manifest)
 
