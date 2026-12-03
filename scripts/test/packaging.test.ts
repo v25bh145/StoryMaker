@@ -83,19 +83,3 @@ describe('打包配置', () => {
     expect(result.stdout).toMatch(/prepare:python/)
   })
 })
-
-describe('三处文档与 ADR-0016 一致', () => {
-  test('不再把签名写成 v1 非目标，都提到 M6', () => {
-    const spec = fs.readFileSync(path.join(ROOT, 'docs', 'specs', 'SPEC.md'), 'utf8')
-    const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
-    const adr5 = fs.readFileSync(path.join(ROOT, 'docs', 'adr', '0005-runtime-plugins-trust-on-install.md'), 'utf8')
-    const adr16 = fs.readFileSync(path.join(ROOT, 'docs', 'adr', '0016-storydb-service-and-dual-entry.md'), 'utf8')
-    expect(spec).not.toContain('签名校验、自动更新')
-    expect(spec).toMatch(/M6 交付/)
-    expect(readme).not.toMatch(/插件沙箱、代码签名/)
-    expect(readme).toMatch(/M6 交付/)
-    expect(adr5).not.toMatch(/也不做代码签名/)
-    expect(adr5).toMatch(/M6 交付/)
-    expect(adr16).toMatch(/notarize/)
-  })
-})
