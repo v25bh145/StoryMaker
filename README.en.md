@@ -1,0 +1,196 @@
+<p align="center">
+  <a href="README.md">简体中文</a> · <strong>English</strong>
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/hero-en.png" alt="StoryMaker: write with the story, not from scratch" width="880">
+</p>
+
+<p align="center">
+  <img alt="macOS / Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-1B1916?style=flat-square">
+  <img alt="Local story library" src="https://img.shields.io/badge/storage-local%20.db-2F6B55?style=flat-square">
+  <img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-C47455?style=flat-square">
+</p>
+
+StoryMaker is a desktop writing app for novels and screenplays. It keeps characters, events, relationships, and setups in a local story library. When you ask a model to write the next scene, StoryMaker first finds the records that scene depends on and hands them over with your prompt.
+
+A long story gets hard to hold in your head. Who learned the truth earlier, which beat planted that setup, when the watch first appeared. StoryMaker moves that bookkeeping out of your head and into a database, so the model works with the same history you do.
+
+It's for people who build a story piece by piece. If you want a model to produce a hundred thousand words in one go, the confirmation steps will get in your way.
+
+## How it works
+
+A story is a local SQLite library. Inside are records that point at each other: characters, beats, relationships, facts, who knows what, setups, timelines, scenes, shots.
+
+A beat (拍) is the unit where the situation changes: someone wants something, meets an obstacle, and the scene ends somewhere different.
+
+When you write the next scene, StoryMaker follows those links, gathers the relevant records, and sends them to the model with your prompt. The model makes suggestions. You choose the opening, the beats, and the arrangement. Nothing enters the library until you confirm it.
+
+## Start from a sentence
+
+When you create a library, choose 从一句话创建 (Start from a sentence) and write a line with some conflict in it:
+
+> At the Mid-Autumn dinner, the mother-in-law demands that her newlywed daughter-in-law hand over the household accounts.
+
+Pick a writing skill, for example, short drama. StoryMaker returns three openings that go in different directions. Open one and you'll find a title, a synopsis, characters, and the first few beats. Change what doesn't work, then keep that version.
+
+Skills are optional `.md` or `.txt` prompt files. You can select up to eight at once. You can generate without one.
+
+<p align="center">
+  <img src="docs/assets/readme/seed.png" alt="Three generated openings, with one selected for editing the title, synopsis, and characters" width="720"><br>
+  <sub>Three openings. Pick one and keep editing the title, synopsis, and cast.</sub>
+</p>
+
+### Already have a draft
+
+Choose 导入文本 (Import text) to bring in `txt`, `md`, or EPUB. StoryMaker reads characters, events, relationships, timelines, and setups into the same records. Scripts can come in the same way.
+
+Video goes through 导入视频 (Import video): it splits the video into shots, extracts keyframes, reads subtitles and on-screen text, then lays out scenes, beats, and shots. You'll need a vision model, and it takes noticeably longer than text.
+
+## When the story gets tangled, open the graph
+
+The cast and the plot form one network. Search for a name, filter by record type, or run the layout again until the part you're writing comes into view.
+
+Open a character and you can limit the graph to one or two hops around them. If two records describe the same thing, drag them together, check which fields to keep, and merge. Nothing changes until you confirm.
+
+<p align="center">
+  <img src="docs/assets/readme/graph.png" alt="A two-hop related graph around Alice, with a record summary next to the node" width="880"><br>
+  <sub>Two hops out from Alice. Click a node to see the record behind it.</sub>
+</p>
+
+## Rewrite a beat, see the diff first
+
+To rewrite a beat, describe what should happen in the summary and click 分析摘要 (Analyze summary). StoryMaker builds a change preview: the old text on the left, the suggestion on the right. Check the changes you want and apply them. Anything that conflicts with an established fact or with what a character knows is listed separately.
+
+If an edit spans several beats, write a prompt in the task panel. Type `/` to reference characters and plot threads, choose the context this passage needs, and you'll still get a preview before anything is written.
+
+<p align="center">
+  <img src="docs/assets/readme/preview.png" alt="Change preview with old text on the left, suggestions on the right, and per-item confirmation" width="880"><br>
+  <sub>The old text on the left, the suggestion on the right. Apply only the changes you want.</sub>
+</p>
+
+## Lay it out on the timeline
+
+Once a video is imported, the story gets a timeline: beats, scenes, and shots laid out in time. Drag a shot to move it, drag its edge to change the duration, and the linked scene and beat follow.
+
+For example, give the shot where the rabbit pulls out his watch two extra seconds so the audience actually sees the clue. Save when you're done; the timeline and the detail panel use the same timing.
+
+<p align="center">
+  <img src="docs/assets/readme/tracks.gif" alt="Dragging a shot on the timeline and changing its duration while the linked scene and details update" width="880"><br>
+  <sub>Drag a shot's edge: start, end, and the linked scene move together.</sub>
+</p>
+
+## One story, two formats
+
+The same story can be arranged as a novel or as a short drama. Novels use chapters and scenes; short dramas use episodes, scenes, and shots. Both arrangements stay in the library as separate drafts, so you can compare them.
+
+Render one to Markdown and keep editing from there.
+
+<p align="center">
+  <img src="docs/assets/readme/arrange.png" alt="Arrange task with the short drama format selected and an intent written in" width="820"><br>
+  <sub>Choose a format, describe the arrangement, and let the task run.</sub>
+</p>
+
+## Keep the structure, change the story
+
+When a piece is finished, you can extract its narrative template. The template doesn't keep specific characters; it keeps structure: how a strange signal starts an action, and how that action changes the situation the character is in.
+
+Start a new library from the template with a different premise, and try the same shape on another story. The demo uses the structure extracted from Alice to write a story set in a midnight station.
+
+<p align="center">
+  <img src="docs/assets/readme/template.png" alt="A structure template extracted from Alice, with nodes such as Key Prop, Guide, and Target Space" width="760"><br>
+  <sub>Template nodes are positions like Key Prop, Guide, and Target Space, not specific characters.</sub>
+</p>
+
+## Install
+
+Downloads live in [Releases](https://github.com/v25bh145/StoryMaker/releases). There are two builds right now:
+
+| Platform | File |
+| --- | --- |
+| macOS (Apple Silicon) | `StoryMaker-<version>-arm64.dmg` |
+| Windows x64 | `StoryMaker-Setup-<version>-x64.exe` |
+
+The macOS build is Apple Silicon only (M1 or later); there is no Intel build yet. If the release for your platform isn't there, use the source option below.
+
+The app interface is currently in Chinese. The steps below include the Chinese labels you'll see.
+
+On first launch:
+
+1. Open Settings (`⌘,` on macOS; 文件 → 设置… on Windows) and go to 故事 (Story).
+2. Add an API key for an LLM. DeepSeek, OpenAI, Zhipu GLM, and Alibaba Cloud Bailian are built in. Any OpenAI-compatible endpoint also works.
+3. To import video, add a vision model (VLM).
+4. Press `⌘⇧N` (`Ctrl+Shift+N` on Windows), create a library, and pick an entry point.
+
+You can create a blank library, add records by hand, and browse the graph without a key. Generation, import, rewriting, and arrangement need a model.
+
+<details>
+<summary>Run from source</summary>
+
+You'll need Node 20+, pnpm, and Python 3.11+.
+
+```bash
+git clone https://github.com/v25bh145/StoryMaker.git
+cd StoryMaker
+pnpm install
+pnpm run build
+
+python3 -m venv plugins/story/storydb/.venv
+plugins/story/storydb/.venv/bin/python -m pip install -e './plugins/story/storydb[serve,video,dev]'
+export STORYMAKER_STORY_PYTHON="$PWD/plugins/story/storydb/.venv/bin/python"
+
+pnpm start
+```
+
+On Windows PowerShell, replace the virtual environment steps with:
+
+```powershell
+python -m venv plugins\story\storydb\.venv
+plugins\story\storydb\.venv\Scripts\python.exe -m pip install -e "./plugins/story/storydb[serve,video,dev]"
+$env:STORYMAKER_STORY_PYTHON = "$PWD\plugins\story\storydb\.venv\Scripts\python.exe"
+pnpm start
+```
+
+</details>
+
+## Your data
+
+A story library is a local SQLite file (`.db`). There is no account, no cloud sync, and no StoryMaker server holding your library.
+
+When you call a model, the context you selected is sent to the provider you configured. API keys stay in your local settings, and requests go straight to that provider. To back up or move a story, copy the `.db` file.
+
+Older libraries prompt before migration. Migration rewrites the file in place and does not make a backup, so keep a copy first.
+
+For video import, frame extraction and subtitle recognition run on your machine; selected keyframes and text are sent to the vision model.
+
+## FAQ
+
+**How is this different from writing in a chat window?**
+
+A chat window only sees what you paste into it. StoryMaker pulls the relevant people, facts, and setups from the library, then shows you a diff before changing anything. The longer the story, the bigger the difference.
+
+**Does it work offline?**
+
+Viewing and editing the library, graph, and timeline works offline. Generation, import, rewriting, and arrangement call a model API and need a network connection.
+
+**Which models can I use?**
+
+DeepSeek, OpenAI, Zhipu GLM, Alibaba Cloud Bailian, or any OpenAI-compatible endpoint. Video import needs a model that can see images.
+
+**Why is video import slow?**
+
+It splits the video into shots, extracts frames, reads subtitles and on-screen text, then turns the result into scenes, beats, and shots. Longer footage takes longer. If your source is already text, skip video import.
+
+**Can I share a library?**
+
+Yes. Send the `.db` file; the other person needs the same or a newer version of StoryMaker. Older libraries prompt before migration.
+
+## Contributing
+
+StoryMaker is open source under AGPL-3.0. If you hit a bug or want a feature, open an issue.
+
+If it helps you, a star on the repo is welcome.
+
+## License
+
+StoryMaker and the StoryDB source in this repository are licensed under [GNU AGPL v3.0](LICENSE) (`AGPL-3.0-only`). Third-party dependencies keep their own licenses.

@@ -1,116 +1,193 @@
-# StoryMaker
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a>
+</p>
 
-一个用 Electron 写的前端框架：窗口、顶部菜单、右键菜单都是**注册式**的，扩展以**插件包**的形式在运行时安装；窗口在桌面画布上自由摆放，布局与每个窗口的会话状态自动保存、下次原样恢复；窗口之间只通过一条**内存总线**通信，控制面的地址是 `main`。
+<p align="center">
+  <img src="docs/assets/readme/hero-zh.png" alt="StoryMaker：带着前情，继续写" width="880">
+</p>
 
-> **状态：v1 已实现。** 单元测试、类型检查、构建与 Electron 冒烟测试均可通过。设计与决策记录仍然在 `docs/specs/SPEC.md` 与 `docs/adr/` 里，代码是照着它们写的。
+<p align="center">
+  <img alt="macOS / Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-1B1916?style=flat-square">
+  <img alt="本地故事库" src="https://img.shields.io/badge/storage-local%20.db-2F6B55?style=flat-square">
+  <img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-C47455?style=flat-square">
+</p>
 
-## 快速开始
+StoryMaker 是一个桌面写作工具，用来写小说和剧本。人物、事件、关系、伏笔这些故事里的东西，它都存进一个本地故事库。让 AI 写下一场时，先把这场相关的记录找出来，再交给它。
 
-需要 Node ≥ 20、pnpm，以及能运行 Electron 的桌面环境。macOS 上没有的话：
+写长篇，人物和线索比句子更难记。前面谁知道了真相，这条伏笔埋在哪一拍，那只怀表第一次出现在哪一场。StoryMaker 把这些从脑子里搬到库里，让 AI 每次都带着前情工作。
+
+它适合愿意一点点攒故事的人。想让模型一口气写完，你会嫌它确认步骤多。
+
+## 它是怎么工作的
+
+每个故事都是一个本地 SQLite 库。库里是一条条能互相引用的记录：人物、拍、关系、事实、谁知道什么、伏笔、时间线、场景、镜头。
+
+「拍」是一场戏里让局面发生变化的行动。谁想要什么，遇到什么阻碍，最后局面变成什么样，都记在一拍里。
+
+写下一场时，StoryMaker 顺着这些关系找出相关的记录，连同你的提示一起交给模型。模型给的是建议，开场、拍和编排由你挑，确认之后才写进库。
+
+## 从一个点子开始
+
+新建故事库时选「从一句话创建」，写一句能起冲突的话：
+
+> 中秋家宴上，婆婆当众让新婚儿媳交出家里的账本。
+
+选一个写作技能，比如短剧。StoryMaker 会给三个走向不同的开场。点开其中一个，标题、摘要、人物和前几拍都在里面；改掉不满意的地方，再把这一版存进库。
+
+技能是可选的 `.md` 或 `.txt` 提示文件，最多同时选 8 个。没有技能也能生成。
+
+<p align="center">
+  <img src="docs/assets/readme/seed.png" alt="从一句话生成三个开场，选中其中一个继续编辑标题、摘要和人物" width="720"><br>
+  <sub>三个开场，挑一个继续改。标题、摘要和人物已经填好。</sub>
+</p>
+
+### 已有稿子
+
+新建时选「导入文本」，支持 `txt`、`md` 和 EPUB。StoryMaker 会读人物、事件、关系、时间线和伏笔，整理成同一套记录。剧本也能这样进来。
+
+视频走「导入视频」：先切镜、抽关键帧、读字幕和画面，再排成场景、拍和镜头。需要配一个能看图的视觉模型，耗时比文本长不少。
+
+## 写乱了，就打开图谱
+
+整本书的人物和事件是一张网。搜一个名字，按节点类型筛选，或者重新布局，先把眼下要写的那一段看清楚。
+
+点开一个人物，可以只看他周围一层或两层的关联。两条记录说的是同一件事，拖到一起，对一下要保留的字段，再合并。确认之前不会动库。
+
+<p align="center">
+  <img src="docs/assets/readme/graph.png" alt="从 Alice 出发的两层关联图谱，节点旁浮出记录摘要" width="880"><br>
+  <sub>从 Alice 出发的两层关联。点一个节点，会浮出这条记录的摘要。</sub>
+</p>
+
+## 改一拍，先看变更
+
+想重写一拍，把这一拍要发生什么写进摘要，点「分析摘要」。StoryMaker 会生成一份变更预览：左边是原文，右边是建议，逐项勾选后再写入。和已有事实、人物已知的信息冲突的地方，会单独列出来。
+
+如果一次要改好几拍，就在任务面板里写提示词。输入 `/` 引用角色和情节，选这段需要的上下文，生成后仍然先预览。
+
+<p align="center">
+  <img src="docs/assets/readme/preview.png" alt="变更预览：左侧原文，右侧建议，上方有逐项确认和写入按钮" width="880"><br>
+  <sub>左边是原文，右边是建议。可以只应用其中几项。</sub>
+</p>
+
+## 到分镜，排轨道
+
+导入视频后，可以打开「轨道」：拍、场景、镜头沿时间排开。拖动镜头换位置，拉长镜头改时长，关联的场景和拍跟着更新。
+
+比如白兔掏出怀表的镜头，多留两秒，观众才看得见这个线索。改完点保存，轨道和详情页用的是同一份时间。
+
+<p align="center">
+  <img src="docs/assets/readme/tracks.gif" alt="在轨道上拖动镜头并调整时长，关联场景和详情同步更新" width="880"><br>
+  <sub>拖一下镜头边缘，起点、终点和关联场次一起变。</sub>
+</p>
+
+## 一份故事，两种讲法
+
+同一份故事能排成小说，也能排成短剧。小说按章和场景，短剧按集、场景和镜头。两份编排都留在库里，作为不同草稿，可以来回比较。
+
+选一份渲染成 Markdown，场次和段落都在，接着改就行。
+
+<p align="center">
+  <img src="docs/assets/readme/arrange.png" alt="编排任务：选择短剧体裁并填写编排意图" width="820"><br>
+  <sub>选体裁，写一句编排意图，剩下的交给任务。</sub>
+</p>
+
+## 把写法留给下一个故事
+
+写完一部作品，可以把它抽成叙事模板。模板里不保留具体人物，只保留结构：一个陌生信号怎样引出行动，行动怎样改变人物所处的局面。
+
+带着新的设想从模板建库，用同一套写法试另一个故事。演示里用《爱丽丝梦游仙境》抽出的结构，写了一个午夜车站的故事。
+
+<p align="center">
+  <img src="docs/assets/readme/template.png" alt="从爱丽丝故事抽出的结构模板，节点包括关键道具、引路者、目标空间" width="760"><br>
+  <sub>结构模板里的节点是「关键道具」「引路者」「目标空间」这类位置。</sub>
+</p>
+
+## 安装
+
+安装包在 [Releases](https://github.com/v25bh145/StoryMaker/releases)。目前打包了两个平台：
+
+| 平台 | 文件 |
+| --- | --- |
+| macOS（Apple Silicon） | `StoryMaker-<版本>-arm64.dmg` |
+| Windows x64 | `StoryMaker-Setup-<版本>-x64.exe` |
+
+macOS 版只支持 Apple Silicon（M1 及以后），Intel Mac 暂时没有打包。Releases 里还没有对应平台的包时，用下面的源码方式启动。
+
+第一次打开，先配置模型：
+
+1. 打开设置（macOS 按 `⌘,`；Windows 打开「文件 → 设置…」），切到「故事」。
+2. 填一个 LLM 的 API Key。DeepSeek、OpenAI、智谱 GLM、阿里云百炼都行，也可以填任意 OpenAI 兼容接口。
+3. 要导入视频，再配一个视觉模型（VLM）。
+4. 按 `⌘⇧N`（Windows `Ctrl+Shift+N`）新建故事库，选一个入口。
+
+没有 Key 也能先建空白库、手动加记录、看图谱。AI 生成、导入、改稿和编排需要模型。
+
+<details>
+<summary>从源码启动</summary>
+
+需要 Node 20+、pnpm 和 Python 3.11+。
 
 ```bash
-brew install node && npm install -g pnpm
-```
+git clone https://github.com/v25bh145/StoryMaker.git
+cd StoryMaker
+pnpm install
+pnpm run build
 
-然后：
-
-```bash
-pnpm install          # 安装依赖（Electron 二进制由 postinstall 下载）
-pnpm run build        # 构建 main/preload、渲染层、插件 UI
-pnpm start            # 启动应用
-```
-
-首次启动会自动打开一个文件夹窗口。在文件夹窗口里点「添加文件夹」把目录加进树，点文本文件就会在编辑窗口里打开它。树按需展开，一次只读一层；单层超过 500 条时先显示第一页，点「加载更多…」继续取下一页。
-
-### 故事插件开发
-
-StoryDB 源码在 [`plugins/story/storydb`](plugins/story/storydb/README.md)。用 Python 3.11 或更新版本创建虚拟环境并安装依赖。以下命令从仓库根目录运行：
-
-```bash
 python3 -m venv plugins/story/storydb/.venv
 plugins/story/storydb/.venv/bin/python -m pip install -e './plugins/story/storydb[serve,video,dev]'
 export STORYMAKER_STORY_PYTHON="$PWD/plugins/story/storydb/.venv/bin/python"
+
 pnpm start
 ```
 
-Windows PowerShell 中使用 `python` 创建虚拟环境，解释器路径为 `plugins/story/storydb/.venv/Scripts/python.exe`，用 `$env:STORYMAKER_STORY_PYTHON` 设置对应的绝对路径。
+Windows PowerShell 把虚拟环境部分换成：
 
-在 `plugins/story/storydb` 下用虚拟环境的 Python 运行 `python -m pytest`。`pnpm test` 和 `pnpm run test:e2e` 会自动使用同一虚拟环境运行 StoryDB 集成测试，也可通过 `STORYMAKER_TEST_STORY_PYTHON` 指定解释器。图谱、旧库迁移和镜头分页测试使用临时生成的数据库，无需下载样例或填写模型密钥。视频限流用例另需 `ffmpeg`。
-
-## 命令
-
-| 命令 | 作用 |
-| --- | --- |
-| `pnpm start` | 启动应用（需先 build） |
-| `pnpm run build` | 依次构建 main/preload、shell 渲染层、插件 UI |
-| `pnpm run dist` | 将已构建的应用和 Python 运行时打包为 macOS arm64 的 DMG |
-| `pnpm run dist:win` | 构建 Windows x64 的 NSIS 安装包，内置 Python 和 StoryDB |
-| `pnpm test` | Vitest 单元测试和 StoryDB 集成测试（首次运行前先构建插件） |
-| `pnpm run typecheck` | `tsc --noEmit` |
-| `pnpm run test:e2e` | Playwright 端到端测试：每个用例拉起真实 Electron（需先 `pnpm run build`） |
-| `pnpm run verify` | typecheck → build → test → verify:python → e2e |
-
-> e2e 默认在后台跑：测试模式下主窗口不显示（macOS 上激活策略为 `accessory`），不会抢前台、切 Space 或占 Dock。需要盯着窗口看时用 `STORYMAKER_TEST_SHOW=1 pnpm run test:e2e`。
->
-> 没有 HMR：改完源码要 `pnpm run build`，再把应用**完全退出**（⌘Q）重新 `pnpm start`。只关窗口不会重载主进程和渲染层。
->
-> 文件夹窗口关掉后，可以从菜单「窗口 → 文件夹窗口」（⌘⇧F）重新打开，不必重启应用。
-
-## 安装包
-
-在 Apple Silicon Mac 上，先运行 `pnpm run build` 和 `pnpm run prepare:python --download`，再运行 `pnpm run dist`。DMG 位于 `dist/StoryMaker-<版本>-arm64.dmg`。
-
-Windows x64 打包需要 Node、pnpm 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。运行 `pnpm install` 和 `pnpm run dist:win` 后，安装包位于 `dist/StoryMaker-Setup-<版本>-x64.exe`。构建会下载并校验 Windows Python，再将 StoryDB、FFmpeg 和 Windows 依赖一起打包。安装后可以直接使用内置运行时。
-
-macOS 和 Windows 打包默认使用仓库内的 StoryDB 源码。需要测试其他源码目录时，可用 `STORYMAKER_STORYDB_SOURCE` 覆盖。
-
-## 结构
-
-```text
-apps/shell/                 # 主窗口：Electron main/preload + React 渲染层（桌面、窗口管理器、总线中枢、右键菜单）
-packages/framework/         # 窗口模型、总线、when、几何、注册表、workspace（无 React）
-packages/plugin-sdk/        # 插件 UI 侧客户端（握手、bus、state、menu、onBeforeClose）
-packages/manifest/          # manifest 类型、校验、semver、常量
-plugins/folder/             # 内置：文件夹窗口（main.js + ui/）
-plugins/editor/             # 内置：编辑窗口（CodeMirror 6）
-plugins/markdown/           # 内置：Markdown 富文本窗口（TipTap）
-plugins/story/              # 内置：故事插件 Electron 集成、UI 和 StoryDB Python 包
-scripts/                    # build-main.mjs、build-plugins.mjs
-e2e/                        # Playwright 端到端测试（support/ 放驱动与 fixture，specs/ 按组一个文件）
-docs/adr/                   # 架构决策记录
+```powershell
+python -m venv plugins\story\storydb\.venv
+plugins\story\storydb\.venv\Scripts\python.exe -m pip install -e "./plugins/story/storydb[serve,video,dev]"
+$env:STORYMAKER_STORY_PYTHON = "$PWD\plugins\story\storydb\.venv\Scripts\python.exe"
+pnpm start
 ```
 
-插件在运行时从应用内置的 `plugins/` 和 `<userData>/plugins/<id>/` 加载。开发模式使用仓库里的 `plugins/`。也可用 `--plugin-dir=<path>` 或 `STORYMAKER_PLUGIN_DIR` 指定额外目录。每个插件包包含 `manifest.json`、`main.js`（主进程侧，可用完整 Node）和构建后的 UI 入口。
+</details>
 
-## 与 SPEC 的一处偏离
+## 数据与隐私
 
-SPEC §5 里插件的 UI 入口写在包根目录（`index.html`），本实现把它放在 `dist/index.html`，manifest 的 `entry` 写成 `dist/index.html`。原因是 UI 源码在 `ui/`、构建产物在 `dist/`，如果产物直接写到包根目录，会覆盖源码的 `index.html`。协议与沙箱行为不变。
+故事库是一个本地 SQLite 文件（`.db`）。StoryMaker 没有账号，没有云同步，也不会把库上传到某个服务器。
 
-## 文档
+调用模型时，本次选中的上下文会发给你配置的服务商。Key 存在本机设置里，请求直接发给你选的服务商。换电脑或备份，拷走 `.db` 就行。
 
-| 文件 | 内容 |
-| --- | --- |
-| [docs/specs/SPEC.md](docs/specs/SPEC.md) | 完整设计：架构、总线协议、manifest、窗口模型、持久化、菜单、内置插件、安全、测试、里程碑、风险 |
-| [docs/CONTEXT.md](docs/CONTEXT.md) | 术语表与六条不变量。**先读这个**，它定义了后面所有文档里每个词的意思 |
+旧版本的库打开时会提示迁移。迁移是就地改写，不自动备份，先留一份副本。
 
-## 决策记录
+导入视频时，帧提取和字幕识别在本机完成；发给视觉模型的是选中的关键帧和文本。
 
-| ADR | 决策 |
-| --- | --- |
-| [0001](docs/adr/0001-in-app-window-system.md) | 窗口是应用内对象，不是原生多窗口 |
-| [0002](docs/adr/0002-desktop-is-the-main-window.md) | 主窗口就是桌面，控制面住在 shell |
-| [0003](docs/adr/0003-floating-layout-with-snapping.md) | 自由浮动 + 8px 吸附，布局只存几何 |
-| [0004](docs/adr/0004-minimal-window-chrome.md) | 只有关闭与最大化，没有最小化与任务栏 |
-| [0005](docs/adr/0005-runtime-plugins-trust-on-install.md) | 插件运行时安装，主进程模块拿完整 Node，安装即信任 |
-| [0006](docs/adr/0006-in-memory-bus-with-readiness-buffer.md) | 总线在内存里：事件 + RPC + 就绪缓冲，不持久化 |
-| [0007](docs/adr/0007-auto-session-restore-opaque-state.md) | 自动会话恢复，插件状态不透明，不存草稿 |
-| [0008](docs/adr/0008-native-top-menu-dom-context-menu.md) | 顶部菜单原生，右键菜单自绘 |
-| [0009](docs/adr/0009-builtin-plugin-scope.md) | 内置插件做到「顺手可用」，不做 IDE |
-| [0010](docs/adr/0010-tech-stack.md) | 技术栈与包结构 |
+## 常见问题
 
-## 不做的事
+**和直接在聊天框里写有什么不同？**
 
-原生多窗口、停靠布局、命名工作区、草稿持久化、插件沙箱、多标签编辑器、全局搜索、终端、云同步。每一条在 `SPEC.md` §1.2 与对应 ADR 里都给了理由。代码签名与 notarize 原先是 v1 的非目标，自 ADR-0016 起改为 **M6 交付**（`pnpm run prepare:python` 产出运行时，`scripts/sign-macos.mjs` 逐二进制签名）。
+聊天框只看得见你这次贴进去的内容。StoryMaker 把相关的人物、事实、伏笔从库里取出来，改完还给你一份变更预览。故事越长，差别越明显。
+
+**一定要联网吗？**
+
+本地记录、图谱、轨道的查看和编辑不需要联网。AI 生成、导入、改稿和编排要调用模型 API，需要网络。
+
+**支持哪些模型？**
+
+DeepSeek、OpenAI、智谱 GLM、阿里云百炼，也可以填任意 OpenAI 兼容接口。视频导入要选带视觉能力的模型。
+
+**视频导入为什么慢？**
+
+要切镜、抽帧、识别台词和画面，再把结果整理成场景、拍和镜头。片子越长越慢；素材本来就是文本的话，不用走视频导入。
+
+**故事库能给别人吗？**
+
+`.db` 文件拷过去就能打开，对方用相同或更新版本的 StoryMaker。旧版本的库结构会提示迁移。
+
+## 参与
+
+StoryMaker 以 AGPL-3.0 开源。遇到 bug 或想要一个功能，欢迎开 Issue 提需！
+
+如果它帮到了您，欢迎对仓库点个 Star ！
 
 ## 许可证
 
