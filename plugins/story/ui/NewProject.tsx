@@ -9,7 +9,7 @@ type Mode = 'blank' | 'seed' | 'text' | 'video' | 'template'
 const modes: Array<{ id: Mode; label: string; extensions?: string[] }> = [
   { id: 'blank', label: '空白故事库' },
   { id: 'seed', label: '从一句话创建' },
-  { id: 'text', label: '导入文本', extensions: ['txt', 'md'] },
+  { id: 'text', label: '导入文本', extensions: ['txt', 'md', 'epub'] },
   { id: 'video', label: '导入视频', extensions: ['mp4', 'mov', 'mkv', 'm4v', 'webm'] },
   { id: 'template', label: '从模板创建', extensions: ['db'] },
 ]
