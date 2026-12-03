@@ -3,69 +3,19 @@ import { call, messageOf, sdk } from '../api'
 import { nodeLabel } from '../copy'
 import { DetailApp, type DetailState } from '../detail/App'
 import { NewNodeSelect } from './NewNodeSelect'
+import { chapterClips, keyOf, linkedSpans, nodeKey, previewSpans, sameSpan, type Clip, type Kind, type Span, type Spans } from './trackClips'
 import './tracks.css'
 
 type Row = Record<string, unknown>
-type Kind = 'beat' | 'scene' | 'shot'
 type Creation = Kind | 'episode' | 'draft'
-type Span = { start: number; end: number }
-type Clip = Span & { id: number; type: Kind; label: string; sceneId?: number }
 type Drag = { clip: Clip; edge: 'start' | 'end' | 'move'; startX: number; moved: boolean; span: Span }
 const MIN_MS = 100
 const creationTypes = ['beat', 'shot', 'scene', 'episode', 'draft'] as const
 const kinds: Kind[] = ['beat', 'scene', 'shot']
-const keyOf = (clip: { type: string; id: number }) => `${clip.type}:${clip.id}`
 const clock = (ms: number) => {
   const seconds = Math.floor(ms / 1000)
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}.${String(Math.floor(ms / 10) % 100).padStart(2, '0')}`
 }
-const sameSpan = (a?: Span | null, b?: Span | null) => a?.start === b?.start && a?.end === b?.end
-function groupedRows(rows: Row[], field: string) {
-  const groups = new Map<number, Row[]>()
-  for (const row of rows) {
-    const id = Number(row[field])
-    const group = groups.get(id)
-    if (group) group.push(row)
-    else groups.set(id, [row])
-  }
-  return groups
-}
-
-function chapterClips(rows: Record<string, Row[]>, episode: number, stored: Record<string, Span>): Clip[] {
-  const scenes = (rows.scene ?? []).filter((row) => Number(row.episode_id) === episode)
-  const shotGroups = groupedRows(rows.shot ?? [], 'scene_id')
-  const clips: Clip[] = []
-  const beatRanges = new Map<number, Span>()
-  const beatIds = groupedRows(rows.sceneBeat ?? [], 'scene_id')
-  const order = new Map((rows.beat ?? []).map((row) => [Number(row.id), Number(row.ordinal)]))
-  for (const scene of scenes) {
-    const id = Number(scene.id)
-    const shots = (shotGroups.get(id) ?? []).map((shot): Clip => ({
-      type: 'shot', id: Number(shot.id), label: `镜头 ${shot.ordinal}`,
-      start: Number(shot.start_ms), end: Number(shot.end_ms), sceneId: id,
-    }))
-    if (!shots.length) continue
-    const base = { start: Math.min(...shots.map((shot) => shot.start)), end: Math.max(...shots.map((shot) => shot.end)) }
-    const span = stored[`scene:${id}`] ?? base
-    clips.push({ id, type: 'scene', label: String(scene.slugline || `场景 ${scene.ordinal}`), ...span }, ...shots)
-    const ids = (beatIds.get(id) ?? []).map((row) => Number(row.beat_id))
-      .sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
-    ids.forEach((beat, i) => {
-      const length = Math.max(1, (span.end - span.start) / ids.length)
-      const prior = beatRanges.get(beat)
-      const start = Math.round(span.start + i * length)
-      const end = Math.max(start + 1, Math.round(span.start + (i + 1) * length))
-      beatRanges.set(beat, { start: Math.min(prior?.start ?? start, start), end: Math.max(prior?.end ?? end, end) })
-    })
-  }
-  for (const beat of rows.beat ?? []) {
-    const id = Number(beat.id)
-    const span = stored[`beat:${id}`] ?? beatRanges.get(id)
-    if (span) clips.push({ id, type: 'beat', label: String(beat.title || '拍'), ...span })
-  }
-  return clips
-}
-
 function lanesFor(clips: Clip[]) {
   const lanes: Clip[][] = []
   for (const clip of clips.sort((a, b) => a.start - b.start || a.end - b.end)) {
@@ -92,7 +42,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
   const [stored, setStored] = useState<Record<string, Span>>({})
   const [draft, setDraft] = useState<Record<string, Span>>({})
   const [detailDirty, setDetailDirty] = useState(false)
-  const [dragGhost, setDragGhost] = useState<{ key: string; span: Span }>()
+  const [dragGhost, setDragGhost] = useState<Spans>()
   const [insertion, setInsertion] = useState<'before' | 'after' | 'end'>('after')
   const [busy, setBusy] = useState(false)
   const [readyEpisode, setReadyEpisode] = useState<number>()
@@ -147,27 +97,30 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
   useEffect(() => () => { onDirty(false) }, [onDirty])
 
   const originals = useMemo(() => episodeId == null ? [] : chapterClips(rows, episodeId, stored), [rows, episodeId, stored])
-  const clips = useMemo(() => originals.map((clip) => ({ ...clip, ...draft[keyOf(clip)] })), [originals, draft])
+  const originalByKey = useMemo(() => new Map(originals.map((clip) => [keyOf(clip), clip])), [originals])
+  const clips = useMemo(() => episodeId == null || !clipDirty ? originals : chapterClips(rows, episodeId, stored, draft),
+    [rows, episodeId, stored, draft, clipDirty, originals])
+  const clipByKey = useMemo(() => new Map(clips.map((clip) => [keyOf(clip), clip])), [clips])
   const timedScenes = clips.filter((clip) => clip.type === 'scene')
   const chapterScenes = (rows.scene ?? []).filter((row) => Number(row.episode_id) === episodeId)
   const timedSceneIds = new Set(timedScenes.map((clip) => clip.id))
   const untimedScenes = chapterScenes.filter((row) => !timedSceneIds.has(Number(row.id)))
-  const selectedClip = selected && clips.find((clip) => keyOf(clip) === keyOf(selected))
+  const selectedClip = selected && (clipByKey.get(keyOf(selected))
+    ?? clips.find((clip) => nodeKey(clip) === nodeKey(selected)))
   const laidOut = useMemo(() => kinds.flatMap((type) => lanesFor(clips.filter((clip) => clip.type === type)).map((lane, i) => ({
     type, name: `${nodeLabel(type)}${i ? ` ${i + 1}` : ''}`, lane,
   }))), [clips])
-  const endTime = Math.max(10_000, playhead, dragGhost?.span.end ?? 0, ...clips.map((clip) => clip.end))
+  const endTime = Math.max(10_000, playhead, ...clips.map((clip) => (dragGhost?.[keyOf(clip)] ?? clip).end))
   const tick = [1, 2, 5, 10, 15, 30, 60, 120, 300].find((step) => step * zoom >= 72 && endTime / (step * 1000) < 220) ?? Math.ceil(endTime / 220_000)
 
   const saveTimeline = useCallback(async () => {
     if (!clipDirty) return true
     if (episodeId == null || busy) return false
-    const byKey = new Map(originals.map((clip) => [keyOf(clip), clip]))
     setBusy(true)
     setError('')
     try {
       const changes = Object.entries(draft).map(([key, span]) => {
-        const clip = byKey.get(key)
+        const clip = originalByKey.get(key)
         if (!clip) throw new Error('待保存的片段已不存在。')
         return { id: clip.id, type: clip.type, ...span,
           base: draftBase.current[key] }
@@ -184,7 +137,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
       setError(messageOf(cause))
       return false
     } finally { setBusy(false) }
-  }, [clipDirty, episodeId, busy, originals, draft, dbPath, onReload, onShotsSaved])
+  }, [clipDirty, episodeId, busy, originalByKey, draft, dbPath, onReload, onShotsSaved])
 
   const saveAll = useCallback(async () => {
     if (!await saveTimeline()) return false
@@ -221,6 +174,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
   const canChangeInspector = async () => !detailDirty || await confirmDiscard('要放弃当前详情的修改吗？')
   const openClip = async (clip: Clip) => {
     if (inspector?.type === clip.type && inspector.id === clip.id && !inspector.draft) {
+      setSelected(clip)
       setPlayhead(clip.start)
       return
     }
@@ -300,26 +254,22 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
       void openClip(clip)
       return
     }
-    const changes: Record<string, Span> = { [keyOf(clip)]: editing.span }
-    const delta = editing.span.start - clip.start
-    if (clip.type === 'scene' && editing.edge === 'move' && delta !== 0) {
-      for (const shot of clips.filter((item) => item.type === 'shot' && item.sceneId === clip.id)) {
-        changes[keyOf(shot)] = { start: shot.start + delta, end: shot.end + delta }
+    const changes = linkedSpans(clips, editing.clip, editing.span)
+    const next = { ...draft }
+    for (const [key, span] of Object.entries(changes)) {
+      if (sameSpan(clipByKey.get(key), span)) continue
+      const base = originalByKey.get(key)
+      if (sameSpan(base, span)) {
+        delete next[key]
+        delete draftBase.current[key]
+        continue
       }
-    }
-    const prior = new Map(originals.map((item) => [keyOf(item), item]))
-    for (const key of Object.keys(changes)) {
-      if (key in draftBase.current) continue
-      const base = prior.get(key)
-      draftBase.current[key] = base?.type === 'shot' ? { start: base.start, end: base.end } : stored[key] ?? null
-    }
-    setDraft((currentDraft) => {
-      const next = { ...currentDraft, ...changes }
-      for (const [key, span] of Object.entries(changes)) {
-        if (sameSpan(prior.get(key), span)) delete next[key]
+      if (!(key in draftBase.current)) {
+        draftBase.current[key] = base?.type === 'shot' ? { start: base.start, end: base.end } : stored[key] ?? null
       }
-      return next
-    })
+      next[key] = span
+    }
+    setDraft(next)
     setPlayhead(editing.span.start)
   }
 
@@ -330,8 +280,9 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
     if ((!editing.moved && Math.abs(dx) < 3) || busy || readyEpisode !== episodeId) return
     editing.moved = true
     const { clip, edge } = editing
-    const points = clips.filter((item) => keyOf(item) !== keyOf(clip)
-      && !(clip.type === 'scene' && item.sceneId === clip.id)).flatMap((item) => [item.start, item.end])
+    const affected = linkedSpans(clips, clip, clip)
+    const points = clips.filter((item) => !(keyOf(item) in affected)
+      && !item.sceneIds?.some((id) => `scene:${id}` in affected)).flatMap((item) => [item.start, item.end])
     points.push(0, playhead)
     const nearest = (time: number) => {
       if (!snap) return Math.round(time)
@@ -345,15 +296,12 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
     else {
       const offsetStart = nearest(start + delta) - start
       const offsetEnd = nearest(end + delta) - end
-      const childStart = clip.type === 'scene'
-        ? Math.min(start, ...clips.filter((item) => item.type === 'shot' && item.sceneId === clip.id).map((item) => item.start))
-        : start
-      const offset = Math.max(-childStart, Math.abs(offsetStart - delta) <= Math.abs(offsetEnd - delta) ? offsetStart : offsetEnd)
+      const offset = Math.max(-start, Math.abs(offsetStart - delta) <= Math.abs(offsetEnd - delta) ? offsetStart : offsetEnd)
       start += offset
       end += offset
     }
     editing.span = { start, end }
-    setDragGhost({ key: keyOf(clip), span: editing.span })
+    setDragGhost(previewSpans(clips, linkedSpans(clips, clip, editing.span)))
   }
 
   return <section className="tracks-page">
@@ -380,7 +328,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
       </div>
     </header>
     {error && <div className="banner error" role="alert">{error}</div>}
-    {!inspector && timedScenes.length > 0 && <p className="track-hint">单击片段查看详情，拖动片段调整位置，拖动边缘调整时长。</p>}
+    {!inspector && timedScenes.length > 0 && <p className="track-hint">拖动片段或边缘可调整时间，关联片段会同步更新。单击片段查看详情。</p>}
     {timedScenes.length > 0 && <section className="track-dock" aria-label="编排时间轨">
       <header className="track-toolbar">
         <output aria-label="播放头时间">{clock(playhead)}</output>
@@ -411,11 +359,12 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
             {laidOut.map(({ type, name, lane }) => <div key={name} className={`track-lane ${type}-track`} aria-label={`${name}轨`}>
               {lane.map((clip) => {
                 const key = keyOf(clip)
-                const shown = dragGhost?.key === key ? dragGhost.span : clip
+                const shown = dragGhost?.[key] ?? clip
                 return <div key={key} className="track-clip" role="button" tabIndex={0}
-                  aria-pressed={Boolean(selected && keyOf(selected) === key)}
+                  aria-pressed={Boolean(selectedClip && keyOf(selectedClip) === key)}
                   title={`${clip.label} · ${clock(shown.start)}–${clock(shown.end)}`}
-                  data-changed={key in draft} data-id={key} style={{ left: shown.start * scale, width: Math.max(11, (shown.end - shown.start) * scale) }}
+                  data-changed={key in draft || !sameSpan(shown, originalByKey.get(key))} data-id={nodeKey(clip)}
+                  style={{ left: shown.start * scale, width: Math.max(11, (shown.end - shown.start) * scale) }}
                   onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void openClip(clip) } }}
                   onPointerDown={(event) => {
                     if (event.button !== 0) return

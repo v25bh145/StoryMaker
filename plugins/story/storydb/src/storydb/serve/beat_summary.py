@@ -170,11 +170,13 @@ def _source_text(values: dict) -> str:
                      if isinstance(values.get(name), str) and values[name].strip())
 
 
-def _execute(db: StoryDB, args: dict, plan: dict, edits=None) -> tuple[int, list[dict]]:
+def _execute(db: StoryDB, args: dict, plan: dict, edits=None, *, resolved_related=None) -> tuple[int, list[dict]]:
     edits = edits or {}
     beat_id = args.get("beat_id")
     old_beat = _lookup(db, BEAT_TABLE, beat_id)
-    written = {name: value for name, value in (args.get("fields") or {}).items() if value is not None and value != ""}
+    written = args.get("fields") or {}
+    if not old_beat:
+        written = {name: value for name, value in written.items() if value is not None and value != ""}
     provided = args["summary"] if args["summary"].strip() else _source_text({**old_beat, **written})
     summary = plan.get("summary") or provided
     values = {**plan["beat"], **written, "summary": summary, **edits.get("beat", {})}
@@ -221,12 +223,17 @@ def _execute(db: StoryDB, args: dict, plan: dict, edits=None) -> tuple[int, list
         changes.append(_preview(before, after, operation, kind, action["reason"], key=key, editable=editable, raw=raw, ref=action.get("ref")))
 
     fields = _fields(db, BEAT_TABLE, values, refs)
+    if old_beat:
+        fields = {name: value for name, value in fields.items() if name not in old_beat or old_beat[name] != value}
     _update(db, BEAT_TABLE, {"id": beat_id}, fields)
     beat = _lookup(db, BEAT_TABLE, beat_id)
-    changes.insert(0, _preview(old_beat, beat, "update" if old_beat else "insert", "beat", "根据摘要整理拍的内容", key="beat", editable=allowed_beat, raw=values, ref="@beat"))
+    beat_change = _preview(old_beat, beat, "update" if old_beat else "insert", "beat", "根据摘要整理拍的内容", key="beat", editable=allowed_beat, raw=values, ref="@beat")
+    if beat_change["after"]:
+        changes.insert(0, beat_change)
 
     for index, action in enumerate(plan["related"]):
-        key = f"related:{index}"
+        slot = index if resolved_related is None else len(resolved_related)
+        key = f"related:{slot}"
         table = action["table"]
         if table not in RELATED_TABLES:
             raise read.InvalidError("摘要分析不支持这种拍关联")
@@ -235,8 +242,24 @@ def _execute(db: StoryDB, args: dict, plan: dict, edits=None) -> tuple[int, list
         raw = {**(action.get("row") or {}), **edits.get(key, {})}
         row = _fields(db, table, raw, refs)
         pk = _fields(db, table, action.get("pk") or {}, refs)
+        if (resolved_related is not None and operation == "insert"
+                and len(meta["primaryKey"]) > 1 and all(name in row for name in meta["primaryKey"])):
+            # A restated association is an edit of the existing row. Only
+            # explicitly supplied values may change; SQL defaults are for inserts.
+            pk = {name: row[name] for name in meta["primaryKey"]}
+            existing = data._fetch_row(db, meta, pk)
+            if existing and records._related_anchor(meta, BEAT_TABLE, existing, beat_id):
+                row = {name: value for name, value in data._validate_values(meta, row, insert=True).items()
+                       if name not in pk and existing[name] != value}
+                if not row:
+                    continue
+                operation = "update"
+                raw = {name: raw[name] for name in row}
+                action = {**action, "op": operation, "row": raw, "pk": pk}
         before = data._fetch_row(db, meta, pk) if operation != "insert" else {}
         records._change_related(db, "beat", beat, meta, {"op": operation, "row": row, "pk": pk})
+        if resolved_related is not None:
+            resolved_related.append(action)
         editable = [col["name"] for col in meta["columns"] if not col["readonly"] and col["name"] != "id"
                     and raw.get(col["name"]) != "@beat" and (operation == "insert" or not col["primaryKey"])]
         changes.append(_preview(before or {}, {**(before or {}), **row} if operation != "delete" else {}, operation, table, action["reason"],
@@ -310,6 +333,12 @@ def _context(db: StoryDB, args: dict) -> dict:
                          if (projected := memory.context_row(kind, dict(row), story_memory, args, display_label=True))]
         fields[kind] = [column for column in columns if not column["readonly"]]
     beat = _lookup(db, BEAT_TABLE, args.get("beat_id"))
+    before_fields = args.get("beforeFields")
+    if beat and before_fields is not None:
+        if not isinstance(before_fields, dict):
+            raise read.InvalidError("修改前的拍字段必须为对象")
+        if any(name not in beat or beat[name] != value for name, value in before_fields.items()):
+            raise records.StaleError("拍已被其他窗口修改，请重新加载后再分析")
     explicit = [projected for item in explicit_references(db, args.get("references"), args["summary"])
                 if (projected := memory.context_row(item["type"], item, story_memory, args, display_label=True))]
     current = memory.context_row("beat", beat, story_memory, args) if beat else None
@@ -320,8 +349,10 @@ def _context(db: StoryDB, args: dict) -> dict:
             candidates = memory.related_rows(data.table_meta(db, table), rows, args)
             related[table] = [projected for row in candidates
                               if (projected := memory.context_row(kind, row, story_memory, args))] if kind else candidates
+    written = args.get("fields") or {}
     return {
-        "新摘要": args["summary"], "手写字段": args.get("fields") or {}, "当前拍": current or {},
+        "新摘要": args["summary"], "手写字段": written, "修改前的拍": current or {},
+        "修改后的拍": {**(current or {}), **written, "summary": args["summary"]},
         "关联": related,
         "本次故事记忆": story_memory,
         "显式引用": explicit, "节点目录": context, "字段": fields,
@@ -347,12 +378,15 @@ def analyze(job: dict, *, llm=None) -> dict:
         revision = data.revision(db)
         runner = TaskRunner(require_llm(llm), PromptRegistry(), BuildOptions())
         changes: list[dict] = []
+        resolved_related: list[dict] = []
 
         def validate(plan):
             observe.emit_phase("校验变更", done=2, total=3)
             snapshot.execute("SAVEPOINT validation")
             try:
-                _, changes[:] = _execute(db, args, plan)
+                related = []
+                _, changes[:] = _execute(db, args, plan, resolved_related=related)
+                resolved_related[:] = related
             except (sqlite3.Error, StoryDBError, TypeError, KeyError) as exc:
                 raise ValueError(str(exc)) from exc
             finally:
@@ -360,7 +394,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                 snapshot.execute("RELEASE validation")
 
         context = _context(db, args)
-        if not summary.strip() and not _source_text({**context["当前拍"], **context["手写字段"]}):
+        if not summary.strip() and not _source_text(context["修改后的拍"]):
             raise read.InvalidError("请先填写摘要或标题、目标等基本信息")
         observe.emit_phase("分析摘要", done=1, total=3)
         def compact_payload():
@@ -370,6 +404,7 @@ def analyze(job: dict, *, llm=None) -> dict:
             "beat.summary", context, scope="beat-summary", validate=validate,
             normalize=lambda value: _normalize(value, db), compact_payload=compact_payload,
         )
+        plan = {**plan, "related": resolved_related}
         observe.emit_phase("生成变更预览", done=3, total=3)
     return {"revision": revision, "path": str(path), "changes": changes, "plan": plan, "summary": summary, "memory": context["本次故事记忆"]}
 

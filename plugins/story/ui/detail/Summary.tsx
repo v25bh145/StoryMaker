@@ -10,11 +10,12 @@ import type { SummaryReference } from './SummaryInput'
 
 interface SummaryResult { changes: Change[]; memory?: MemoryResult }
 
-export function BeatSummary({ dbPath, id, summary, fields, labels, nodes, references: selectedReferences, tables, nodeTypes, position, atEnd, track, sceneLink, hasContext, disabled, draftRelations, onApplied }: {
+export function BeatSummary({ dbPath, id, summary, fields, beforeFields, labels, nodes, references: selectedReferences, tables, nodeTypes, position, atEnd, track, sceneLink, hasContext, disabled, draftRelations, onApplied }: {
   dbPath: string
   id?: number | null
   summary: string
   fields: Fields
+  beforeFields?: Fields
   labels: Record<string, string>
   nodes: GraphNode[]
   references: SummaryReference[]
@@ -39,7 +40,7 @@ export function BeatSummary({ dbPath, id, summary, fields, labels, nodes, refere
   const [skills, setSkills] = useState<string[]>([])
   const { job, error: pollError, retry } = useStoryJob<SummaryResult>(request?.id ?? '')
   const running = Boolean(request && isStoryJobActive(job))
-  const args = { beat_id: id ?? null, summary, fields, position, track, sceneLink,
+  const args = { beat_id: id ?? null, summary, fields, beforeFields, position, track, sceneLink,
     references: selectedReferences.map(({ type, id }) => ({ type, id })),
   }
   const input = JSON.stringify({ args, memory, skills })

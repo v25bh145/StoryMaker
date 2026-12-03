@@ -382,6 +382,8 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     .filter((column) => !['summary', 'ordinal'].includes(column.name)
       && (state.draft ? values[column.name] != null && (values[column.name] !== initialValue(column) || column.name in (state.initial ?? {})) : values[column.name] !== original[column.name]))
     .map((column) => [column.name, values[column.name]]))
+  const summaryBase = state.draft ? undefined : Object.fromEntries(editableColumns
+    .map(({ name }) => [name, original[name] ?? null]))
   const status = saving ? '保存中…' : loading ? '正在读取…' : dirty ? '未保存' : savedAt ? `已保存 ${savedAt}` : state.draft ? '待保存' : '已保存'
 
   return (
@@ -470,7 +472,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
             </section>
 
             {state.type === 'beat' && state.dbPath && <BeatSummary dbPath={state.dbPath} id={state.id}
-              summary={text(values.summary)} fields={summaryFields} labels={FIELD_LABELS} nodes={nodes}
+              summary={text(values.summary)} fields={summaryFields} beforeFields={summaryBase} labels={FIELD_LABELS} nodes={nodes}
               references={summaryReferences}
               hasContext={['title', 'goal', 'obstacle', 'outcome', 'function_tag'].some((name) => text(values[name]).trim())}
               tables={schema?.tables ?? []} nodeTypes={schema?.nodeTypes ?? {}} position={position} atEnd={insertion === 'end'} track={state.track} sceneLink={state.sceneLink}
