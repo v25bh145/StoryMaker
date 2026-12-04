@@ -2,7 +2,7 @@ import { test as base, expect } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { StoryMakerApp } from './driver'
+import { folderWorkspace, StoryMakerApp } from './driver'
 
 export { expect }
 export { StoryMakerApp, BusRequestError, folderWorkspace, repoRoot } from './driver'
@@ -36,7 +36,11 @@ export const test = base.extend<Fixtures>({
   },
 
   sm: async ({}, use) => {
-    const sm = await StoryMakerApp.launch()
+    const sm = await StoryMakerApp.launch({
+      prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(folderWorkspace({
+        roots: [], geometry: { x: 450, y: 70, width: 380, height: 640 },
+      }))),
+    })
     try {
       await use(sm)
     } finally {

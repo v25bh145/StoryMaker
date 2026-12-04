@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 from ..errors import LLMError
-from ..extract.runner import TaskRunner, is_length_error
+from ..extract.runner import TaskRunner, is_batch_error, parallel_map
 from ..serve import observe
 
 logger = logging.getLogger("storydb.video")
@@ -46,36 +46,14 @@ def dp_cut(
         return []
     if n == 1:
         return [Span(0, 0)]
-    m = len(boundaries)
-    prefix = [0.0] * (m + 1)
-    for i in range(m):
-        b = boundaries[i]
-        weight = 1.5 if b.strength >= threshold else 1.0
-        prefix[i + 1] = prefix[i] + b.strength * weight * merge_weight
-
-    inf = float("inf")
-    dp = [inf] * (n + 1)
-    prev = [0] * (n + 1)
-    dp[0] = 0.0
-    for end in range(1, n + 1):
-        for start in range(end):
-            # 合并 [start, end) 之间（含 end-1 处）的所有边界
-            # 合并 [start, end) 时被忽略的边界是 start .. end-2
-            merge_cost = 0.0
-            if end - 1 > start:
-                merge_cost = prefix[end - 1] - prefix[start]
-            cut_cost = penalty if start > 0 else 0.0
-            cost = dp[start] + merge_cost + cut_cost
-            if cost < dp[end]:
-                dp[end] = cost
-                prev[end] = start
-    spans: list[Span] = []
-    cursor = n
-    while cursor > 0:
-        start = prev[cursor]
-        spans.append(Span(start, cursor - 1))
-        cursor = start
-    spans.reverse()
+    spans = []
+    start = 0
+    for index, boundary in enumerate(boundaries):
+        weight = 1.5 if boundary.strength >= threshold else 1.0
+        if boundary.strength * weight * merge_weight > penalty:
+            spans.append(Span(start, index))
+            start = index + 1
+    spans.append(Span(start, n - 1))
     return spans
 
 
@@ -155,16 +133,17 @@ def llm_merge(
             )
             return [tuple(pair) for pair in result["merges"]]
         except LLMError as exc:
-            if is_length_error(exc) and end - start > 2:
+            if is_batch_error(exc) and end - start > 2:
                 middle = (start + end) // 2
                 return merge_batch(start, middle) + merge_batch(middle, end)
             observe.emit_warning("video.segment_merge", f"保留该批{label}的本地切分：{exc}", start=start, end=end - 1)
             return []
 
-    return [
-        pair for start in range(0, len(descriptions), batch)
-        for pair in merge_batch(start, min(start + batch, len(descriptions)))
-    ]
+    chunks = parallel_map(
+        lambda start: merge_batch(start, min(start + batch, len(descriptions))),
+        range(0, len(descriptions), batch), workers=runner.options.max_workers,
+    )
+    return [pair for chunk in chunks for pair in chunk]
 
 
 def describe_shot(evidence: Mapping[str, Any], dialogue: str, start: float, end: float) -> str:

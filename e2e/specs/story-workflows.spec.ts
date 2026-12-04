@@ -4,7 +4,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { StoryMakerApp } from '../support/driver'
+import { folderWorkspace, StoryMakerApp } from '../support/driver'
 import { storyTestPython as python, storydbSource as storydb } from '../support/story-runtime'
 
 const env = { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1' }
@@ -198,9 +198,13 @@ print(json.dumps(data))
     }
     return fixture
   })
-  const sm = await StoryMakerApp.launch({ userDataDir, env: {
-    ...env, STORYMAKER_TEST_OPEN_FILE: source, STORYMAKER_TEST_SAVE_FILE: output,
-  } })
+  const sm = await StoryMakerApp.launch({
+    userDataDir,
+    env: { ...env, STORYMAKER_TEST_OPEN_FILE: source, STORYMAKER_TEST_SAVE_FILE: output },
+    prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(folderWorkspace({
+      roots: [], geometry: { x: 20, y: 100, width: 360, height: 470 },
+    }))),
+  })
   try {
     await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
     const folder = await sm.createWindow({ typeId: 'folder', geometry: { x: 20, y: 100, width: 360, height: 470 } })
@@ -249,7 +253,7 @@ test('设置聚合插件页面并保存主题，开发者工具以独立窗口�
     expect(await sm.windows({ typeId: 'settings' })).toHaveLength(1)
     const folder = await sm.createWindow({ typeId: 'folder', geometry: { x: 20, y: 90, width: 360, height: 470 } })
     const [settings] = await sm.windows({ typeId: 'settings' })
-    expect(settings.tabs.map((tab) => tab.typeId)).toEqual(['settings', 'story-settings', 'tasks-settings'])
+    expect(settings.tabs.map((tab) => tab.typeId)).toEqual(['settings', 'story-settings', 'tasks-settings', 'story-new'])
     const window = sm.page.locator(`[data-window-id="${settings.id}"]`)
     const sidebar = window.getByRole('navigation', { name: '设置分类' })
     await expect(sidebar.getByRole('button')).toHaveText(['系统', '外观'])
@@ -290,7 +294,7 @@ test('设置聚合插件页面并保存主题，开发者工具以独立窗口�
     await expect.poll(async () => (await sm.windows({ typeId: 'settings' }))[0]?.id).toBe(folder.id)
     await sm.command('app.settings')
     const [merged] = await sm.windows({ typeId: 'settings' })
-    expect(merged.tabs.map((tab) => tab.typeId)).toEqual(['folder', 'settings', 'story-settings', 'tasks-settings'])
+    expect(merged.tabs.map((tab) => tab.typeId)).toEqual(['folder', 'settings', 'story-settings', 'tasks-settings', 'story-new'])
     const prior = merged.geometry
     await sm.app.evaluate(({ BrowserWindow, Menu }) => {
       Menu.getApplicationMenu()!.getMenuItemById('app.devTools')!.click(undefined, BrowserWindow.getAllWindows()[0]!, {} as Electron.Event)

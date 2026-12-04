@@ -11,7 +11,7 @@ from typing import Any, Mapping, Sequence
 from pathlib import Path
 
 from ..errors import LLMError
-from ..extract.runner import TaskRunner, is_length_error, parallel_map
+from ..extract.runner import TaskRunner, is_batch_error, parallel_map
 from ..serve import observe
 from ..llm.base import Attachment
 from .vlm import evidence_from_json
@@ -47,7 +47,7 @@ def _attributes(
                 retry_truncated=end - offset <= 1,
             )
         except LLMError as exc:
-            if is_length_error(exc) and end - offset > 1:
+            if is_batch_error(exc) and end - offset > 1:
                 middle = (offset + end) // 2
                 return call(offset, middle, split=True) + call(middle, end, split=True)
             observe.emit_warning("video.attributes", f"使用本地摘要补齐视频属性：{exc}", task=task, scope=scope)

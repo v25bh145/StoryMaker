@@ -390,8 +390,9 @@ export class ShellRuntime {
       this.#setupBus()
       this.#setupDom()
 
-      const restored = this.#restoreWorkspace(bootstrap.workspace)
-      if (!restored) {
+      if (!bootstrap.workspace) {
+        await this.#openFirstWorkspace()
+      } else if (!this.#restoreWorkspace(bootstrap.workspace)) {
         const folder = this.#typeMap.get('folder')
         if (folder) {
           const { id } = await this.createWindow({ typeId: 'folder' }, { silent: true })
@@ -405,6 +406,29 @@ export class ShellRuntime {
       this.scheduleSave()
     } catch (error) {
       this.store.setState({ phase: 'error', error: messageOf(error) })
+    }
+  }
+
+  async #openFirstWorkspace(): Promise<void> {
+    const { width, height } = this.desktop()
+    const enabled = (id: string) => {
+      const type = this.#typeMap.get(id)
+      return type && this.#pluginEnabled(type.pluginId)
+    }
+    const hasFolder = enabled('folder')
+    const hasSettings = enabled('settings')
+    const hasStory = enabled('story-new')
+    const folderMin = this.#typeMap.get('folder')?.minSize?.width ?? MIN_WINDOW_SIZE.width
+    const left = hasFolder && (hasSettings || hasStory) ? Math.max(folderMin, Math.round(width / 4)) : 0
+    const right = { x: left, y: 0, width: width - left, height }
+    if (hasFolder) {
+      await this.createWindow({
+        typeId: 'folder', geometry: { x: 0, y: 0, width: left || width, height },
+      })
+    }
+    const settings = hasSettings ? await this.openSettings(undefined, right) : undefined
+    if (hasStory) {
+      await this.createWindow({ typeId: 'story-new', groupId: settings?.groupId, geometry: right })
     }
   }
 
@@ -900,8 +924,8 @@ export class ShellRuntime {
     return { group, tab }
   }
 
-  async openSettings(section?: string) {
-    const root = await this.createWindow({ typeId: 'settings' }, { settingsRoot: true })
+  async openSettings(section?: string, geometry?: Rect) {
+    const root = await this.createWindow({ typeId: 'settings', geometry }, { settingsRoot: true })
     const sections = this.registry.windowTypes.filter((type) => type.settingsPage && type.id !== 'settings')
     let activeId = root.tabId
     for (const type of sections) {
@@ -3080,7 +3104,10 @@ export class ShellRuntime {
     if (tab.iframeReady) return
     this.patchTab(id, { iframeReady: true })
     this.hub.setReady(`win:${id}`, true)
-    this.focusWindow(tab.groupId, { raise: false })
+    const group = this.getGroup(tab.groupId)
+    if (group?.activeTabId === id && this.store.getState().focusedId === group.id) {
+      this.postToWindow(id, { type: 'sm:focus', focused: true })
+    }
   }
 
   /* ------------------------------ 右键菜单 ------------------------------ */

@@ -10,7 +10,7 @@ import math
 import sys
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ..errors import LLMError
 from ..serve import observe
@@ -41,7 +41,7 @@ from .model import (
     WorldRule,
     AliasEvent,
 )
-from .runner import TaskRunner, is_length_error, parallel_map
+from .runner import TaskRunner, is_batch_error, is_length_error, parallel_map
 
 logger = logging.getLogger("storydb.extract")
 if not logger.handlers:
@@ -124,6 +124,38 @@ def _dedupe(items: Iterable[Any], key) -> list[Any]:
         seen.add(marker)
         result.append(item)
     return result
+
+
+def _normalize_parse(data: Any) -> Any:
+    if not isinstance(data, dict) or not isinstance(data.get("entities"), list):
+        return data
+    typed_aliases = data.get("aliases", [])
+    for entity in data["entities"]:
+        if not isinstance(entity, dict):
+            continue
+        if "profile" in entity and entity["profile"] in (None, ""):
+            entity["profile"] = {}
+        if "aliases" not in entity:
+            continue
+        if entity["aliases"] in (None, ""):
+            entity["aliases"] = []
+        elif isinstance(entity["aliases"], list):
+            names = []
+            for item in entity["aliases"]:
+                if isinstance(item, dict) and isinstance(item.get("alias"), str):
+                    names.append(item["alias"])
+                    if isinstance(typed_aliases, list) and _text(item.get("type")) and _text(entity.get("key")):
+                        alias = {**item, "entity": entity["key"]}
+                        if alias.get("from") is None:
+                            alias.pop("from", None)
+                        if alias not in typed_aliases:
+                            typed_aliases.append(alias)
+                else:
+                    names.append(item)
+            entity["aliases"] = names
+    if typed_aliases:
+        data["aliases"] = typed_aliases
+    return data
 
 
 _STAGE_LABELS = {
@@ -280,12 +312,23 @@ class ExtractionPipeline:
             if len(jobs) > 1 else None,
         )
 
-    def _call_many(self, jobs: Sequence[tuple[str, Mapping[str, Any]]], *, stage: str | None = None) -> list[dict[str, Any]]:
+    def _call_many(
+        self, jobs: Sequence[tuple[str, Mapping[str, Any]]], *,
+        stage: str | None = None, on_batch_error: Callable[[Mapping[str, Any]], None] | None = None,
+    ) -> list[dict[str, Any]]:
         if not jobs:
             return []
-        return self._map_calls(
-            lambda job: self._timed_call(*job), jobs, stage or self._progress_stage(jobs[0][0]),
-        )
+
+        def call(job):
+            try:
+                return self._timed_call(*job)
+            except LLMError as exc:
+                if on_batch_error is None or not is_batch_error(exc):
+                    raise
+                on_batch_error(job[1])
+                return {}
+
+        return self._map_calls(call, jobs, stage or self._progress_stage(jobs[0][0]))
 
     # ------------------------------------------------------------------ R1 parse
     def _parse_partitions(self) -> None:
@@ -321,10 +364,15 @@ class ExtractionPipeline:
                     last = right
 
             try:
-                data = self._timed_call("extract.parse", payload, validate=validate, retry_truncated=False)
+                data = self._timed_call(
+                    "extract.parse", payload, validate=validate,
+                    normalize=_normalize_parse, retry_truncated=start == end,
+                    continue_truncated=start == end,
+                )
                 return [(partition, data)]
             except LLMError as exc:
-                if not is_length_error(exc) or start == end:
+                can_split = is_length_error(exc) or (self.options.max_repair_attempts > 0 and is_batch_error(exc))
+                if not can_split or start == end:
                     raise
                 middle = (start + end) // 2
                 left = replace(partition, sentence_end=middle, end=self._sentence_by_index[middle].end)
@@ -749,9 +797,11 @@ class ExtractionPipeline:
                     )
                 )
                 pairs.append((left, right))
-        if not jobs:
-            return
-        responses = self._call_many(jobs)
+        responses = self._call_many(
+            jobs, on_batch_error=lambda payload: self._warn(
+                "extract.beat_merge", "保留未能判断是否重复的相邻情节", chapter=payload["chapter_index"],
+            ),
+        )
         owners: dict[str, Beat] = {}
         for (left, right), data in zip(pairs, responses):
             if not _bool(data.get("merge"), False):
@@ -783,7 +833,8 @@ class ExtractionPipeline:
         ]
         for group in groups:
             self._merge_entity_group(group)
-        if len(groups) > 1:
+        self._dedupe_entities_by_name()
+        if 1 < len(groups) and len(self.prototype.entities) <= 300:
             self._merge_entity_group(self._partitions)
 
     def _dedupe_entities_by_name(self) -> None:
@@ -870,9 +921,13 @@ class ExtractionPipeline:
                 },
             )
         except LLMError as exc:
-            if not is_length_error(exc):
+            if not is_batch_error(exc):
                 raise
-            self._warn("extract.entity_merge", "实体合并超出模型长度，保留已有归并和同名匹配", partitions=len(partitions))
+            if len(partitions) > 1:
+                middle = len(partitions) // 2
+                self._merge_entity_group(partitions[:middle])
+                self._merge_entity_group(partitions[middle:])
+            self._warn("extract.entity_merge", "实体合并未能完成，保留已有归并和同名匹配", partitions=len(partitions))
             return
         for cluster in data.get("clusters") or []:
             members = [str(item) for item in cluster.get("members") or []]
@@ -1098,39 +1153,92 @@ class ExtractionPipeline:
             {"key": alias.key, "entity": alias.entity_key, "alias": alias.alias, "type": alias.alias_type}
             for alias in self.prototype.aliases
         ]
-        jobs: list[tuple[str, Mapping[str, Any]]] = [
-            ("judge.relation_alias", {"beats": beats, "relations": relations, "aliases": aliases}),
-            ("judge.plotlines", {"beats": beats, "entities": entities}),
-            ("judge.timeline", {"beats": beats}),
-            ("judge.foreshadow", {"beats": beats}),
-        ]
         windows = (
+            ("judge.relation_alias", 100, {"relations": relations, "aliases": aliases}),
+            ("judge.plotlines", 150, {"entities": entities}),
+            ("judge.timeline", 150, {}),
+            ("judge.foreshadow", 150, {}),
             ("judge.causality", 150, {}),
             ("judge.facts", 120, {"entities": entities}),
             ("judge.cast", max(1, self.options.cast_window), {"entities": entities}),
         )
-        for task, size, extras in windows:
-            jobs.extend(
-                (task, {"beats": beats[index:index + size], **extras})
-                for index in range(0, len(beats), size)
-            )
+        jobs = [
+            (task, {"beats": beats[index:index + size], **extras})
+            for task, size, extras in windows
+            for index in range(0, len(beats), size)
+        ]
         responses = self._map_calls(self._call_beat_window, jobs, "叙事结构判定")
-        self._apply_relation_alias(responses[0][0])
-        self._apply_plotlines(responses[1][0])
-        self._apply_timeline(responses[2][0])
-        self._apply_foreshadow(responses[3][0])
         by_task: dict[str, list[dict[str, Any]]] = {}
-        for (task, _), chunks in zip(jobs[4:], responses[4:]):
+        for (task, _), chunks in zip(jobs, responses):
             by_task.setdefault(task, []).extend(chunks)
+        self._apply_relation_alias(self._merge_judgments(by_task.get("judge.relation_alias", [])))
+        self._apply_plotlines(self._merge_judgments(
+            by_task.get("judge.plotlines", []), ("plotlines", "beat_plotlines", "plotline"), ("themes", "", ""),
+        ))
+        self._apply_timeline(self._merge_judgments(by_task.get("judge.timeline", []), ("timelines", "beats", "timeline")))
+        self._apply_foreshadow(self._merge_judgments(
+            by_task.get("judge.foreshadow", []), ("foreshadows", "foreshadow_events", "foreshadow"),
+        ))
         self._apply_causality(self._merge_causality(by_task.get("judge.causality", [])))
         self._apply_facts(self._merge_facts(by_task.get("judge.facts", [])))
         for data in by_task.get("judge.cast", []):
             self._apply_cast(data)
 
+    @staticmethod
+    def _merge_judgments(
+        responses: Sequence[dict[str, Any]], *references: tuple[str, str, str],
+    ) -> dict[str, Any]:
+        if len(responses) == 1:
+            return responses[0]
+        merged: dict[str, list[dict[str, Any]]] = {}
+        named_keys: dict[tuple[str, str], str] = {}
+        timeline_offset = 0
+        for batch, data in enumerate(responses):
+            rows = {
+                field: [dict(row) for row in values]
+                for field, values in data.items()
+                if isinstance(values, list) and all(isinstance(row, dict) for row in values)
+            }
+            for field, target, reference in references:
+                keys = {}
+                for row in rows.pop(field, []):
+                    label = _norm(_text(row.get("name")) or _text(row.get("subject")))
+                    identity = (field, label)
+                    key = named_keys.get(identity) if label else None
+                    if key is None:
+                        key = f"{field}:{batch}:{row['key']}"
+                        if label:
+                            named_keys[identity] = key
+                        merged.setdefault(field, []).append({**row, "key": key})
+                    keys[row["key"]] = key
+                for row in rows.get(target, []):
+                    row[reference] = keys.get(row.get(reference), "")
+                    if field == "timelines":
+                        row["story_time_order"] = timeline_offset + _clamp(row.get("story_time_order"), 1, 1, 10**8)
+                if field == "timelines":
+                    timeline_offset = max((row["story_time_order"] for row in rows.get(target, [])), default=timeline_offset)
+            for field, values in rows.items():
+                merged.setdefault(field, []).extend(values)
+        return merged
+
     def _call_beat_window(self, job: tuple[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
-        task, payload = job
+        task, original = job
+        payload = dict(original)
         beats = payload["beats"]
-        windowed = task in {"judge.causality", "judge.facts", "judge.cast", "judge.scenes"}
+        relevant = {entry["entity"] for beat in beats for entry in beat["cast"]}
+        for beat in beats:
+            relevant.update((beat["location"], beat["pov"]))
+        if len(payload.get("entities", ())) > 180:
+            payload["entities"] = [row for row in payload["entities"] if row["key"] in relevant]
+        if len(payload.get("relations", ())) > 180:
+            payload["relations"] = [row for row in payload["relations"] if row["from"] in relevant and row["to"] in relevant]
+        if len(payload.get("aliases", ())) > 180:
+            evidence = "\n".join(f"{beat['title']} {beat['summary']}" for beat in beats).casefold()
+            payload["aliases"] = [
+                row for row in payload["aliases"]
+                if row["entity"] in relevant and row["alias"].casefold() in evidence
+            ]
+
         def validate(data):
             if task == "judge.facts":
                 self._validate_fact_fields(data)
@@ -1159,25 +1267,22 @@ class ExtractionPipeline:
 
         try:
             return [self._timed_call(
-                task, payload, retry_truncated=not windowed or len(beats) <= 1,
+                task, payload, retry_truncated=len(beats) <= 1, continue_truncated=len(beats) <= 1,
                 normalize=(lambda data: self._ground_facts(payload, data)) if task == "judge.facts" else None,
                 validate=validate,
             )]
         except LLMError as exc:
-            if not is_length_error(exc):
+            if not is_batch_error(exc):
                 raise
-            if windowed and len(beats) > 1:
+            if len(beats) > 1:
                 middle = len(beats) // 2
                 return (
                     self._call_beat_window((task, {**payload, "beats": beats[:middle]}))
                     + self._call_beat_window((task, {**payload, "beats": beats[middle:]}))
                 )
-            if not windowed:
-                # Global passes need the full sequence and stable references.
-                compact = [{**beat, "summary": beat["summary"][:64], "cast": beat["cast"][:3]} for beat in beats]
-                if compact != beats:
-                    return [self._timed_call(task, {**payload, "beats": compact}, validate=validate)]
-            raise
+            self._warn("extract.judgment", f"{task} 未能补充当前拍，已保留此前抽取结果",
+                       beat=beats[0]["key"] if beats else None)
+            return []
 
     @staticmethod
     def _ground_facts(payload: Mapping[str, Any], data: Any) -> Any:
@@ -1316,7 +1421,14 @@ class ExtractionPipeline:
         for event in self.prototype.alias_events:
             by_alias.setdefault(event.alias_key, []).append(event)
         normalized: list[AliasEvent] = []
-        for events in by_alias.values():
+        ordinals = {beat.key: beat.ordinal for beat in self.prototype.beats}
+        last_cast: dict[str, str] = {}
+        for item in self.prototype.beat_entities:
+            if ordinals.get(item.beat_key, 0) > ordinals.get(last_cast.get(item.entity_key, ""), 0):
+                last_cast[item.entity_key] = item.beat_key
+        aliases = {alias.key: alias.entity_key for alias in self.prototype.aliases}
+        last_ordinal = max(ordinals.values(), default=0)
+        for alias, events in by_alias.items():
             events.sort(key=lambda item: self._beat_ordinal(item.beat_key))
             started: int | None = None
             ended = False
@@ -1332,6 +1444,10 @@ class ExtractionPipeline:
                         continue
                     ended = True
                     normalized.append(event)
+            final_beat = last_cast.get(aliases.get(alias, ""))
+            if not ended and started is not None and final_beat and started < ordinals[final_beat] < last_ordinal:
+                normalized.append(AliasEvent(alias_key=alias, beat_key=final_beat, status="end",
+                                             description="目标人物最后一次出现，后续未再记录该称呼"))
         self.prototype.alias_events = normalized
 
     def _apply_plotlines(self, data: Mapping[str, Any]) -> None:
@@ -1744,7 +1860,7 @@ class ExtractionPipeline:
             try:
                 return self._timed_call(
                     "judge.chapters", payload, validate=validate,
-                    retry_truncated=len(items) == 1,
+                    continue_truncated=len(items) == 1 and len(items[0]["chapters"]) == 1,
                     compact_payload=lambda: {"volumes": [
                         {**volume, "chapters": [
                             {**chapter, "beats": [
@@ -1757,23 +1873,44 @@ class ExtractionPipeline:
                     ]},
                 )
             except LLMError as exc:
-                if not is_length_error(exc) or len(items) == 1:
+                if not is_batch_error(exc):
                     raise
-                middle = len(items) // 2
-                left, right = call(items[:middle]), call(items[middle:])
-                return {key: left[key] + right[key] for key in ("drafts", "chapters")}
+                if len(items) > 1:
+                    middle = len(items) // 2
+                    left, right = call(items[:middle]), call(items[middle:])
+                    return {key: left[key] + right[key] for key in ("drafts", "chapters")}
+                volume = items[0]
+                chapters = volume["chapters"]
+                if len(chapters) < 2:
+                    self._warn("extract.chapters", "整理章节失败，使用原文标题和已提取的情节",
+                               volume=volume["volume_index"])
+                    return {"drafts": [], "chapters": []}
+                middle = len(chapters) // 2
+                left, right = (call([{**volume, "chapters": part}]) for part in (chapters[:middle], chapters[middle:]))
+                return {"drafts": left["drafts"] or right["drafts"], "chapters": left["chapters"] + right["chapters"]}
 
-        data = call(payload_volumes)
-        drafts = {int(item.get("volume_index", -1)): item for item in data.get("drafts") or []}
+        groups = [
+            {"volume_index": volume["volume_index"], "title": volume["title"], "chapters": volume["chapters"][offset:offset + 24]}
+            for volume in payload_volumes for offset in range(0, len(volume["chapters"]), 24)
+        ]
+        responses = [call(payload_volumes)] if len(groups) == len(payload_volumes) else self._map_calls(
+            lambda group: call([group]), groups, self._progress_stage("judge.chapters"),
+        )
+        data = {key: [row for response in responses for row in response[key]] for key in ("drafts", "chapters")}
+        drafts: dict[int, list[dict[str, Any]]] = {}
+        for item in data["drafts"]:
+            drafts.setdefault(item["volume_index"], []).append(item)
         for volume in volumes:
-            raw = drafts.get(volume.index, {})
-            if not raw:
-                raise ValueError(f"第 15 步缺少卷 {volume.index} 的稿信息")
-            premise = _text(raw.get("premise"))
-            theme_line = _text(raw.get("theme_line"))
-            if not premise or not theme_line:
-                raise ValueError(f"卷 {volume.index} 的稿信息缺少 premise/theme_line")
-            form = _enum(raw.get("form"), {"novel", "short_story", "script", "treatment", "synopsis", "outline"}, "novel")
+            notes = drafts.get(volume.index, [])
+            raw = notes[0] if notes else {}
+            summaries = [beat["summary"] for chapter in volume.chapters for beat in beats_by_chapter.get(chapter.index, [])]
+            premise = _text(raw.get("premise")) or "；".join(summaries[:3])[:400] or volume.title
+            theme_line = _text(raw.get("theme_line")) or (summaries[-1][:120] if summaries else volume.title)
+            if len(notes) > 1:
+                sample = [notes[index] for index in sorted({0, len(notes) // 2, len(notes) - 1})]
+                premise = "；".join(dict.fromkeys(_text(row.get("premise"))[:130] for row in sample))
+                theme_line = "；".join(dict.fromkeys(_text(row.get("theme_line"))[:60] for row in sample))
+            form = _enum(raw.get("form"), {"novel", "short_story", "script", "treatment", "synopsis", "outline"}, self._kind())
             self.prototype.drafts.append(
                 DraftPlan(
                     volume_index=volume.index,

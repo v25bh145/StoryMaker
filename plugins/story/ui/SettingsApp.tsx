@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStoryLocale } from './locale'
 import { call, codeOf, messageOf, sdk } from './api'
 
@@ -30,6 +30,7 @@ export function SettingsApp() {
   const [error, setError] = useState<{ code: string; message: string } | null>(null)
   const [projects, setProjects] = useState<Array<{ path: string; name: string; addedAt?: number }>>([])
   const [probes, setProbes] = useState<Record<string, { kind?: string; schemaVersion?: number; needsMigration?: boolean; title?: string }>>({})
+  const projectRequest = useRef(0)
 
   const loadSettings = useCallback(async () => {
     const payload = await call<{
@@ -46,16 +47,25 @@ export function SettingsApp() {
   }, [])
 
   const loadProjects = useCallback(async () => {
+    const request = ++projectRequest.current
     const { projects = [] } = await call<{ projects: Array<{ path: string; name: string; addedAt?: number }> }>('story.projects.list', undefined, 10_000)
+    if (request !== projectRequest.current) return
     setProjects(projects)
+    if (projects.length === 0) {
+      setProbes({})
+      return
+    }
     const { results = [] } = await call<{ results: Array<{ path: string; kind?: string; schemaVersion?: number; needsMigration?: boolean; title?: string }> }>(
       'story.probePaths', { paths: projects.map((item) => item.path) }, 20_000,
     )
-    setProbes(Object.fromEntries(results.map((item) => [item.path, item])))
+    if (request === projectRequest.current) setProbes(Object.fromEntries(results.map((item) => [item.path, item])))
   }, [])
 
   useEffect(() => {
-    void Promise.all([loadSettings(), loadProjects()]).catch((cause) => setError({ code: codeOf(cause), message: messageOf(cause) }))
+    const showError = (cause: unknown) => setError({ code: codeOf(cause), message: messageOf(cause) })
+    const unsubscribe = sdk.onEvent('story.projects.changed', () => void loadProjects().catch(showError))
+    void Promise.all([loadSettings(), loadProjects()]).catch(showError)
+    return unsubscribe
   }, [loadSettings, loadProjects])
 
   const reveal = useCallback(async (path: string) => {

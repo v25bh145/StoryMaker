@@ -138,6 +138,7 @@ class TaskRunner:
         include_schema_requirements: bool = False,
         max_repair_output_chars: int | None = 24_000,
         retry_truncated: bool = True,
+        continue_truncated: bool = True,
         compact_payload: Callable[[], Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """跑一次任务；有 journal 时先查缓存，再决定是否真的调用模型。
@@ -148,7 +149,7 @@ class TaskRunner:
         ``validate`` 是领域校验：抛 ``ValueError`` 时与 schema 错误一样触发修复轮。
         ``normalize`` 将任务接受的输出变体转为 schema 要求的结构。
         ``max_repair_output_chars`` 限制修复请求回传的上一轮输出长度。
-        ``retry_truncated`` 控制输出为空时是否再尝试一次；有内容时总是先续写。
+        ``retry_truncated`` 控制输出为空时是否重试。可切分输入的任务可关闭 ``continue_truncated``。
         ``compact_payload`` 只在上下文超限时调用，由业务决定可缩减的辅助输入。
         """
         prompt = self.prompts.get(task)
@@ -183,10 +184,13 @@ class TaskRunner:
                 self.journal.invalidate(ctx)
             elif getattr(self.options, "reuse_cache", True):
                 cached = self.journal.load(ctx)
-                if cached is not None and validate is not None:
+                if cached is not None:
                     try:
+                        if normalize is not None:
+                            cached = normalize(cached)
                         _validate(cached, prompt.schema)
-                        validate(cached)
+                        if validate is not None:
+                            validate(cached)
                     except (ValueError, ValidationError):
                         self.journal.invalidate(ctx)
                         cached = None
@@ -279,7 +283,7 @@ class TaskRunner:
                         details={"task": task, "attempt": attempt},
                     )
                 if last_error.details.get("finish_reason") == "length":
-                    if response is None or continuation_count >= _MAX_CONTINUATIONS:
+                    if not continue_truncated or response is None or continuation_count >= _MAX_CONTINUATIONS:
                         break
                     structured_retry = True
                     retry_tokens = response.max_tokens or retry_tokens
@@ -303,8 +307,8 @@ class TaskRunner:
                     break
                 logger.warning("llm %s attempt=%d output rejected: %.380s", task, attempt, message)
                 if prefix:
-                    messages = [*messages[:-1], {"role": "user", "content": f"{_CONTINUE} 上一个续写片段无效，请从同一个位置重新续写。"}]
-                    continue
+                    # A corrupt prefix cannot be fixed by requesting a different suffix.
+                    prefix = ""
                 structured_retry |= bool(last_error.details.get("regenerate"))
                 retry_tokens = requested_tokens
                 messages = list(base_messages)
@@ -343,6 +347,7 @@ class TaskRunner:
                 validate=validate, normalize=normalize, max_tokens=max_tokens, images=images,
                 include_schema_requirements=include_schema_requirements,
                 max_repair_output_chars=max_repair_output_chars, retry_truncated=retry_truncated,
+                continue_truncated=continue_truncated,
             )
         raise last_error
 
@@ -485,6 +490,10 @@ def is_length_error(exc: LLMError) -> bool:
     return isinstance(exc, LLMContextError) or exc.details.get("finish_reason") == "length"
 
 
+def is_batch_error(exc: LLMError) -> bool:
+    return is_length_error(exc) or isinstance(exc, LLMOutputError)
+
+
 _T = TypeVar("_T")
 _R = TypeVar("_R")
 
@@ -519,7 +528,7 @@ def parallel_map(
         return [future.result() for future in futures]
 
 
-__all__ = ["TaskRunner", "is_length_error", "parallel_map", "parse_json_text"]
+__all__ = ["TaskRunner", "is_batch_error", "is_length_error", "parallel_map", "parse_json_text"]
 
 
 _IMAGE_DATA_RE = re.compile(r"data:[^;]+;base64,[A-Za-z0-9+/=]+")

@@ -247,10 +247,7 @@ def collect_cues(video: str | Path, probe: Probe, *, ocr_fps: float = 1.0, allow
         cues = ocr_cues(video, probe, sample_fps=ocr_fps)
         if cues:
             return cues, "ocr"
-    raise DialogueError(
-        "没有可用台词：无外挂/内嵌字幕，OCR 也未识别到文本；ASR 尚未接入",
-        details={"path": str(video)},
-    )
+    return [], "none"
 
 
 def cues_in_range(cues: list[Cue], start_ms: int, end_ms: int) -> list[Cue]:
@@ -269,7 +266,7 @@ def _split_speaker(text: str) -> tuple[str | None, str]:
 
 
 def _clean_text(text: str) -> str:
-    return re.sub(r"\s+", "", text or "").strip()
+    return re.sub(r"\s+", " ", text or "").strip()
 
 
 def _normalize(text: str) -> str:

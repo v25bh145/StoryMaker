@@ -21,7 +21,10 @@ const presetNames = (items: NativeMenuItem[]): string[] =>
 test.describe('布局预设', () => {
   test('保存、应用、重命名、覆盖、删除，重启后还在', async () => {
     // 弹窗脚本依次消费：应用先取消、再应用，覆盖确认，删除先取消再确认。
-    const sm = await StoryMakerApp.launch({ env: { STORYMAKER_TEST_CONFIRM: '0,1,1,0,1' } })
+    const sm = await StoryMakerApp.launch({
+      env: { STORYMAKER_TEST_CONFIRM: '0,1,1,0,1' },
+      prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(folderWorkspace({ roots: [] }))),
+    })
     try {
       const folder = (await sm.windows())[0]!
       const saving = sm.command('preset.save')

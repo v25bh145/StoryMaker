@@ -1,27 +1,29 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, test } from '../support/fixtures'
+import { expect, StoryMakerApp, test } from '../support/fixtures'
 
 test.describe('窗口生命周期', () => {
-  test('启动时只打开一个 folder 窗口并聚焦，会话最终落到 workspace.json', async ({ sm }) => {
-    const groups = await sm.windows()
-    expect(groups).toHaveLength(1)
+  test('首次启动在左侧打开文件夹，右侧打开设置与新建故事库', async () => {
+    const sm = await StoryMakerApp.launch()
+    try {
+      const groups = (await sm.windows()).sort((a, b) => a.geometry.x - b.geometry.x)
+      expect(groups).toHaveLength(2)
+      const [folder, right] = groups
+      const { width, height } = await sm.page.evaluate(() => window.__sm!.desktop())
+      const split = Math.round(width / 4)
+      expect(folder!.tabs.map((tab) => tab.typeId)).toEqual(['folder'])
+      expect(folder!.geometry).toEqual({ x: 0, y: 0, width: split, height })
+      expect(right!.geometry).toEqual({ x: split, y: 0, width: width - split, height })
+      expect(right!.tabs.map((tab) => tab.typeId)).toEqual(expect.arrayContaining(['settings', 'story-new']))
+      expect(right!.focused).toBe(true)
+      expect(right!.tabs.find((tab) => tab.id === right!.activeTabId)?.typeId).toBe('story-new')
 
-    const [folder] = groups
-    const tab = folder!.tabs[0]!
-    expect(folder!.tabs).toHaveLength(1)
-    expect(tab.typeId).toBe('folder')
-    expect(tab.pluginId).toBe('folder')
-    expect(folder!.focused).toBe(true)
-    expect(folder!.displayState).toBe('normal')
-    expect(folder!.geometry.width).toBeGreaterThanOrEqual(260)
-    expect(folder!.geometry.height).toBeGreaterThanOrEqual(300)
-
-    await sm.saveNow()
-    const persisted = sm.readWorkspace()
-    expect(persisted).not.toBeNull()
-    expect(persisted!.groups.map((group) => group.id)).toEqual([folder!.id])
-    expect(persisted!.focusedId).toBe(folder!.id)
+      await sm.saveNow()
+      expect(sm.readWorkspace()!.groups.map((group) => group.geometry)).toEqual(groups.map((group) => group.geometry))
+      expect(sm.readWorkspace()!.focusedId).toBe(right!.id)
+    } finally {
+      await sm.dispose()
+    }
   })
 
   test('关掉聚焦窗口后焦点回退到剩下的窗口', async ({ sm, tmpDir }) => {

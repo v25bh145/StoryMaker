@@ -11,7 +11,7 @@
  */
 
 const fs = require('node:fs/promises')
-const { randomUUID } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 const http = require('node:http')
 const path = require('node:path')
 const { storyError, toPayload } = require('./lib/errors')
@@ -163,9 +163,21 @@ module.exports = {
       if (JSON.stringify(projects) === JSON.stringify(next)) return
       const id = `projects:${randomUUID()}`
       projectHistory.set(id, { before: projects, after: next })
+      storeProjects(next)
+      await recordHistory(id, label)
+    }
+
+    function storeProjects(next) {
       projects = next
       ctx.storage.set(PROJECTS_KEY, next)
-      await recordHistory(id, label)
+      for (const window of ctx.windows.list()) {
+        if (window.typeId !== 'story-settings') continue
+        try {
+          ctx.windows.send(window.id, 'story.projects.changed', {})
+        } catch {
+          // The window may close before the event is delivered.
+        }
+      }
     }
     // SSE 连上时会把历史作业当快照重放一遍；只有这个时刻之后完成的作业才算「刚完成」。
     const sessionStartedAt = Date.now()
@@ -271,8 +283,7 @@ module.exports = {
           if ((['build_text', 'build_video', 'init_story'].includes(job.kind) ||
             (job.kind === 'template' && job.result?.db_path)) && job.dbPath) {
             const dbPath = job.result?.db_path || job.dbPath
-            projects = addProject(projects, dbPath)
-            ctx.storage.set(PROJECTS_KEY, projects)
+            storeProjects(addProject(projects, dbPath))
             notifyWindows('story.refresh', { reason: 'build', dbPath })
           } else {
             const outDir = job.result && typeof job.result.out_dir === 'string' ? job.result.out_dir : ''
@@ -588,8 +599,7 @@ module.exports = {
         params: { dbPath, focus, generation },
         dedupeKey: `story-graph:${dbPath}`,
       })
-      projects = addProject(projects, dbPath)
-      ctx.storage.set(PROJECTS_KEY, projects)
+      storeProjects(addProject(projects, dbPath))
       if (!result.created && (focus || generation)) {
         try {
           if (focus) ctx.windows.send(result.tabId, 'story.focus', focus)
@@ -652,16 +662,14 @@ module.exports = {
       const { id, direction } = payload
       const projectEdit = projectHistory.get(id)
       if (projectEdit) {
-        projects = projectEdit[direction === 'undo' ? 'before' : 'after']
-        ctx.storage.set(PROJECTS_KEY, projects)
+        storeProjects(projectEdit[direction === 'undo' ? 'before' : 'after'])
         notifyWindows('story.refresh', { reason: 'history' })
         return { ok: true }
       }
       const api = await client()
       const result = await api.post(`${historyRoute(id)}/${direction}`, {})
       if (result.created) {
-        projects = result.exists ? addProject(projects, result.path) : removeProject(projects, result.path)
-        ctx.storage.set(PROJECTS_KEY, projects)
+        storeProjects(result.exists ? addProject(projects, result.path) : removeProject(projects, result.path))
         notifyWindows('story.refresh', { reason: 'history', dbPath: result.path })
       }
       broadcastDbChanged(result.path, [])
@@ -806,8 +814,7 @@ module.exports = {
       const result = await api.post(`/api/projects/${id}/story-seed/apply`, {
         jobId: payload.jobId, confirm: payload.confirm, index: payload.index, opening: payload.opening,
       })
-      projects = addProject(projects, target)
-      ctx.storage.set(PROJECTS_KEY, projects)
+      storeProjects(addProject(projects, target))
       broadcastDbChanged(target, [])
       return result
     })
@@ -1031,6 +1038,10 @@ module.exports = {
         if (cause.code !== 'ENOENT') throw cause
       }
       const args = { ...payload.args, db_path: output, overwrite: false }
+      if (payload.kind === 'build_text' && !args.work_dir) {
+        const cacheId = createHash('sha256').update(JSON.stringify([output, args.source])).digest('hex')
+        args.work_dir = path.join(serviceStateDir(), 'import-cache', cacheId)
+      }
       if (payload.kind === 'template') {
         args.action = 'instantiate'
         args.out_db = output

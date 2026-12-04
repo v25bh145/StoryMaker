@@ -24,7 +24,8 @@ test.describe('folder 会话恢复', () => {
 
       await expect
         .poll(async () => {
-          const state = (await sm.snapshot()).groups[0]?.tabs[0]?.sessionState as
+          const state = (await sm.snapshot()).groups.flatMap((group) => group.tabs)
+            .find((tab) => tab.typeId === 'folder')?.sessionState as
             | { roots?: string[]; expanded?: Record<string, boolean> }
             | null
           return state?.expanded?.[path.join(tmpDir, 'sub')] ?? null

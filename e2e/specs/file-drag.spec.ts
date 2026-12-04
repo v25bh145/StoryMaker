@@ -320,7 +320,14 @@ test.describe('文件拖拽', () => {
     try {
       const point = await app.rowCenter('g1', inbox)
       await app.dragFileTo('g1', source, point.x, point.y)
-      await expect.poll(() => fs.readFileSync(target, 'utf8')).toBe('# source\n')
+      await expect.poll(async () => {
+        try {
+          return await fs.promises.readFile(target, 'utf8')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+          throw error
+        }
+      }).toBe('# source\n')
       expect(fs.existsSync(source)).toBe(false)
       // 被换掉的那份不是删掉，是进了废纸篓：还能找回来。
       await expect

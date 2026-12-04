@@ -18,12 +18,13 @@ from ..extract.model import DraftPlan, EpisodePlan, Prototype
 from ..extract.pipeline_v2 import ExtractionPipeline
 from ..errors import LLMError, PersistenceError
 from ..fsutil import atomic_write_text
-from ..extract.runner import TaskRunner, is_length_error, parallel_map
+from ..extract.runner import TaskRunner, is_batch_error, parallel_map
 from ..serve import observe
 from ..llm.glm import GLMLLM
 from ..prompts import PromptRegistry
+from ..source.matter import is_back_matter_heading, is_matter_heading, is_promo_line
 from ..types import BuildOptions, VideoBuildOptions, VideoBuildResult, Warning
-from .dialogue import collect_cues, cues_in_range
+from .dialogue import collect_cues, cues_in_range, find_external_subtitle
 from .models import BeatSpan, CharacterMention, Cue, Probe, SceneSpan, Shot, ShotEvidence
 from .probe import probe_video
 from .segment import Span, boundary_strength, describe_shot, dp_cut, llm_merge, merge_ranges
@@ -72,6 +73,28 @@ def run_video_pipeline(
     probe = _probe_stage(video_path, work, options)
     observe.emit_phase("提取台词", done=1, total=8)
     cues, cue_source = _dialogue_stage(video_path, probe, work, options)
+    observe.emit_phase("筛选非剧情字幕", done=2, total=8)
+    credits_start = next((
+        cue.start_ms for cue in cues
+        if cue.start_ms >= probe.duration_sec * 800 and is_back_matter_heading(cue.text)
+    ), None)
+    story_cues = [
+        cue for cue in cues
+        if (credits_start is None or cue.start_ms < credits_start)
+        and not (is_promo_line(cue.text) or is_matter_heading(cue.text)
+                 or (cue.speaker and is_matter_heading(cue.speaker)))
+    ]
+    removed_cues = len(cues) - len(story_cues)
+    cues = story_cues
+    filter_warnings = []
+    if cue_source == "none":
+        message = "未检测到字幕，将使用画面和镜头时序"
+        observe.emit_warning("video.no_dialogue", message)
+        filter_warnings.append(Warning(code="video.no_dialogue", message=message))
+    if removed_cues:
+        message = f"已筛除 {removed_cues} 条广告、前情提要或鸣谢字幕"
+        observe.emit_warning("video.matter_filtered", message, removed=removed_cues)
+        filter_warnings.append(Warning(code="video.matter_filtered", message=message, context={"removed": removed_cues}))
     logger.info("台词 %d 条（%s）", len(cues), cue_source)
 
     observe.emit_phase("识别镜头", done=2, total=8)
@@ -79,7 +102,7 @@ def run_video_pipeline(
     logger.info("镜头 %d 个", len(shots))
 
     registry = prompts if prompts is not None else PromptRegistry()
-    model_inputs = [observe.job_skills()]
+    model_inputs = [observe.job_skills(), _file_identity(video_path), [asdict(cue) for cue in cues]]
     if llm is not None and options.use_llm:
         cache_key = getattr(llm, "cache_key", None)
         model_inputs.append(cache_key("video.beats") if callable(cache_key) else type(llm).__qualname__)
@@ -89,18 +112,16 @@ def run_video_pipeline(
             getattr(vlm, "provider", None), getattr(vlm, "reasoning", None),
         ])
     # Keep media preprocessing shareable; model stages depend on the selected setup.
-    model_work = work
-    if any(model_inputs):
-        fingerprint = sha256(json.dumps(model_inputs, ensure_ascii=False).encode()).hexdigest()
-        model_work = work / "models" / fingerprint
-        model_work.mkdir(parents=True, exist_ok=True)
+    fingerprint = sha256(json.dumps(model_inputs, ensure_ascii=False).encode()).hexdigest()
+    model_work = work / "models" / fingerprint
+    model_work.mkdir(parents=True, exist_ok=True)
     observe.emit_phase("分析画面内容", done=3, total=8)
     evidences = _vision_stage(model_work, shots, cues, options, client=vlm, registry=registry)
     logger.info("视觉证据 %d 条", sum(1 for item in evidences.values() if item.description))
 
     # Vision can resume with more evidence. Keep downstream caches tied to what the passes actually saw.
     analysis_inputs = {
-        "version": 1,
+        "version": 2,
         "shots": [(shot.start_ms, shot.end_ms) for shot in shots],
         "evidence": [asdict(evidences[shot.index]) for shot in shots],
         "cues": [asdict(cue) for cue in cues],
@@ -164,7 +185,7 @@ def run_video_pipeline(
         "scenes": analysis_work / "scenes.json",
         "beats": analysis_work / "beats.json",
     }
-    warnings = (*vision_warnings, *counts.get("warnings", ()), *refine_warnings)
+    warnings = (*filter_warnings, *vision_warnings, *counts.get("warnings", ()), *refine_warnings)
     return VideoBuildResult(
         db_path=db_target,
         draft_id=counts["draft_id"],
@@ -182,10 +203,27 @@ def run_video_pipeline(
 
 
 # ---------------------------------------------------------------- stages
+def _file_identity(path: Path | None) -> list[str | int] | None:
+    if path is None:
+        return None
+    stat = path.stat()
+    return [str(path.resolve()), stat.st_size, stat.st_mtime_ns]
+
+
+def _read_cache(path: Path, enabled: bool) -> Any:
+    if enabled:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def _probe_stage(video: Path, work: Path, options: VideoBuildOptions) -> Probe:
     cached = work / "probe.json"
-    if cached.is_file() and not _retest(options, "probe"):
-        data = json.loads(cached.read_text(encoding="utf-8"))
+    identity = _file_identity(video)
+    data = _read_cache(cached, options.reuse_cache and not _retest(options, "probe"))
+    if isinstance(data, dict) and data.get("source_identity") == identity:
         return Probe(
             path=Path(data["path"]),
             duration_sec=float(data["duration_sec"]),
@@ -198,9 +236,11 @@ def _probe_stage(video: Path, work: Path, options: VideoBuildOptions) -> Probe:
             container=str(data.get("container") or ""),
         )
     probe = probe_video(video)
-    cached.write_text(
+    atomic_write_text(
+        cached,
         json.dumps(
             {
+                "source_identity": identity,
                 "path": str(probe.path),
                 "duration_sec": probe.duration_sec,
                 "fps": probe.fps,
@@ -215,7 +255,6 @@ def _probe_stage(video: Path, work: Path, options: VideoBuildOptions) -> Probe:
             ensure_ascii=False,
             indent=2,
         ),
-        encoding="utf-8",
     )
     logger.info(
         "探测：%ss %.1ffps %dx%d 音轨=%s 字幕轨=%s",
@@ -227,30 +266,35 @@ def _probe_stage(video: Path, work: Path, options: VideoBuildOptions) -> Probe:
 def _dialogue_stage(video: Path, probe: Probe, work: Path, options: VideoBuildOptions) -> tuple[list[Cue], str]:
     path = work / "cues.jsonl"
     meta = work / "cues.meta.json"
-    if path.is_file() and meta.is_file() and not _retest(options, "dialogue"):
-        cues = [
-            Cue(**json.loads(line))
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        return cues, str(json.loads(meta.read_text(encoding="utf-8")).get("source", "cache"))
+    identity = [_file_identity(video), _file_identity(find_external_subtitle(video)), options.skip_ocr, options.ocr_fps]
+    cached = _read_cache(meta, options.reuse_cache and not _retest(options, "dialogue"))
+    if isinstance(cached, dict) and cached.get("identity") == identity:
+        try:
+            cues = [Cue(**json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            return cues, str(cached["source"])
+        except (OSError, KeyError, ValueError, TypeError):
+            logger.warning("字幕缓存无法读取，重新提取")
     cues, source = collect_cues(video, probe, ocr_fps=options.ocr_fps, allow_ocr=not options.skip_ocr)
-    path.write_text("\n".join(json.dumps(cue.__dict__, ensure_ascii=False) for cue in cues), encoding="utf-8")
-    meta.write_text(json.dumps({"source": source}, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(path, "\n".join(json.dumps(asdict(cue), ensure_ascii=False) for cue in cues))
+    atomic_write_text(meta, json.dumps({"source": source, "identity": identity}, ensure_ascii=False))
     return cues, source
 
 
 def _shots_stage(video: Path, probe: Probe, work: Path, options: VideoBuildOptions) -> list[Shot]:
     path = work / "shots.json"
-    if path.is_file() and not _retest(options, "shots"):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return [Shot(index=int(item["index"]), start_ms=int(item["start_ms"]), end_ms=int(item["end_ms"]), keyframe=item.get("keyframe")) for item in data]
+    identity = _file_identity(video)
+    cached = _read_cache(work / "shots.meta.json", options.reuse_cache and not _retest(options, "shots"))
+    if cached == identity:
+        try:
+            shots = [Shot(**item) for item in json.loads(path.read_text(encoding="utf-8"))]
+            if shots and all(not shot.keyframe or Path(shot.keyframe).is_file() for shot in shots):
+                return shots
+        except (OSError, TypeError, ValueError):
+            logger.warning("镜头缓存无法读取，重新识别")
     shots = detect_shots(video, probe)
     shots = extract_keyframes(video, shots, work / "keyframes")
-    path.write_text(
-        json.dumps([shot.__dict__ for shot in shots], ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    atomic_write_text(path, json.dumps([asdict(shot) for shot in shots], ensure_ascii=False, indent=2))
+    atomic_write_text(work / "shots.meta.json", json.dumps(identity))
     return shots
 
 
@@ -376,13 +420,14 @@ def _sparse_vision(shots: Sequence[Shot], evidences: Mapping[int, ShotEvidence])
     return covered * 2 < len(shots)
 
 
-def _limit_spans(spans: Sequence[Span], times: Sequence[tuple[int, int]], limit_ms: int) -> list[Span]:
-    """Protect candidate boundaries when evidence cannot justify one long span."""
+def _limit_spans(spans: Sequence[Span], times: Sequence[tuple[int, int]], limit_ms: int,
+                 *, max_items: int = 40) -> list[Span]:
+    """Keep requests bounded for both long takes and rapid cuts."""
     result = []
     for span in spans:
         start = span.start
         for index in range(start + 1, span.end + 1):
-            if times[index][1] - times[start][0] > limit_ms:
+            if index - start >= max_items or times[index][1] - times[start][0] > limit_ms:
                 result.append(Span(start, index - 1))
                 start = index
         result.append(Span(start, span.end))
@@ -410,8 +455,8 @@ def _scene_stage(
         spans = dp_cut(len(shots), boundaries, threshold=options.scene_threshold, penalty=options.scene_penalty)
         sparse = _sparse_vision(shots, evidences)
         times = [(shot.start_ms, shot.end_ms) for shot in shots]
-        if sparse:
-            spans = _limit_spans(spans, times, 30_000)
+        limit = 30_000 if sparse else 180_000
+        spans = _limit_spans(spans, times, limit)
         if runner is not None and len(spans) > 1:
             descriptions = [
                 _span_description(shots, evidences, cues, span, f"场{i}")
@@ -420,8 +465,7 @@ def _scene_stage(
             try:
                 merges = llm_merge(runner, descriptions, kind="scene", label="场")
                 spans = merge_ranges(spans, merges)
-                if sparse:
-                    spans = _limit_spans(spans, times, 30_000)
+                spans = _limit_spans(spans, times, limit)
             except observe.Cancelled:
                 raise
             except Exception as exc:
@@ -468,9 +512,11 @@ def _beat_stage(
             )
         spans = dp_cut(len(scenes), boundaries, threshold=options.beat_threshold, penalty=options.beat_penalty)
         sparse = _sparse_vision(shots, evidences)
+        limit = 45_000 if sparse else 240_000
         if len(spans) == 1 and times[-1][1] - times[0][0] > 45_000:
             # Give the judge scene summaries even when heuristic scores alone cannot find a boundary.
             spans = [Span(index, index) for index in range(len(scenes))]
+        spans = _limit_spans(spans, times, limit, max_items=20)
         if runner is not None and len(spans) > 1:
             descriptions = [
                 f"场 {span.start}-{span.end}；地点 {scenes[span.start].location_name or '未知'}；"
@@ -481,8 +527,7 @@ def _beat_stage(
             try:
                 merges = llm_merge(runner, descriptions, kind="beat", label="拍")
                 spans = merge_ranges(spans, merges)
-                if sparse:
-                    spans = _limit_spans(spans, times, 45_000)
+                spans = _limit_spans(spans, times, limit, max_items=20)
             except observe.Cancelled:
                 raise
             except Exception as exc:
@@ -521,7 +566,7 @@ def _entity_stage(
         try:
             result = extract_entities(runner, payload) if runner is not None else {}
         except LLMError as exc:
-            if is_length_error(exc) and len(indexes) > 1:
+            if is_batch_error(exc) and len(indexes) > 1:
                 middle = len(indexes) // 2
                 return extract_batch(indexes[:middle]) + extract_batch(indexes[middle:])
             observe.emit_warning("video.entities", f"使用已有镜头证据补齐实体：{exc}", beats=indexes)
@@ -536,7 +581,7 @@ def _entity_stage(
     _augment_entity_graph(graph, beats, scenes, shots, evidences, cues)
     _normalize_entity_importance(graph)
     if cache is not None and all(result is not None for _, result in results):
-        cache.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_text(cache, json.dumps(graph, ensure_ascii=False, indent=2))
     return graph
 
 
@@ -1529,9 +1574,9 @@ def _cache_path(work: Path, name: str) -> Path | None:
 def _save_spans(path: Path | None, spans: Sequence[Any]) -> None:
     if path is None:
         return
-    path.write_text(
+    atomic_write_text(
+        path,
         json.dumps([asdict(span) for span in spans], ensure_ascii=False, indent=2),
-        encoding="utf-8",
     )
 
 

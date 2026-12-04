@@ -73,6 +73,7 @@ test.describe('右键菜单', () => {
 
     const sm = await StoryMakerApp.launch({
       env: { STORYMAKER_TEST_FOLDERS: root },
+      prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(folderWorkspace({ roots: [] }))),
     })
     try {
       const folder = (await sm.windows({ typeId: 'folder' }))[0]!

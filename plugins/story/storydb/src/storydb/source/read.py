@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from storydb.errors import SourceError
+from storydb.source.matter import filter_text, is_matter_heading
 from storydb.source.model import SourceBook
 from storydb.source.segment import build_from_volumes, parse_text
 from storydb.types import Warning as StoryWarning
@@ -34,7 +35,8 @@ def _read_txt(path: Path, *, max_chapter_chars: int, partition_chars: int, token
     declared_title = _meta(text, r"^\s*(?:书名|書名|Title)\s*[:：]\s*(.+?)\s*$")
     if declared_title:
         title = declared_title
-    return parse_text(
+    text, removed = filter_text(text)
+    book = parse_text(
         text,
         title=title,
         author=author,
@@ -43,6 +45,15 @@ def _read_txt(path: Path, *, max_chapter_chars: int, partition_chars: int, token
         partition_chars=partition_chars,
         tokens_per_char=tokens_per_char,
     )
+    return _with_filter_warning(book, removed)
+
+
+def _with_filter_warning(book: SourceBook, removed: int) -> SourceBook:
+    if not removed:
+        return book
+    warning = StoryWarning(code="source.matter_filtered", message="已筛除原文中的广告、摘要或出版附录",
+                           context={"removed": removed})
+    return replace(book, warnings=book.warnings + (warning,))
 
 
 def _epub_author(path: Path) -> str | None:
@@ -161,8 +172,22 @@ def _read_epub(path: Path, *, max_chapter_chars: int, partition_chars: int, toke
         volumes = [(title, [(str(ch.get("title") or ""), str(ch.get("text") or "")) for ch in chapters])]
 
     volumes, trim_warnings = _trim_front_back_matter(volumes)
+    cleaned = []
+    removed = 0
+    for volume_title, chapters in volumes:
+        kept = []
+        for chapter_title, text in chapters:
+            if is_matter_heading(chapter_title) or is_matter_heading(_story_head(chapter_title, text)):
+                removed += 1
+                continue
+            text, lines = filter_text(text)
+            removed += lines
+            if text.strip():
+                kept.append((chapter_title, text))
+        if kept:
+            cleaned.append((volume_title, kept))
     book = build_from_volumes(
-        volumes,
+        cleaned,
         title=title or path.stem,
         author=_epub_author(path),
         path=path,
@@ -172,7 +197,7 @@ def _read_epub(path: Path, *, max_chapter_chars: int, partition_chars: int, toke
     )
     if trim_warnings:
         book = replace(book, warnings=book.warnings + tuple(trim_warnings))
-    return book
+    return _with_filter_warning(book, removed)
 
 
 def read_source(path: str | Path, *, max_chapter_chars: int = 12000, partition_chars: int = 98461, tokens_per_char: float = 0.65) -> SourceBook:

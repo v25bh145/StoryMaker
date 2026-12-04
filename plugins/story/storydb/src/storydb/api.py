@@ -15,7 +15,7 @@ from .serve import observe
 from .merge.service import add_episode
 from .video.pipeline import run_video_pipeline
 from .db.persist import persist
-from .errors import PersistenceError
+from .errors import PersistenceError, SourceError
 from .extract.journal import CallJournal
 from .extract.pipeline_v2 import ExtractionPipeline
 from .extract.runner import TaskRunner
@@ -308,17 +308,27 @@ def _build(
         if partition_chars < 1:
             raise ValueError("partition_chars 必须 >= 1")
     else:
-        # 中文约 0.65 token/字；划分只占上下文的一半，另一半留给输出与修复轮。
+        # 抽取输出随原文增长。为句号、实体和关系留出响应预算。
+        max_tokens_for = getattr(llm_instance, "max_tokens_for", None)
+        output_tokens = max_tokens_for("extract.parse") if callable(max_tokens_for) else None
         partition_chars = max(
             1000,
-            int(context_tokens * opts.partition_token_ratio / 0.65),
+            min(10_000, int(context_tokens * opts.partition_token_ratio / 0.65),
+                int(output_tokens * 0.8) if output_tokens else 10_000),
         )
-    observe.emit_phase("读取原文")
+    observe.emit_phase("读取原文并筛选非正文")
     book = read_source(
         source,
         max_chapter_chars=opts.max_chapter_chars,
         partition_chars=partition_chars,
     )
+    if not book.partitions:
+        raise SourceError("原文中没有可导入的正文", details={"path": str(source)})
+    source_warnings = [warning for warning in book.warnings if warning.code in {
+        "source.matter_filtered", "source.matter_trimmed",
+    }]
+    for warning in source_warnings:
+        observe.emit_warning(warning.code, warning.message, **warning.context)
     runner = TaskRunner(
         llm=llm_instance,
         prompts=prompts or PromptRegistry(),
@@ -330,6 +340,7 @@ def _build(
         runner=runner,
         options=opts,
         story=story,
+        warnings=source_warnings,
     )
     extraction = pipeline.run()
     observe.emit_phase("保存故事库")
