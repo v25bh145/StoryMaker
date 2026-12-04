@@ -33,3 +33,16 @@ resources/python-win-x64/
 *.epub
 promo/
 resources/.python-win-x64-*/
+resources/.storydb-wheel-*/
+
+# StoryDB local environments, tests and build output
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+/plugins/story/storydb/build/
+/plugins/story/storydb/tests/

@@ -24,6 +24,7 @@ export function SettingsApp() {
   const [saved, setSaved] = useState<{ llm: ModelSettings; vlm: ModelSettings }>()
   const [providers, setProviders] = useState<Record<ModelKind, Provider[]>>({ llm: [], vlm: [] })
   const [modelLists, setModelLists] = useState<Partial<Record<ModelKind, { models?: ListedModel[]; loading?: boolean; error?: string }>>>({})
+  const [manualModels, setManualModels] = useState<Partial<Record<ModelKind, boolean>>>({})
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<[string, string]>()
   const [error, setError] = useState<{ code: string; message: string } | null>(null)
@@ -114,6 +115,7 @@ export function SettingsApp() {
     try {
       const { models } = await call<{ models: ListedModel[] }>('story.settings.models', { kind, baseUrl, key, clearKey }, 15_000)
       setModelLists((current) => ({ ...current, [kind]: { models } }))
+      setManualModels((current) => ({ ...current, [kind]: false }))
       const selected = model ? models.find((entry) => entry.id === model) : models.length === 1 ? models[0] : undefined
       if (selected) setValues((current) => {
         const discovered = Object.fromEntries(limitFields.flatMap((field) => selected[field] ? [[field, String(selected[field])]] : []))
@@ -174,6 +176,7 @@ export function SettingsApp() {
           {(['llm', 'vlm'] as const).map((kind) => {
             const value = values[kind]
             const list = modelLists[kind]
+            const custom = value.provider === 'custom'
             const update = (patch: Partial<ModelForm>) => {
               if (Object.keys(patch).some((key) => ['provider', 'baseUrl', 'key', 'clearKey'].includes(key))) {
                 setModelLists((current) => ({ ...current, [kind]: undefined }))
@@ -182,6 +185,8 @@ export function SettingsApp() {
             }
             const provider = providers[kind].find((entry) => entry.id === value.provider)
             const currentModel = provider?.models.find((entry) => entry.id === value.model)
+            const models = provider?.models ?? list?.models ?? []
+            const manual = custom && (manualModels[kind] || !models.some((entry) => entry.id === value.model))
             const efforts = currentModel?.thinking ?? []
             const chooseModel = (id: string) => {
               if (id === value.model) return
@@ -198,6 +203,7 @@ export function SettingsApp() {
                   const id = event.target.value
                   const choice = providers[kind].find((entry) => entry.id === id)
                   const initial = id === saved?.[kind].provider ? saved[kind] : undefined
+                  setManualModels((current) => ({ ...current, [kind]: false }))
                   update({ provider: id, baseUrl: id === 'custom' ? saved?.[kind].baseUrl ?? '' : '',
                     model: initial?.model ?? choice?.models[0]?.id ?? '', ...limitForm(initial),
                     reasoning: '', key: '', clearKey: false })
@@ -206,38 +212,31 @@ export function SettingsApp() {
                 <option value="custom">{t('自定义 API', 'Custom API')}</option>
                 {providers[kind].map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
               </select></label>
-              {provider && <label className="field"><span>{t('模型', 'Model')}</span><select aria-label={t('模型', 'Model')} value={value.model} disabled={saving}
-                onChange={(event) => update({ model: event.target.value, reasoning: '' })}>
-                {provider.models.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}</option>)}
-              </select></label>}
-              {value.provider === 'custom' && <>
+              {custom && <>
                 <label className="field"><span>{t('API 地址', 'API address')}</span><input type="url" value={value.baseUrl}
                   placeholder="https://example.com/v1" onChange={(event) => update({ baseUrl: event.target.value, ...limitForm() })} /></label>
                 <button type="button" disabled={!value.baseUrl.trim()} onClick={() => void fetchModels(kind)}>
                   {list?.loading ? t('正在获取模型…', 'Fetching Models…') : t('获取模型', 'Fetch Models')}
                 </button>
-                <label className="field"><span>{t('模型', 'Model')}</span><input value={value.model}
-                  placeholder={t('选择模型或填写模型名称', 'Choose a model or enter its name')} onChange={(event) => chooseModel(event.target.value)} /></label>
-                {!!list?.models?.length && <details className="custom-model-picker">
-                  <summary>{t('选择已获取的模型', 'Choose a fetched model')}</summary>
-                  <ul>
-                    {list.models.map(({ id }) => <li key={id}>
-                      <button type="button" aria-pressed={value.model === id} onClick={(event) => {
-                        chooseModel(id)
-                        const picker = event.currentTarget.closest('details')
-                        if (picker) {
-                          picker.open = false
-                          picker.querySelector('summary')?.focus()
-                        }
-                      }}>{id}</button>
-                    </li>)}
-                  </ul>
-                </details>}
                 {list?.error && <p role="alert" className="error-text">{list.error}</p>}
                 {list?.models && <p role="status" className="muted">
                   {list.models.length ? t(`已获取 ${list.models.length} 个模型`, `Found ${list.models.length} models`) : t('服务未列出模型，可以直接填写模型名称。', 'The provider returned no models. You can enter a model name.')}
                 </p>}
               </>}
+              {(provider || models.length > 0) && <label className="field"><span>{t('模型', 'Model')}</span>
+                <select aria-label={t('模型', 'Model')} value={manual ? '' : value.model} onChange={(event) => {
+                  const id = event.target.value
+                  if (custom) {
+                    setManualModels((current) => ({ ...current, [kind]: !id }))
+                    if (id) chooseModel(id)
+                  } else update({ model: id, reasoning: '' })
+                }}>
+                  {custom && <option value="">{t('手动填写模型名称', 'Enter model name manually')}</option>}
+                  {models.map(({ id }) => <option key={id} value={id}>{id}</option>)}
+                </select>
+              </label>}
+              {manual && <label className="field"><span>{t('模型名称', 'Model name')}</span><input value={value.model}
+                placeholder={t('填写模型名称', 'Enter the model name')} onChange={(event) => chooseModel(event.target.value)} /></label>}
               {value.provider && <div className="model-limits">
                 {limitFields.map((field) => <label className="field" key={field}>
                   <span>{field === 'contextTokens' ? t('上下文窗口（token）', 'Context window (tokens)') : t('最大输出（token）', 'Maximum output (tokens)')}</span>

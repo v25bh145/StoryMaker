@@ -3,11 +3,14 @@ import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useAnnotations } from '../Annotations'
 import { nodeLabel } from '../copy'
 import type { GraphNode } from '../graph/model'
 import './references.css'
 
 export interface SummaryReference { id: number; type: string; label: string }
+
+const referenceLabel = (type: string) => type === 'annotation' ? '批注' : nodeLabel(type)
 
 const StoryReference = Node.create({
   name: 'storyReference',
@@ -19,13 +22,14 @@ const StoryReference = Node.create({
     return { id: { default: null }, type: { default: '' }, label: { default: '' } }
   },
   renderHTML({ node }) { return ['span', {}, node.attrs.label] },
-  renderText({ node }) { return node.attrs.label },
+  renderText({ node }) { return node.attrs.type === 'annotation' ? '' : node.attrs.label },
   addNodeView() {
     return ({ node, editor, getPos }) => {
       const dom = document.createElement('span')
       dom.className = 'story-reference'
+      dom.dataset.referenceType = node.attrs.type
       dom.contentEditable = 'false'
-      dom.title = nodeLabel(node.attrs.type)
+      dom.title = referenceLabel(node.attrs.type)
       const remove = document.createElement('button')
       remove.type = 'button'
       remove.textContent = '×'
@@ -81,6 +85,7 @@ export function SummaryInput({ label, placeholder, value, document, nodes, onCha
   disabled?: boolean
 }) {
   const id = useId()
+  const annotations = useAnnotations()
   const update = useRef(onChange)
   update.current = onChange
   const [match, setMatch] = useState<ReturnType<typeof referenceQuery>>(null)
@@ -128,13 +133,17 @@ export function SummaryInput({ label, placeholder, value, document, nodes, onCha
   }, [disabled, editor])
 
   const terms = (match?.query ?? '').trim().toLocaleLowerCase().split(/\s+/)
-  const options = match && nodes ? nodes.filter((node) => (!type || type === node.type) &&
-    terms.every((term) => `${node.label} ${nodeLabel(node.type)} ${node.type}`.toLocaleLowerCase().includes(term))).slice(0, 12) : []
+  const records = (nodes ?? []).map((node) => ({ ...node, id: Number(node.id.split(':')[1]) }))
+  const notes = (annotations?.notes ?? []).map((note) => ({
+    id: note.id, type: 'annotation', label: note.body.slice(0, 120), search: `${note.body} ${note.quote ?? ''}`,
+  }))
+  const options = match ? [...records, ...notes].filter((node) => (!type || type === node.type) &&
+    terms.every((term) => `${node.label} ${'search' in node ? node.search : ''} ${referenceLabel(node.type)} ${node.type}`.toLocaleLowerCase().includes(term))).slice(0, 12) : []
 
-  const choose = (node: GraphNode) => {
+  const choose = (node: SummaryReference) => {
     if (!editor || !match || disabled) return
     editor.chain().focus().insertContentAt({ from: match.from, to: match.to }, {
-      type: StoryReference.name, attrs: { id: Number(node.id.split(':')[1]), type: node.type, label: node.label.replace(/\n/g, ' ') },
+      type: StoryReference.name, attrs: { id: node.id, type: node.type, label: node.label.replace(/\n/g, ' ') },
     }).run()
     setMatch(null)
   }
@@ -156,16 +165,17 @@ export function SummaryInput({ label, placeholder, value, document, nodes, onCha
   return <div className="field summary-input" data-disabled={disabled}
     onKeyDownCapture={onKeyDown}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMatch(null) }}>
-    <span id={id}>{label}</span>
+    <span id={id} className="annotation-field-label">{label}</span>
     <EditorContent editor={editor} />
-    {match && <div className="summary-references" role="group" aria-label="引用故事节点">
-      {Boolean(nodes?.length) && <select aria-label="引用的节点类型" value={type} onChange={(event) => { setType(event.target.value); setIndex(0) }}>
-        <option value="">所有节点类型</option>
+    {match && <div className="summary-references" role="group" aria-label="引用故事节点或批注">
+      {Boolean(records.length || notes.length) && <select aria-label="引用的节点类型" value={type} onChange={(event) => { setType(event.target.value); setIndex(0) }}>
+        <option value="">所有类型</option>
+        {notes.length > 0 && <option value="annotation">批注</option>}
         {[...new Set(nodes?.map((node) => node.type))].map((key) => <option key={key} value={key}>{nodeLabel(key)}</option>)}
       </select>}
-      {options.length ? options.map((node, option) => <button key={node.id} type="button" data-active={option === index}
+      {options.length ? options.map((node, option) => <button key={`${node.type}:${node.id}`} type="button" data-active={option === index}
         onPointerDown={(event) => event.preventDefault()} onClick={() => choose(node)}>
-        <strong>{node.label}</strong><small>{nodeLabel(node.type)}</small>
+        <strong>{node.label}</strong><small>{referenceLabel(node.type)}</small>
       </button>) : <p className="muted">{!nodes ? '正在读取节点…' : nodes.length ? '没有匹配的节点' : '没有可引用的节点'}</p>}
     </div>}
   </div>

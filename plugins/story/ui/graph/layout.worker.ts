@@ -10,7 +10,7 @@ export interface LayoutRequest {
 }
 
 interface SimNode extends SimulationNodeDatum { id: string; radius: number }
-type SimEdge = SimulationLinkDatum<SimNode>
+type SimEdge = SimulationLinkDatum<SimNode> & { type: string }
 
 self.onmessage = ({ data }: MessageEvent<LayoutRequest>) => {
   const nodes: SimNode[] = data.nodes.map((node) => ({
@@ -18,9 +18,9 @@ self.onmessage = ({ data }: MessageEvent<LayoutRequest>) => {
     radius: nodeRadius(node),
     ...(node.id === data.center ? { fx: 0, fy: 0 } : {}),
   }))
-  const links: SimEdge[] = data.edges.map((edge) => ({ source: edge.source, target: edge.target }))
+  const links: SimEdge[] = data.edges.map((edge) => ({ source: edge.source, target: edge.target, type: edge.type }))
   const simulation = forceSimulation(nodes)
-    .force('link', forceLink<SimNode, SimEdge>(links).id((node) => node.id).distance(74))
+    .force('link', forceLink<SimNode, SimEdge>(links).id((node) => node.id).distance((edge) => edge.type === 'annotation_target' ? 155 : 74))
     .force('charge', forceManyBody().strength(-135).distanceMax(600))
     .force('collision', forceCollide<SimNode>().radius((node) => node.radius + 10))
     .force('x', forceX(0).strength(0.035))

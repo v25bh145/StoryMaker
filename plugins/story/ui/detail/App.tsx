@@ -1,3 +1,4 @@
+import { AnnotatedField, AnnotationDetailHeading, AnnotationToggle, AnnotationItems, AnnotationProvider, useAnnotations } from '../Annotations'
 import { useStoryLocale } from '../locale'
 import type { JSONContent } from '@tiptap/core'
 import type { WindowGroupInfo } from '@storymaker/manifest'
@@ -80,6 +81,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
 } = {}): React.ReactElement {
   const t = useStoryLocale()
   const [state, setState] = useState<DetailState>(embedded ?? {})
+  const [notesShown, setNotesShown] = useState(false)
   const [tab, setTab] = useState<'fields' | 'related' | 'graph'>('fields')
   const [record, setRecord] = useState<RecordPayload | null>(null)
   const [schema, setSchema] = useState<SchemaPayload | null>(null)
@@ -221,9 +223,9 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
       void load(next, true)
     })
     const offEvent = sdk.onEvent('story.dbChanged', (payload) => {
-      const changed = payload as { dbPath?: string } | null
+      const changed = payload as { dbPath?: string; types?: string[] } | null
       const current = stateRef.current
-      if (changed?.dbPath === current.dbPath && !dirtyRef.current) void load(current)
+      if (changed?.dbPath === current.dbPath && !changed?.types?.includes('annotation') && !dirtyRef.current) void load(current)
     })
     return () => {
       disposed = true
@@ -434,6 +436,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     const node = state.draft ? draftTitle : label || typeLabel
     sdk.setTitle(`${node} · ${filename}${dirty ? ' •' : ''}`)
   }, [filename, dirty, label, state.draft, draftTitle, typeLabel, embedded])
+  const annotationTarget = state.type && state.id != null && !state.draft && record ? { type: state.type, id: state.id } : undefined
   const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null
 
   const removal = useDeleteRecord(state.dbPath, () => {
@@ -449,11 +452,11 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
   const status = saving ? t('保存中…', 'Saving…') : loading ? t('正在读取…', 'Loading…') : dirty ? t('未保存', 'Unsaved') : savedAt ? t(`已保存 ${savedAt}`, `Saved ${savedAt}`) : state.draft ? t('待保存', 'Draft') : t('已保存', 'Saved')
 
   return (
-    <div className={`detail-app${embedded ? ' embedded-detail' : ''}`}>
+    <AnnotationProvider dbPath={state.dbPath}><div className={`detail-app${embedded ? ' embedded-detail' : ''}`}>
       <header className="detail-top">
         <div>
           {!embedded && <p className="detail-file" title={state.dbPath}>{filename}</p>}
-          <h1>{dirty && <span className="dirty-dot" title="未保存" />}{state.draft ? draftTitle : label || t('读取中…', 'Loading…')}</h1>
+          <AnnotationDetailHeading key={center ?? 'draft'} target={annotationTarget}>{dirty && <span className="dirty-dot" title="未保存" />}{state.draft ? draftTitle : label || t('读取中…', 'Loading…')}</AnnotationDetailHeading>
           <p className="detail-path">{center ? typeLabel : state.dbPath}</p>
         </div>
         <div className="detail-actions">
@@ -464,7 +467,8 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
               onClick={() => void visit(record?.neighbors?.next)}>{t('下一个', 'Next')}</button>
           </div>}
           {!embedded && <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>{t('在全图中查看', 'View in Graph')}</button>}
-          {state.draft && state.type === 'beat' && <button onClick={() => void call('story.openGraph', { path: state.dbPath, generation: true }).catch((cause) => setError(messageOf(cause)))}>{t('由提示词生成', 'Generate from Prompt')}</button>}
+          {state.draft && state.type === 'beat' && <button onClick={() => void call('story.openGraph', { path: state.dbPath, generation: true }).catch((cause) => setError(messageOf(cause)))}>{t('创作助手', 'Writing Assistant')}</button>}
+          {annotationTarget && <AnnotationToggle targets={[annotationTarget]} shown={notesShown} onChange={setNotesShown} />}
           {!state.draft && state.type && state.id != null && <button className="danger" disabled={!record || loading || saving || jobBusy || oldSchema || removal.busy}
             onClick={() => void removal.open({ type: state.type!, id: state.id!, label })}>{t('删除…', 'Delete…')}</button>}
           <button className="primary" onClick={() => void save()} disabled={loading || !table || saving || oldSchema || jobBusy || (!dirty && !state.draft)}>{t('保存', 'Save')}</button>
@@ -481,6 +485,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
         <button aria-current={tab === 'related' ? 'page' : undefined} onClick={() => setTab('related')}>{t('关联记录', 'Related Records')}</button>
         <button aria-current={tab === 'graph' ? 'page' : undefined} onClick={() => setTab('graph')}>{t('关联图谱', 'Related Graph')}</button>
       </nav>}
+      {notesShown && annotationTarget && <DetailNotes target={annotationTarget} all={tab !== 'fields'} />}
       {tab === 'graph' && center && state.dbPath && <DetailGraph dbPath={state.dbPath} center={center} />}
       {table && state.id != null && <div className="detail-related-host" data-history-edit hidden={tab !== 'related'}>
         <RelatedPanel
@@ -502,7 +507,8 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
             <section className="detail-card">
               <h2>{t('基本信息', 'Basic Information')}</h2>
               <div className="field-grid" data-history-edit>
-                {state.type === 'beat' && <label className="field"><span>{state.draft ? '插入位置' : '顺序'}</span>
+                {state.type === 'beat' && <AnnotatedField target={annotationTarget} field="ordinal" value={text(values.ordinal)} shown={notesShown}>
+                  <label className="field"><span className="annotation-field-label">{state.draft ? '插入位置' : '顺序'}</span>
                   {state.draft ? <select aria-label={t('插入位置', 'Insert position')} value={insertion}
                     onChange={(event) => editDraft('调整拍顺序', { beatPosition: event.target.value })}>
                     <option value="">{t('请选择', 'Choose a position')}</option>
@@ -511,11 +517,14 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
                     {nodes.filter((node) => node.type === 'beat').sort((a, b) => Number(a.attrs?.ordinal) - Number(b.attrs?.ordinal))
                       .map((node) => <option key={node.id} value={node.id.split(':')[1]}>在「{node.label}」之前</option>)}
                   </select> : <output>第 {text(values.ordinal)} 拍</output>}
-                </label>}
+                  </label>
+                </AnnotatedField>}
                 {editableColumns.filter((column) => state.type !== 'beat' || column.name !== 'ordinal').map((column) => (
-                  state.type === 'beat' && column.name === 'summary'
+                  <AnnotatedField key={`${center ?? 'draft'}:${column.name}`} target={annotationTarget} field={column.name}
+                    value={text(values[column.name])} shown={notesShown} wide={!column.foreignKey && !column.enum?.length && isLongField(column.name)}>
+                  {state.type === 'beat' && column.name === 'summary'
                     ? <SummaryInput key={`${state.dbPath}:${state.id ?? 'new'}`} label={t('摘要', 'Summary')} value={text(values.summary)} nodes={nodes}
-                      placeholder={t('输入摘要，键入 / 引用故事节点', 'Enter a summary. Type / to reference story records.')}
+                      placeholder={t('输入摘要，键入 / 引用故事节点或批注', 'Enter a summary. Type / to reference story records or annotations.')}
                       document={summaryDocument ?? null}
                       onChange={(summary, references, document) => editDraft('编辑摘要', {
                         values: { ...draftRef.current.values, summary }, references, document,
@@ -528,7 +537,8 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
                     options={column.foreignKey ? options[column.foreignKey.table] : undefined}
                     dbPath={state.dbPath ?? ''}
                     onChange={(value) => editDraft(`编辑${FIELD_LABELS[column.name] ?? column.name}`, { values: { ...draftRef.current.values, [column.name]: value } }, column.name)}
-                  />
+                  />}
+                  </AnnotatedField>
                 ))}
               </div>
             </section>
@@ -547,8 +557,13 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
         <span className={dirty ? 'dirty' : ''}>{status}</span>
 
       </footer>
-    </div>
+    </div></AnnotationProvider>
   )
+}
+
+function DetailNotes({ target, all }: { target: { type: string; id: number }; all: boolean }) {
+  const notes = useAnnotations()?.forNode(target).filter((note) => all || !note.field) ?? []
+  return notes.length ? <div className="detail-card"><AnnotationItems notes={notes} /></div> : null
 }
 
 function DetailGraph({ dbPath, center }: { dbPath: string; center: string }) {
@@ -602,7 +617,7 @@ function Field({
   if (column.foreignKey) {
     return (
       <label className="field" data-field={column.name}>
-        <span>{label}{column.notNull && <b>*</b>}</span>
+        <span className="annotation-field-label">{label}{column.notNull && <b>*</b>}</span>
         <span className="field-ref">
           <ReferenceSelect label={label} value={value}
             options={column.name === 'reader_reveal_beat_id' ? [{ value: -1, label: '尚未揭示' }, ...(options ?? [])] : options}
@@ -627,7 +642,7 @@ function Field({
   if (column.enum?.length) {
     return (
       <label className="field" data-field={column.name}>
-        <span>{label}{column.notNull && <b>*</b>}</span>
+        <span className="annotation-field-label">{label}{column.notNull && <b>*</b>}</span>
         <select {...common} onChange={(event) => onChange(column.enum?.find((option) => String(option) === event.target.value) ?? null)}>
           <option value="">{t('请选择', 'Select an option')}</option>
           {column.enum.map((option) => <option key={option} value={option}>{friendly ? t(String(DISPLAY_VALUES[String(option)] ?? option), String(option)) : option}</option>)}
@@ -638,7 +653,7 @@ function Field({
   if (column.type.toUpperCase() === 'INTEGER' && (column.name === 'original' || column.name === 'truth' || column.name === 'directed')) {
     return (
       <label className="field" data-field={column.name}>
-        <span>{label}</span>
+        <span className="annotation-field-label">{label}</span>
         <select value={value == null ? '' : String(value)} onChange={(event) => onChange(event.target.value === '' ? null : Number(event.target.value))}>
           <option value="">{t('（空）', '(Empty)')}</option>
           <option value="1">{t('是', 'Yes')}</option>
@@ -650,7 +665,7 @@ function Field({
   if (isLongField(column.name)) {
     return (
       <label className="field wide" data-field={column.name}>
-        <span>{label}{column.notNull && <b>*</b>}</span>
+        <span className="annotation-field-label">{label}{column.notNull && <b>*</b>}</span>
         <textarea rows={4} value={value == null ? '' : String(value)} onChange={(event) => onChange(event.target.value)} />
       </label>
     )
@@ -658,7 +673,7 @@ function Field({
   const numeric = column.type.toUpperCase().includes('INT') || column.type.toUpperCase().includes('REAL')
   return (
     <label className="field" data-field={column.name}>
-      <span>{label}{column.notNull && <b>*</b>}</span>
+      <span className="annotation-field-label">{label}{column.notNull && <b>*</b>}</span>
       <input
         type={numeric ? 'number' : 'text'}
         value={value == null ? '' : String(value)}

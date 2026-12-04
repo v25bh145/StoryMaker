@@ -11,7 +11,7 @@ from ..errors import StoryDBError
 from . import read as read_module
 from . import records as records_module
 from . import beat_summary
-from . import memory, merge_records, story_generate, story_seed, timeline
+from . import author_notes, memory, merge_records, story_generate, story_seed, timeline
 from .errors_map import error_payload
 
 STATUS_BY_CODE = {
@@ -228,7 +228,20 @@ def build_record_routes(
         return await guard(lambda: timeline.save_spans(project_path(request), episode, body.get("changes"),
                                                       connections=connections, jobs=jobs))
 
+    async def list_annotations(request: Request) -> JSONResponse:
+        return await guard(lambda: author_notes.list_notes(connections.get(project_path(request))))
+
+    async def mutate_annotations(request: Request) -> JSONResponse:
+        action = request.path_params["action"]
+        if action not in ("add", "edit", "delete", "clear"):
+            return _fail(read_module.InvalidError("批注操作无效"))
+        body = await _body(request)
+        return await guard(lambda: author_notes.mutate(project_path(request), action, body,
+                                                       jobs=jobs, connections=connections))
+
     return [
+        Route("/api/projects/{projectId}/annotations", list_annotations, methods=["GET"]),
+        Route("/api/projects/{projectId}/annotations/{action}", mutate_annotations, methods=["POST"]),
         Route("/api/projects/{projectId}/timeline/{id}", clips, methods=["GET", "POST"]),
         Route("/api/projects/{projectId}/merge-records/{type}", merge, methods=["POST"]),
         Route("/api/projects/{projectId}/memory", memory_preview, methods=["POST"]),

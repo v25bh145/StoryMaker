@@ -118,12 +118,14 @@ function resolvePython(options = {}) {
 
   const exe = platform === 'win32' ? 'python.exe' : 'python3'
   for (const root of new Set(roots)) {
-    candidates.push({
-      source: 'bundled',
-      command: path.join(root, 'python', 'bin', exe),
-      // Windows 的重定向管道默认使用系统代码页，宿主按 UTF-8 读取。
-      args: platform === 'win32' ? ['-X', 'utf8'] : [],
-    })
+    for (const directory of platform === 'win32' ? ['python', 'python-win-x64'] : ['python']) {
+      candidates.push({
+        source: 'bundled',
+        command: path.join(root, directory, 'bin', exe),
+        // Windows 的重定向管道默认使用系统代码页，宿主按 UTF-8 读取。
+        args: platform === 'win32' ? ['-X', 'utf8'] : [],
+      })
+    }
   }
 
   for (const candidate of candidates) {

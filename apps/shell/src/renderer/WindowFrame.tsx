@@ -86,7 +86,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
   const settingsRoot = tabs.find((tab) => tab.typeId === 'settings')
   const settingsActive = Boolean(settingsRoot && shellRuntime.isSettingsPage(active.typeId))
   const stripTabs = tabs.filter((tab) => tab === settingsRoot || !shellRuntime.isSettingsPage(tab.typeId))
-  const showStrip = stripTabs.length > 1 || isDropTarget
+  const showStrip = Boolean(settingsRoot) || stripTabs.length > 1 || isDropTarget
   const panels = tabs.filter((tab) => shellRuntime.isSettingsPage(tab.typeId))
     .sort((a, b) => Number(b === settingsRoot) - Number(a === settingsRoot) ||
       shellRuntime.settingsPanel(a.typeId).order - shellRuntime.settingsPanel(b.typeId).order)
@@ -387,7 +387,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                 onPointerDown={tab === settingsRoot ? undefined : startTabDrag(tab.id)}
                 onClick={() => shellRuntime.activateTab(tab.id)}
                 onKeyDown={(event) => {
-                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
                   event.preventDefault()
                   shellRuntime.activateTab(tab.id)
                 }}
@@ -404,7 +404,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
                   {tabMissing ? t(' (已删除)', ' (Deleted)') : ''}
                 </span>
                 {tabDirty ? <span className="window-tab-dirty">•</span> : null}
-                {stripTabs.length > 1 && tab !== settingsRoot ? (
+                {stripTabs.length > 1 || tab === settingsRoot ? (
                   <button
                     type="button"
                     className="window-tab-close"

@@ -8,6 +8,8 @@ import { useStoryLocale } from './locale'
 import { TaskProgress } from './TaskProgress'
 
 type Mode = 'blank' | 'seed' | 'text' | 'video' | 'template'
+type SeedEdit = { index: number; opening: Opening }
+type SeedSession = { output: string; jobId: string; created: string; edit?: SeedEdit }
 const basename = (path: string) => path.split(/[\\/]/).pop() || path
 const stem = (path: string) => basename(path).replace(/\.[^.]+$/, '')
 
@@ -35,12 +37,11 @@ export function NewProject() {
   const [restored, setRestored] = useState(false)
   const [requestId, setRequestId] = useState('')
   const [created, setCreated] = useState('')
-  const [seedEdit, setSeedEdit] = useState<{ index: number; opening: Opening }>()
-  const [seedInputs, setSeedInputs] = useState('')
-  const draftKey = JSON.stringify({ prompt, kind, skills })
+  const [seedEdit, setSeedEdit] = useState<SeedEdit>()
+  const [seedSession, setSeedSession] = useState<SeedSession>()
   useEffect(() => {
     void sdk.whenReady.then(({ state }) => {
-      const saved = state as { mode?: Mode; source?: string; title?: string; kind?: string; prompt?: string; skills?: string[]; output?: string; jobId?: string; requestId?: string; created?: string; seedEdit?: typeof seedEdit; seedInputs?: string } | null
+      const saved = state as { mode?: Mode; source?: string; title?: string; kind?: string; prompt?: string; skills?: string[]; output?: string; jobId?: string; requestId?: string; created?: string; seedEdit?: SeedEdit; seedSession?: SeedSession } | null
       if (saved) {
         setMode(saved.mode ?? 'blank')
         setSource(saved.source ?? '')
@@ -52,7 +53,7 @@ export function NewProject() {
         setJobId(saved.jobId ?? '')
         setCreated(saved.created ?? '')
         setSeedEdit(saved.seedEdit)
-        setSeedInputs(saved.seedInputs ?? '')
+        setSeedSession(saved.seedSession)
         if (!saved.jobId && saved.requestId) {
           setRequestId(saved.requestId)
           setSubmitting(true)
@@ -65,8 +66,8 @@ export function NewProject() {
     })
   }, [])
   useEffect(() => {
-    if (restored) sdk.saveState({ mode, source, title, kind, prompt, skills, output, jobId, requestId, created, seedEdit, seedInputs })
-  }, [restored, mode, source, title, kind, prompt, skills, output, jobId, requestId, created, seedEdit, seedInputs])
+    if (restored) sdk.saveState({ mode, source, title, kind, prompt, skills, output, jobId, requestId, created, seedEdit, seedSession })
+  }, [restored, mode, source, title, kind, prompt, skills, output, jobId, requestId, created, seedEdit, seedSession])
   const { job, error: pollError, retry } = useStoryJob<{
     openings?: Opening[]; db_path?: string; warnings?: { code: string; message: string }[]
   }>(jobId)
@@ -96,8 +97,7 @@ export function NewProject() {
     setRequestId(requestId)
     setCreated('')
     setSeedEdit(undefined)
-    setSeedInputs(mode === 'seed' ? draftKey : '')
-    sdk.saveState({ mode, source, title, kind, prompt, skills, output, jobId: '', requestId, seedInputs: mode === 'seed' ? draftKey : '' })
+    sdk.saveState({ mode, source, title, kind, prompt, skills, output, jobId: '', requestId, seedSession })
     try {
       const jobKind = { blank: 'init_story', seed: 'story_seed', text: 'build_text', video: 'build_video', template: 'template' }[mode]
       const args = mode === 'blank' ? { title: title.trim(), kind }
@@ -110,7 +110,7 @@ export function NewProject() {
     finally { setSubmitting(false); setRequestId('') }
   }
   const confirmOpening = async (index: number, opening: Opening) => {
-    if (seedInputs !== draftKey || submitting || created || !output) return
+    if (submitting || created || !output) return
     setSubmitting(true)
     setError('')
     try {
@@ -128,7 +128,16 @@ export function NewProject() {
     <main className="body">
       <div className="project-modes">
         {modes.map((entry) => <button key={entry.id} disabled={disabled} aria-pressed={mode === entry.id} onClick={() => {
-          setMode(entry.id); setSource(''); setOutput(''); setError(''); setJobId(''); setCreated(''); setSeedEdit(undefined)
+          if (entry.id === mode) return
+          if (mode === 'seed') setSeedSession({ output, jobId, created, edit: seedEdit })
+          const seed = entry.id === 'seed' ? seedSession : undefined
+          setMode(entry.id)
+          setSource('')
+          setError('')
+          setOutput(seed?.output ?? '')
+          setJobId(seed?.jobId ?? '')
+          setCreated(seed?.created ?? '')
+          setSeedEdit(seed?.edit)
         }}>{entry.label}</button>)}
       </div>
       <section className="card project-form">
@@ -148,10 +157,8 @@ export function NewProject() {
             void sdk.request('main', 'settings.open', { section: 'story-settings' }).catch((cause) => setError(messageOf(cause)))
           }}>{t('打开模型设置', 'Open Model Settings')}</button>}
         </div>
-        {mode === 'seed' && !created && job?.state === 'succeeded' && job.result?.openings && (seedInputs === draftKey
-          ? <OpeningPreview key={jobId} openings={job.result.openings} disabled={submitting} canConfirm={Boolean(output)} initialEdit={seedEdit}
-              onEdit={setSeedEdit} onConfirm={(index, opening) => void confirmOpening(index, opening)} />
-          : <p role="status">{t('创作设想、体裁或技能已修改，请重新生成方案。', 'The premise, genre, or skills have changed. Generate new openings.')}</p>)}
+        {mode === 'seed' && !created && job?.state === 'succeeded' && job.result?.openings && <OpeningPreview key={jobId} openings={job.result.openings} disabled={submitting} canConfirm={Boolean(output)} initialEdit={seedEdit}
+              onEdit={setSeedEdit} onConfirm={(index, opening) => void confirmOpening(index, opening)} />}
         {visionWarning && <p className="banner">{visionWarning.message}</p>}
         <JobOutputs paths={job?.outputs} />
         <TaskProgress id={jobId} job={job} summary={status} label={t('创建故事库进度', 'Library creation progress')} />

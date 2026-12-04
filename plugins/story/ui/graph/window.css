@@ -17,7 +17,7 @@
 .story-node-group { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; }
 .story-node-group + .story-node-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid light-dark(#dee8eb, #3a5860); }
 .story-sidebar .story-node-group button { padding: 5px 6px; font-size: 12px; white-space: nowrap; text-align: center; }
-.story-data-nav { border-block: 1px solid light-dark(#dce6e9, #3c5860); padding: 5px 0; margin-top: 8px; }
+.story-data-nav, .story-task-nav { border-block: 1px solid light-dark(#dce6e9, #3c5860); padding: 5px 0; margin-top: 8px; }
 .story-main { flex: 1; min-width: 0; min-height: 0; overflow: auto; position: relative; }
 .story-main > .banner { margin: 12px 18px 0; }
 .graph-host { height: 100%; }
@@ -135,26 +135,7 @@
 }
 .tasks-header h2 { margin: 0; font-size: 25px; letter-spacing: -.02em; }
 .tasks-header button { white-space: nowrap; }
-.tasks-workspace { flex: 1; display: grid; grid-template-columns: 154px minmax(0, 1fr); gap: 18px; }
-.tasks-navigation { display: flex; flex-direction: column; align-self: start; gap: 4px; }
-.tasks-navigation button {
-  width: 100%;
-  min-height: 37px;
-  padding: 7px 11px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.tasks-navigation button:hover { border-color: var(--task-line); }
-.tasks-navigation button[aria-current="page"] {
-  background: var(--task-selected);
-  color: var(--task-accent);
-  font-weight: 650;
-}
+.tasks-workspace { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); }
 .tasks-card {
   --accent: var(--task-accent);
   align-self: stretch;
@@ -200,9 +181,6 @@
 .tasks-card [role="alert"] { color: var(--danger); }
 .tasks-card .task-message { padding: 0 20px 18px; }
 @media (max-width: 850px) {
-  .tasks-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 12px; }
-  .tasks-navigation { flex-direction: row; flex-wrap: wrap; }
-  .tasks-navigation button { width: auto; }
 }
 .continuity-item { padding: 12px; border: 1px solid var(--task-line); border-radius: 8px; }
 .continuity-item p { margin: 5px 0 9px; }

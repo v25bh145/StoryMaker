@@ -86,7 +86,7 @@ export class CanvasGraphRenderer {
     let distance = Number.POSITIVE_INFINITY
     for (let index = this.data.nodes.length - 1; index >= 0; index -= 1) {
       const node = this.data.nodes[index]!
-      if (node.id === exclude) continue
+      if (node.id === exclude || node.type === 'annotation') continue
       const position = this.data.positions[node.id]
       if (!position) continue
       const radius = nodeRadius(node) + pad
@@ -194,7 +194,7 @@ export class CanvasGraphRenderer {
       const to = this.data.positions[edge.target]
       if (!from || !to) continue
       const active = selected.has(edge.source) || selected.has(edge.target) || focus.has(edge.source) || focus.has(edge.target)
-      const style = EDGE_STYLE[edge.type] ?? { width: 1.1, dash: [] }
+      const style = edge.type === 'annotation_target' ? { width: 1.1, dash: [5, 4] } : (EDGE_STYLE[edge.type] ?? { width: 1.1, dash: [] })
       ctx.strokeStyle = edge.flags?.missing ? '#b44b43' : EDGE_COLORS[edge.type] ?? '#c2c9d6'
       ctx.globalAlpha = active ? 0.95 : 0.55
       ctx.lineWidth = (style.width + (active ? 0.5 : 0)) / Math.max(0.55, this.viewport.k)
@@ -229,6 +229,7 @@ export class CanvasGraphRenderer {
     const selected = this.highlights.selected ?? new Set()
     const focus = this.highlights.focus ?? new Set()
     for (const node of this.data.nodes) {
+      if (node.type === 'annotation') continue
       const position = this.data.positions[node.id]
       if (!position) continue
       const radius = nodeRadius(node)
@@ -265,6 +266,7 @@ export class CanvasGraphRenderer {
     const important: GraphNode[] = []
     const regular: GraphNode[] = []
     for (const node of this.data.nodes) {
+      if (node.type === 'annotation') continue
       if (node.id === this.hovered) important.unshift(node)
       else if (selected?.has(node.id) || focus?.has(node.id)) important.push(node)
       else if (k >= 0.55) regular.push(node)

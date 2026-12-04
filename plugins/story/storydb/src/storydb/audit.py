@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按 20 项验收清单审计 storyDB（库内 API 与 scripts/audit_db.py 共用）。"""
+"""按 20 项验收清单审计故事库。"""
 from __future__ import annotations
 
 import argparse

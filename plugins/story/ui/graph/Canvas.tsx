@@ -12,6 +12,7 @@ interface Props {
   nodes: GraphNode[]
   edges: GraphEdge[]
   active: string | null
+  noteCards?: { id: string; label: string; content: ReactNode }[]
   selection?: { id: string; content: ReactNode }
   onSelect: (node: GraphNode | null) => void
   onOpen: (node: GraphNode) => void
@@ -21,7 +22,7 @@ interface Props {
 }
 
 export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanvas({
-  layout, nodes, edges, active, selection, onSelect, onOpen, onDrop, onMenu, onDelete,
+  layout, nodes, edges, active, selection, noteCards, onSelect, onOpen, onDrop, onMenu, onDelete,
 }, ref) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const renderer = useRef<CanvasGraphRenderer | null>(null)
@@ -36,6 +37,7 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
   const renderedLayout = useRef(0)
   const frame = useRef(0)
 
+  const cards = useRef(new Map<string, HTMLElement>())
   const popup = useRef<HTMLDivElement>(null)
   const anchor = useRef<string>()
   anchor.current = selection?.id
@@ -43,17 +45,24 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
     const view = renderer.current
     const element = popup.current
     const target = canvas.current
-    const point = anchor.current && positions.current[anchor.current]
-    if (!view || !element || !target || !point) {
-      if (element) element.style.visibility = 'hidden'
-      return
-    }
+    if (!view || !target) return
     const { x, y, k } = view.getViewport()
-    const px = x + point.x * k
-    const py = y + point.y * k
     const width = target.clientWidth
     const height = target.clientHeight
-    element.style.visibility = px >= 0 && px <= width && py >= 0 && py <= height ? 'visible' : 'hidden'
+    const place = (element: HTMLElement, point: Point | undefined) => {
+      const px = point ? x + point.x * k : -1
+      const py = point ? y + point.y * k : -1
+      element.style.visibility = px >= 0 && px <= width && py >= 0 && py <= height ? 'visible' : 'hidden'
+      return { px, py }
+    }
+    for (const [id, card] of cards.current) {
+      const { px, py } = place(card, positions.current[id])
+      card.style.left = `${px}px`
+      card.style.top = `${py}px`
+      card.style.scale = String(Math.min(1, Math.max(0.48, k)))
+    }
+    if (!element) return
+    const { px, py } = place(element, anchor.current ? positions.current[anchor.current] : undefined)
     const left = px + 20 + element.offsetWidth <= width ? px + 20 : px - 20 - element.offsetWidth
     element.style.left = `${Math.max(6, Math.min(width - element.offsetWidth - 6, left))}px`
     element.style.top = `${Math.max(6, Math.min(height - element.offsetHeight - 6, py - 18))}px`
@@ -66,6 +75,8 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
       updatePopup()
     })
   }, [updatePopup])
+
+  useEffect(() => { updatePopup() }, [noteCards, updatePopup])
 
   const fit = useCallback(() => {
     const view = renderer.current
@@ -175,24 +186,24 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
     updatePopup()
   }, [nodes, edges, layoutVersion, active, layout.center, fit, locate, selection?.id, updatePopup])
 
-  const point = (event: MouseEvent<HTMLCanvasElement>): Point => {
-    const bounds = event.currentTarget.getBoundingClientRect()
+  const point = (event: MouseEvent): Point => {
+    const bounds = canvas.current!.getBoundingClientRect()
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
   }
 
-  const hit = (event: MouseEvent<HTMLCanvasElement>) => {
+  const hit = (event: MouseEvent) => {
     const { x, y } = point(event)
     return renderer.current?.hitTest(x, y) ?? null
   }
 
-  const pointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+  const pointerDown = (event: PointerEvent<HTMLElement>, cardNode?: GraphNode) => {
     if (event.button !== 0 || loading || !renderer.current) return
-    const node = hit(event)
+    const node = cardNode ?? hit(event)
     drag.current = { start: point(event), node, origin: node ? positions.current[node.id]! : renderer.current.getViewport(), moved: false }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  const pointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+  const pointerMove = (event: PointerEvent<HTMLElement>) => {
     const current = drag.current
     const view = renderer.current
     if (!view) return
@@ -208,7 +219,7 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
     const { k } = view.getViewport()
     if (current.node) {
       positions.current[current.node.id] = { x: current.origin.x + dx / k, y: current.origin.y + dy / k }
-      view.setHovered(view.hitTest(x, y, current.node.id)?.id ?? null)
+      if (current.node.type !== 'annotation') view.setHovered(view.hitTest(x, y, current.node.id)?.id ?? null)
     }
     else view.setViewport({ x: current.origin.x + dx, y: current.origin.y + dy, k })
     draw()
@@ -221,7 +232,7 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
   return (
     <div className="graph-stage">
       <canvas ref={canvas} className="graph-canvas" tabIndex={0} aria-label="节点图谱"
-        onPointerDown={pointerDown} onPointerMove={pointerMove}
+        onPointerDown={(event) => pointerDown(event)} onPointerMove={pointerMove}
         onPointerUp={(event) => {
           const current = drag.current
           drag.current = null
@@ -262,6 +273,33 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
           if (event.key.toLowerCase() === 'l') relayoutVisible()
         }}
       />
+      {noteCards?.map((card) => {
+        const node = nodes.find((item) => item.id === card.id)
+        if (!node) return null
+        return <article key={card.id} className="graph-annotation-node" data-annotation-id={card.id}
+          ref={(element) => { if (element) cards.current.set(card.id, element); else cards.current.delete(card.id) }}
+          style={{ visibility: 'hidden' }} data-selected={active === card.id} aria-label={`批注 · ${card.label}`} tabIndex={0}
+          onPointerDown={(event) => {
+            if ((event.target as HTMLElement).closest('header') && !(event.target as HTMLElement).closest('button')) pointerDown(event, node)
+          }}
+          onPointerMove={(event) => { if (drag.current?.node?.id === node.id) pointerMove(event) }}
+          onPointerUp={(event) => {
+            if (drag.current?.node?.id !== node.id) return
+            if (!drag.current.moved) onSelect(node)
+            drag.current = null
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+          }}
+          onLostPointerCapture={() => { if (drag.current?.node?.id === node.id) drag.current = null }}
+          onClick={() => onSelect(node)} onDoubleClick={(event) => {
+            if (!(event.target as HTMLElement).closest('button')) onOpen(node)
+          }}
+          onContextMenu={(event) => onMenu(event, node, null)}
+          onKeyDown={(event) => {
+            if (event.currentTarget !== event.target) return
+            if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); onOpen(node) }
+            if (event.key === 'Escape') onSelect(null)
+          }}>{card.content}</article>
+      })}
       {selection && <div className="graph-selection" ref={popup} style={{ visibility: 'hidden' }}>{selection.content}</div>}
       {loading && <div className="graph-stage-message graph-loading">正在排列节点…</div>}
       {layoutError && <div className="graph-stage-message">布局失败，请重新布局。</div>}

@@ -23,6 +23,7 @@ export interface GraphPayload {
 }
 
 export function nodeRadius(node: GraphNode): number {
+  if (node.type === 'annotation') return 93
   const importance = Number(node.attrs?.importance)
   if (Number.isFinite(importance)) return 7 + Math.max(0, Math.min(5, importance)) * 1.6
   if (node.type === 'draft') return 16
@@ -34,6 +35,7 @@ export function nodeRadius(node: GraphNode): number {
 }
 
 export const NODE_COLORS: Record<string, string> = {
+  annotation: '#ad8052',
   entity: '#3f7f6f',
   beat: '#c46a3a',
   relation: '#8b6bb1',
@@ -53,6 +55,7 @@ export const NODE_COLORS: Record<string, string> = {
 }
 
 export const EDGE_COLORS: Record<string, string> = {
+  annotation_target: '#ae825a',
   entity_relation: '#8b6bb1',
   relation_beat: '#9b86b8',
   entity_alias: '#5b8fb9',

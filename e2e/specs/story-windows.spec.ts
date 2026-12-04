@@ -368,7 +368,8 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await expect(frame.getByRole('heading', { name: '从摘要整理拍' })).toBeVisible()
     await focusGraph()
 
-    await frame.locator('.story-sidebar nav button', { hasText: '编排' }).click()
+    await frame.locator('.story-sidebar details').filter({ has: frame.getByText('节点列表', { exact: true }) })
+      .getByRole('button', { name: '编排', exact: true }).click()
     await expect(frame.locator('.tree-row.draft').first()).toContainText('灯塔来信')
     await frame.locator('.tree-row.scene .chevron').first().click()
     const shot = frame.locator('.tree-row.shot').first()
@@ -404,6 +405,20 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await expect.poll(async () => countTabs(sm, 'story-detail')).toBe(3)
     await expect(frame.getByRole('slider', { name: '轨道缩放' })).toBeVisible()
 
+    await clip.click({ button: 'right' })
+    await frame.locator('.list-menu').getByRole('button', { name: '新增批注' }).click()
+    await frame.getByRole('textbox', { name: '批注内容' }).fill('确认此镜头时长')
+    await frame.getByRole('button', { name: '保存批注' }).click()
+    await expect(frame.getByRole('dialog', { name: '新增批注' })).toHaveCount(0)
+    await frame.locator('.tracks-head').getByRole('button', { name: '展示批注' }).click()
+    const trackNotes = frame.locator('.track-annotations')
+    await expect(trackNotes.locator('.annotation-body')).toHaveText('确认此镜头时长')
+    await trackNotes.getByRole('button', { name: '修改批注' }).click()
+    await frame.getByRole('textbox', { name: '批注内容' }).fill('镜头延长半秒')
+    await frame.getByRole('button', { name: '保存批注' }).click()
+    await expect(trackNotes.locator('.annotation-body')).toHaveText('镜头延长半秒')
+    await trackNotes.getByRole('button', { name: '删除批注' }).click()
+    await expect(trackNotes.locator('.annotation-body')).toHaveCount(0)
 
     await frame.locator('.story-sidebar nav button', { hasText: '世界观' }).click()
     await expect(frame.locator('.story-table tbody tr')).toHaveCount(10, { timeout: 20_000 })
@@ -419,7 +434,8 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await frame.locator('.story-sidebar nav button', { hasText: '审阅' }).click()
     await expect(frame.locator('.review-panel, .browser, .rows').first()).toBeVisible({ timeout: 20_000 })
 
-    await frame.locator('.story-sidebar nav button', { hasText: '任务' }).click()
+    await frame.locator('.story-sidebar summary').getByText('任务', { exact: true }).click()
+    await frame.locator('.story-sidebar [aria-label="任务类型"]').getByRole('button', { name: '编排', exact: true }).click()
     await expect(frame.locator('.task-form:visible')).toBeVisible()
   } finally {
     await sm.dispose()
@@ -699,6 +715,7 @@ test('设置：打开已有故事库直接开图谱', async () => {
     const frame = sm.page.frames().find((item) => item.url().includes(`windowId=${settingsTab.id}`))!
     const openExisting = frame.locator('button', { hasText: '打开已有库' })
     await expect(openExisting).toBeVisible({ timeout: 20_000 })
+    await openExisting.focus()
     await openExisting.click()
     await expect.poll(async () => ({
       opened: (await sm.windows({ typeId: 'story-graph' })).length > 0,
@@ -858,7 +875,8 @@ test('任务页：打开任务管理', async () => {
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
-    await frame.locator('.story-sidebar nav button', { hasText: '任务' }).click()
+    await frame.locator('.story-sidebar summary').getByText('任务', { exact: true }).click()
+    await frame.locator('.story-sidebar [aria-label="任务类型"]').getByRole('button', { name: '编排', exact: true }).click()
     await frame.locator('button', { hasText: '打开任务管理' }).click()
     await expect.poll(async () => (await sm.windows({ typeId: 'tasks' })).length, { timeout: 15_000 }).toBe(1)
     const [tasks] = await sm.windows({ typeId: 'tasks' })
@@ -1157,7 +1175,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     const editor = frame.getByRole('textbox', { name: '摘要' })
     const pickReference = async () => {
       await editor.fill('/叶小舟')
-      await frame.getByRole('group', { name: '引用故事节点' }).getByRole('button', { name: '叶小舟 实体', exact: true }).click()
+      await frame.getByRole('group', { name: '引用故事节点或批注' }).getByRole('button', { name: '叶小舟 实体', exact: true }).click()
     }
     const chip = editor.getByRole('button', { name: '移除引用 叶小舟' })
     await pickReference()

@@ -61,7 +61,7 @@ const ENGLISH_MENU: Record<string, string> = {
   '插件…': 'Plugins…', 快捷键: 'Shortcuts', 开发者工具: 'Developer Tools', 重新加载: 'Reload',
   故事: 'Story', 故事图谱: 'Story Graph', 故事详情: 'Story Details', 新建故事库: 'New Story Library',
   '新建故事库…': 'New Story Library…', '故事设置…': 'Story Settings…', 打开故事: 'Open Story',
-  打开故事图谱: 'Open Story Graph', 打开故事详情: 'Open Story Details', 由提示词生成: 'Generate from Prompt',
+  打开故事图谱: 'Open Story Graph', 打开故事详情: 'Open Story Details', 创作助手: 'Writing Assistant',
   任务管理: 'Task Manager', 搜索任务: 'Search Tasks', 刷新: 'Refresh',
   文件夹: 'Folders', 添加文件夹: 'Add Folder', '添加文件夹…': 'Add Folder…',
   编辑器: 'Editor', 文本编辑器: 'Text Editor', '查找…': 'Find…', 查找: 'Find',

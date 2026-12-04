@@ -12,7 +12,7 @@ from ..extract.runner import TaskRunner
 from ..llm import require_llm
 from ..prompts import PromptRegistry
 from ..types import BuildOptions
-from . import continuity, data, memory, observe, read, records
+from . import author_notes, continuity, data, memory, observe, read, records
 from .beat_summary import _preview, _update, _checked_edits, explicit_references
 
 NODE_TABLES = {definition["table"]: kind for kind, definition in records.NODE_TYPES.items()}
@@ -29,6 +29,9 @@ _DIRECT_BEAT_DELETE = re.compile(
     r"[一二两三四五六七八九]?十[一二三四五六七八九]?)\s*(?:个\s*)?拍"
     r"(?:\s*(?:及|和|以及)\s*(?:其)?相关(?:节点(?:与关联|和关联)?|关联))?\s*[。！!]?\s*"
 )
+BEAT = "T2_1_beat"
+BEAT_ENTITY = "T2_2_beat_entity"
+_ADD_OPENING = re.compile(r"(?:加上|加一个|添加|新增|补写|补上|插入)\s*(?:一[个段场拍]|新的)?\s*(?:故事)?开场")
 KNOWLEDGE_ANCHOR = ("T2_6_knowledge", "since_beat_id")
 
 
@@ -41,6 +44,35 @@ def _insert_related(db, table, meta, values):
         name: clean[name] for name in meta["primaryKey"]
     }
     return data._fetch_row(db, meta, pk)
+
+
+def _move_beat(db, before, rank):
+    old = before["ordinal"]
+    if rank == old:
+        return
+    spare = db.execute(f"SELECT max(ordinal) + 1 FROM {BEAT}").fetchone()[0]
+    db.execute(f"UPDATE {BEAT} SET ordinal = ? WHERE id = ?", (max(spare, rank + 1), before["id"]))
+    step = -1 if rank > old else 1
+    direction = "ASC" if step == -1 else "DESC"
+    rows = db.execute(
+        f"SELECT id, ordinal FROM {BEAT} WHERE ordinal BETWEEN ? AND ? ORDER BY ordinal {direction}",
+        (old + 1, rank) if step == -1 else (rank, old - 1),
+    ).fetchall()
+    for row in rows:
+        db.execute(f"UPDATE {BEAT} SET ordinal = ? WHERE id = ?", (row["ordinal"] + step, row["id"]))
+
+
+def _related_beat_entity(db, meta, values):
+    clean = data._validate_values(meta, values, insert=True)
+    pk = {field: clean[field] for field in meta["primaryKey"] if field in clean}
+    if len(pk) == len(meta["primaryKey"]):
+        before = data._fetch_row(db, meta, pk)
+        if before is not None:
+            updates = {field: value for field, value in clean.items() if field not in pk and before[field] != value}
+            if updates:
+                _update(db, BEAT_ENTITY, pk, updates)
+            return before, data._fetch_row(db, meta, pk)
+    return {}, _insert_related(db, BEAT_ENTITY, meta, clean)
 
 
 def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
@@ -121,6 +153,8 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
                     )
             values[field] = value
 
+        if table == BEAT and "ordinal" in values and (type(values["ordinal"]) is not int or not 1 <= values["ordinal"] < 2**62):
+            raise read.InvalidError("拍序必须为正整数")
         before = {}
         action = operation["op"]
         inserted = action == "insert"
@@ -133,11 +167,18 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
                 raise read.InvalidError(f"{table} 中没有待更新的记录 {pk}")
             if all(before.get(field) == value for field, value in values.items()):
                 continue
+            if table == BEAT and "ordinal" in values:
+                _move_beat(db, before, values["ordinal"])
             _update(db, table, pk, values)
             after = data._fetch_row(db, meta, pk)
         elif table in NODE_TABLES:
             kind = NODE_TABLES[table]
-            records._insert_position(db, kind, values, None)
+            position = None
+            if table == BEAT and "ordinal" in values:
+                anchor = db.execute(f"SELECT id FROM {BEAT} WHERE ordinal = ?", (values["ordinal"],)).fetchone()
+                if anchor:
+                    position = {"beforeId": anchor["id"]}
+            records._insert_position(db, kind, values, position)
             after = records._insert_node(db, kind, values)
             inserted_ids.add((table, after["id"]))
             ref = operation.get("ref")
@@ -148,6 +189,12 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
         else:
             if operation.get("ref"):
                 raise read.InvalidError("只有新增节点可声明引用名")
+            if table == BEAT_ENTITY:
+                before, after = _related_beat_entity(db, meta, values)
+                if before == after:
+                    continue
+                if before:
+                    action = "update"
             if table == FORESHADOW_EVENTS and values.get("status") in TERMINAL:
                 foreshadow = values.get("foreshadow_id")
                 if foreshadow in proposed_endings:
@@ -170,7 +217,8 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
                     where, params = data._pk_where(meta, pk)
                     db.execute(f"DELETE FROM {FORESHADOW_EVENTS} WHERE {where}", params)
                     values = {**before, **values}
-            after = _insert_related(db, table, meta, values)
+            if table != BEAT_ENTITY:
+                after = _insert_related(db, table, meta, values)
 
         shown = set(values)
         if action == "update":
@@ -199,6 +247,20 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
     return changes
 
 
+def _opening_position(plan, prompt, first_ordinal):
+    """Default a single requested opening to the start of the existing story."""
+    if not isinstance(plan, dict) or not _ADD_OPENING.search(prompt):
+        return plan
+    operations = plan.get("operations")
+    if not isinstance(operations, list):
+        return plan
+    inserts = [item for item in operations
+               if isinstance(item, dict) and item.get("op") == "insert" and item.get("table") == BEAT]
+    if len(inserts) == 1 and isinstance(values := inserts[0].get("values"), dict) and "ordinal" not in values:
+        values["ordinal"] = first_ordinal
+    return plan
+
+
 def _direct_delete_plan(db: StoryDB, prompt: str) -> dict | None:
     if not _DIRECT_BEAT_DELETE.fullmatch(prompt) or observe.job_skills():
         return None
@@ -218,6 +280,9 @@ def analyze(job: dict, *, llm=None) -> dict:
     prompt = args.get("prompt", "")
     if not isinstance(prompt, str) or len(prompt) > 120_000 or not (prompt.strip() or observe.job_skills()):
         raise read.InvalidError("请输入创作提示或选择技能")
+    mode = args.get("mode", "auto")
+    if mode not in ("auto", "reply"):
+        raise read.InvalidError("无效的创作模式")
     path = Path(job["dbPath"]).resolve()
     observe.emit_phase("读取故事库", done=0, total=3)
     with open_db(path, readonly=True) as source, closing(sqlite3.connect(":memory:")) as snapshot:
@@ -237,7 +302,10 @@ def analyze(job: dict, *, llm=None) -> dict:
             observe.emit_phase("校验变更", done=2, total=3)
             snapshot.execute("SAVEPOINT validation")
             try:
-                changes[:] = _execute(db, plan)
+                operations = plan.get("operations", [])
+                if mode == "reply" and (operations or not (plan.get("reply") or "").strip()):
+                    raise ValueError("仅回答模式需要提供 reply，并省略 operations 或使用空数组")
+                changes[:] = _execute(db, {"operations": operations})
                 issues[:] = continuity.new_issues(db, baseline)
             except (StoryDBError, sqlite3.Error, KeyError, ValueError, TypeError, OverflowError) as exc:
                 raise ValueError(str(exc)) from exc
@@ -245,7 +313,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                 snapshot.execute("ROLLBACK TO validation")
                 snapshot.execute("RELEASE validation")
 
-        direct_plan = _direct_delete_plan(db, prompt)
+        direct_plan = _direct_delete_plan(db, prompt) if mode == "auto" else None
         if direct_plan is not None:
             plan = direct_plan
             try:
@@ -253,7 +321,8 @@ def analyze(job: dict, *, llm=None) -> dict:
             except ValueError as exc:
                 raise read.InvalidError(str(exc)) from exc
         else:
-            references = [projected for item in explicit_references(db, args.get("references"))
+            node_refs, note_refs = author_notes.split_references(args.get("references"))
+            references = [projected for item in explicit_references(db, node_refs)
                           if (projected := memory.context_row(item["type"], item, context, args, display_label=True))]
             selected: dict[str, set[int]] = {}
             for item in references:
@@ -293,6 +362,12 @@ def analyze(job: dict, *, llm=None) -> dict:
                 else:
                     order = ", ".join(f"{quote(name)} DESC" for name in meta["primaryKey"])
                     rows = [dict(row) for row in db.execute(f"SELECT {projection} FROM {quote(table)} ORDER BY {order} LIMIT 20")]
+                    beat_ids = sorted(selected.get(BEAT, set()))
+                    if table == BEAT_ENTITY and beat_ids:
+                        marks = ", ".join("?" for _ in beat_ids)
+                        targeted = db.execute(f"SELECT {projection} FROM {BEAT_ENTITY} WHERE beat_id IN ({marks}) "
+                                              "ORDER BY beat_id, entity_id", beat_ids)
+                        rows = list({(row["beat_id"], row["entity_id"]): dict(row) for row in [*targeted, *rows]}.values())
                     catalog[table] = memory.related_rows(meta, rows, args)
 
             foreshadow_ids = [row["id"] for row in catalog["T2_4_foreshadow"]]
@@ -308,7 +383,9 @@ def analyze(job: dict, *, llm=None) -> dict:
             observe.emit_phase("生成故事内容", done=1, total=3)
             runner = TaskRunner(require_llm(llm), PromptRegistry(), BuildOptions())
             payload = {
-                "用户要求": prompt, "显式引用": references, "本次故事记忆": context, "表结构": tables, "现有记录": catalog,
+                "用户要求": prompt, "输出方式": "仅回答" if mode == "reply" else "自动",
+                "显式引用": references, "引用的作者批注": author_notes.references(db, note_refs, context, args),
+                "本次故事记忆": context, "表结构": tables, "现有记录": catalog,
             }
 
             def compact_payload():
@@ -318,9 +395,11 @@ def analyze(job: dict, *, llm=None) -> dict:
                     for table, rows in catalog.items()
                 }}
 
-            plan = runner.run("story.generate", payload, validate=validate, compact_payload=compact_payload)
-        observe.emit_phase("等待审阅", done=3, total=3)
-    return {"path": str(path), "revision": revision, "plan": plan, "changes": changes, "memory": context, "issues": issues}
+            first_ordinal = db.execute(f"SELECT min(ordinal) FROM {BEAT}").fetchone()[0] or 1
+            plan = runner.run("story.generate", payload, validate=validate, compact_payload=compact_payload,
+                              normalize=lambda result: _opening_position(result, prompt, first_ordinal))
+        observe.emit_phase("等待审阅" if changes else "已完成", done=3, total=3)
+    return {"path": str(path), "revision": revision, "plan": plan, "changes": changes, "memory": context, "issues": issues, "reply": plan.get("reply")}
 
 
 def apply(db_path, job, *, connections, jobs, edits=None, selected=None) -> dict:
@@ -328,6 +407,8 @@ def apply(db_path, job, *, connections, jobs, edits=None, selected=None) -> dict
     result = job.result or {}
     if job.kind != "story_generate" or job.state != "succeeded" or result.get("path") != str(path):
         raise read.InvalidError("该生成结果不属于当前故事库")
+    if not (result.get("plan") or {}).get("operations"):
+        raise read.InvalidError("此结果没有可写入的变更")
     edits = _checked_edits(result, edits)
     if selected is not None:
         changes = {change["key"]: change for change in result["changes"]}

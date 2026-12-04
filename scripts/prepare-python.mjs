@@ -31,6 +31,7 @@ import {
   sha256,
   validateRelease,
 } from './lib/python-runtime.mjs'
+import { storydbSourceRevision } from './lib/storydb-source.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const RUNTIME_DIR = path.join(ROOT, RUNTIME_LAYOUT.dir)
@@ -165,7 +166,7 @@ async function walkFiles(root, limit = Infinity) {
   return out
 }
 
-async function writeManifest(pythonRoot, components) {
+async function writeManifest(pythonRoot, components, storydbPath) {
   // 只对「必然在包里、且体积不大」的文件记账：全能记但 RELEASE.json 会膨胀到几 MB。
   const tracked = [
     RUNTIME_LAYOUT.python,
@@ -185,6 +186,7 @@ async function writeManifest(pythonRoot, components) {
     components: { ffmpeg: components.ffmpeg, ffprobe: components.ffprobe, storydb: components.storydb },
     files,
   })
+  release.storydbSource = storydbSourceRevision(storydbPath)
   const checked = validateRelease(release)
   if (!checked.ok) throw new Error(`RELEASE.json 自检失败：${checked.errors.join('；')}`)
   await fsp.writeFile(
@@ -293,7 +295,7 @@ async function main() {
   if (storydbCheck.status !== 0) throw new Error(`自检失败：import storydb, mcp\n${storydbCheck.stderr}`)
   components.storydb = storydbCheck.stdout.trim()
 
-  const release = await writeManifest(RUNTIME_DIR, components)
+  const release = await writeManifest(RUNTIME_DIR, components, options.storydbPath)
   log(`写出 ${path.relative(ROOT, path.join(RUNTIME_DIR, RUNTIME_LAYOUT.manifest))}（${release.files.length} 个文件记账）`)
   const size = await du(RUNTIME_DIR)
   log(`体积约 ${size}MB`)

@@ -144,7 +144,7 @@ test.describe('布局预设', () => {
         .toBe('2 个位置')
       const rootsNow = () =>
         sm.page.evaluate(() => {
-          const tab = window.__sm!.store.getState().tabs['w1']
+          const tab = Object.values(window.__sm!.store.getState().tabs).find((item) => item.typeId === 'folder')
           return (tab?.sessionState as { roots?: string[] } | null)?.roots ?? []
         })
       await expect.poll(async () => (await rootsNow()).length).toBe(2)

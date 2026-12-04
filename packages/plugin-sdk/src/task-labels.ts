@@ -18,7 +18,7 @@ const kinds: Record<string, [string, string]> = {
   render: ['生成正文', 'Write chapters'],
   template: ['处理故事模板', 'Process story template'],
   story_seed: ['生成开场方案', 'Generate opening ideas'],
-  story_generate: ['生成故事变更', 'Generate story changes'],
+  story_generate: ['创作助手', 'Writing assistant'],
   beat_summary: ['分析情节摘要', 'Analyze beat summary'],
   continuity: ['连续性校验', 'Check continuity'],
   fake: ['测试任务', 'Test task'],

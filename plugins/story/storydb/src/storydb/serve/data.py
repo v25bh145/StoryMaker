@@ -70,7 +70,7 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
 
 
 def _is_shadow(name: str) -> bool:
-    return name.startswith("sqlite_")
+    return name.startswith("sqlite_") or name in {"_story_annotation", "_story_annotation_purge"}
 
 
 def _objects(db: StoryDB) -> list[dict[str, Any]]:

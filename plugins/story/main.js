@@ -50,6 +50,9 @@ const WRITE_LABELS = {
   'story.deleteTableRow': '删除故事数据',
   'story.deleteTableRows': '批量删除故事数据',
   'story.saveRecord': '保存故事记录',
+  'story.addAnnotation': '新增批注',
+  'story.editAnnotation': '修改批注',
+  'story.deleteAnnotation': '删除批注',
   'story.createRecord': '新增故事记录',
   'story.deleteRecord': '删除故事记录',
   'story.applyBeatSummary': '应用拍摘要变更',
@@ -763,6 +766,20 @@ module.exports = {
       return `/api/projects/${id}/records/${type}/${Number(payload.id)}`
     }
 
+    v2('story.annotations', (api, id, _payload, _target, health) => health.features?.includes('storyAnnotations')
+      ? api.get(`/api/projects/${id}/annotations`) : { annotations: [] })
+    for (const [topic, action] of Object.entries({
+      addAnnotation: 'add', editAnnotation: 'edit', deleteAnnotation: 'delete', clearAnnotations: 'clear',
+    })) {
+      v2(`story.${topic}`, async (api, id, payload, target, health) => {
+        if (!health.features?.includes('storyAnnotations')) throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以使用批注。')
+        const result = await api.post(`/api/projects/${id}/annotations/${action}`, payload.body)
+        if (result.discardedHistory?.length) await ctx.bus.request('main', 'history.discardStory', { ids: result.discardedHistory })
+        broadcastDbChanged(target, ['annotation'])
+        return result
+      })
+    }
+
     v2('story.record', (api, id, payload) => api.get(recordPath(id, payload)))
     v2('story.saveRecord', async (api, id, payload) => {
       const result = await api.post(`${recordPath(id, payload)}/save`, payload.body ?? payload)
@@ -794,7 +811,10 @@ module.exports = {
       broadcastDbChanged(target, [])
       return result
     })
-    v2('story.applyGenerated', async (api, id, payload, target) => {
+    v2('story.applyGenerated', async (api, id, payload, target, health) => {
+      if (!health.features?.includes('storyBeatPlacement')) {
+        throw storyError('E_SERVE_TOO_OLD', '当前故事服务仍使用旧运行时。请运行 npm run build 并重启应用后重新预览。')
+      }
       const result = await api.post(`/api/projects/${id}/story-generate/apply`, { jobId: payload.jobId, confirm: payload.confirm, edits: payload.edits, selected: payload.selected })
       broadcastDbChanged(target, [])
       return result
@@ -962,6 +982,16 @@ module.exports = {
       const api = await client()
       const features = (await api.health()).features ?? []
       checkMemoryEdits(request.args, features)
+      if (request.kind === 'story_generate' && request.args.mode !== 'reply' && !features.includes('storyBeatPlacement')) {
+        throw storyError('E_SERVE_TOO_OLD', '当前故事服务仍使用旧运行时。请运行 npm run build 并重启应用。')
+      }
+      if (request.kind === 'story_generate' && request.args.mode === 'reply' && !features.includes('storyAssistantReplies')) {
+        throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以使用仅回答模式。')
+      }
+      if (Array.isArray(request.args.references) && request.args.references.some((ref) => ref?.type === 'annotation')
+          && !features.includes('storyAnnotations')) {
+        throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以引用批注。')
+      }
       const feature = { story_seed: 'storySeed', continuity: 'continuityReview' }[request.kind]
       if (feature && !features.includes(feature)) throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以运行此任务。')
       const models = jobModels(settings)

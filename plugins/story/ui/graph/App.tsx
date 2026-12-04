@@ -1,3 +1,5 @@
+import { AnnotationExcerpt, useAnnotations, useNoteActions } from '../Annotations'
+import { AnnotationMenu, annotationMenuPoint, type MenuPoint } from '../AnnotationMenu'
 import { useStoryLocale } from '../locale'
 import { NewNodeSelect } from './NewNodeSelect'
 import { useDeleteRecord } from '../DeleteRecord'
@@ -37,8 +39,9 @@ interface Props {
 }
 
 export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch }: Props) {
+  const annotations = useAnnotations()
   const t = useStoryLocale()
-  const recordLabel = (type: string) => t(nodeLabel(type), englishNodeLabel(type))
+  const recordLabel = (type: string) => type === 'annotation' ? t('批注', 'Annotations') : t(nodeLabel(type), englishNodeLabel(type))
   const [hops, setHops] = useState(1)
   const [types, setTypes] = useState<string[]>([])
   const [filters, setFilters] = useState<Filters>({})
@@ -51,6 +54,8 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
   const [searching, setSearching] = useState(false)
   const [selected, setSelected] = useState<string | null>(center ?? null)
   const [menu, setMenu] = useState<{ x: number; y: number; node: GraphNode | null; edge: GraphEdge | null } | null>(null)
+  const [noteMenu, setNoteMenu] = useState<{ id: string; point: MenuPoint }>()
+  const [collapsedNotes, setCollapsedNotes] = useState<Set<string>>(() => new Set())
   const searchInput = useRef<HTMLInputElement>(null)
   const canvas = useRef<CanvasControls>(null)
   const [viewName, setViewName] = useState('')
@@ -64,14 +69,31 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
   const removal = useDeleteRecord(dbPath, onChange, setError)
   const deleteNode = (node: GraphNode) => void removal.open({ type: node.type, id: Number(node.id.split(':')[1]), label: node.label })
 
+  const notes = annotations?.notes
+  const noteById = useMemo(() => new Map(notes?.map((note) => [`annotation:${note.id}`, note])), [notes])
   const layout = useMemo(() => {
     const nodes = data?.nodes ?? EMPTY_NODES
     const edges = data?.edges ?? EMPTY_EDGES
     const ids = center ? neighborhood(center, hops, edges) : new Set(nodes.map((node) => node.id))
     const scopedNodes = nodes.filter((node) => ids.has(node.id))
     const existing = new Set(scopedNodes.map((node) => node.id))
-    return { nodes: scopedNodes, edges: edges.filter((edge) => existing.has(edge.source) && existing.has(edge.target)), center }
-  }, [data, center, hops])
+    const byId = new Map(scopedNodes.map((node) => [node.id, node]))
+    const noteNodes: GraphNode[] = []
+    const noteEdges: GraphEdge[] = []
+    for (const [id, note] of noteById) {
+      const target = byId.get(`${note.type}:${note.node_id}`)
+      if (!target) continue
+      noteNodes.push({ id, type: 'annotation', label: target.label, attrs: {
+        annotation_body: note.body, annotation_quote: note.quote, annotation_scope: note.quote ? '选取文字' : note.field ? '栏目' : '节点',
+      } })
+      noteEdges.push({ id, type: 'annotation_target', source: target.id, target: id, directed: false })
+    }
+    return {
+      nodes: [...scopedNodes, ...noteNodes],
+      edges: [...edges.filter((edge) => existing.has(edge.source) && existing.has(edge.target)), ...noteEdges],
+      center,
+    }
+  }, [data, center, hops, noteById])
   const groups = useMemo(() => {
     const byType: Record<string, GraphNode[]> = {}
     for (const node of layout.nodes) (byType[node.type] ??= []).push(node)
@@ -82,12 +104,20 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
   const typed = useMemo(() => layout.nodes.filter((node) => types.length === 0 || types.includes(node.type)), [layout, types])
   const filtered = useMemo(() => typed.filter((node) => matchesConditions(node, filters[node.type] ?? [])), [typed, filters])
   const filteredIds = useMemo(() => new Set(filtered.map((node) => node.id)), [filtered])
-  const matches = useMemo(() => (results?.results ?? []).filter((item) => filteredIds.has(item.id)), [filteredIds, results])
+  const matches = useMemo(() => {
+    const term = query.trim().toLocaleLowerCase()
+    const noteMatches = !term ? [] : filtered.flatMap((node) => {
+      const note = noteById.get(node.id)
+      if (!note || ![node.label, note.body, note.quote].some((value) => value?.toLocaleLowerCase().includes(term))) return []
+      return [{ id: node.id, label: node.label, matchedField: 'annotation_body', snippet: note.body.slice(0, 100) }]
+    })
+    return [...(results?.results ?? []).filter((item) => filteredIds.has(item.id)), ...noteMatches]
+  }, [filtered, filteredIds, noteById, query, results])
   const visible = useMemo(() => {
-    const ids = new Set(results ? matches.map((item) => item.id) : filteredIds)
+    const ids = new Set(results || query.trim() ? matches.map((item) => item.id) : filteredIds)
     if (center) ids.add(center)
     return { nodes: layout.nodes.filter((node) => ids.has(node.id)), edges: layout.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)) }
-  }, [layout, filteredIds, center, results, matches])
+  }, [layout, filteredIds, center, query, results, matches])
 
   useEffect(() => {
     const term = query.trim()
@@ -133,7 +163,39 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
     setSelected(id)
     canvas.current?.locate(id)
   }
-  const selectedNode = visible.nodes.find((node) => node.id === selected)
+  const selectedNode = visible.nodes.find((node) => node.id === selected && node.type !== 'annotation')
+  const target = (node: GraphNode) => ({ type: node.type, id: Number(node.id.split(':')[1]) })
+  const activeNote = noteMenu && noteById.get(noteMenu.id)
+  const noteActions = useNoteActions((note) => {
+    const id = `${note.type}:${note.node_id}`
+    if (!visible.nodes.some((node) => node.id === id)) {
+      setTypes([]); setFilters({}); setQuery(''); setResults(null)
+    }
+    locate(id)
+  }, t('查看关联节点', 'Locate linked record'))
+  const openGraphNode = (node: GraphNode) => {
+    const note = noteById.get(node.id)
+    if (note) annotations?.edit(note)
+    else open(node)
+  }
+  const noteCards = visible.nodes.flatMap((node) => {
+    const note = noteById.get(node.id)
+    if (!note) return []
+    const collapsed = collapsedNotes.has(node.id)
+    return [{ id: node.id, label: node.label, content: <>
+      <header>
+        <strong title={node.label}>{node.label}</strong>
+        <button type="button" aria-expanded={!collapsed} aria-label={collapsed ? t('展开批注内容', 'Expand annotation') : t('折叠批注内容', 'Collapse annotation')}
+          onClick={() => setCollapsedNotes((previous) => {
+            const next = new Set(previous)
+            if (collapsed) next.delete(node.id)
+            else next.add(node.id)
+            return next
+          })}>{collapsed ? '+' : '−'}</button>
+      </header>
+      {!collapsed && <div className="graph-annotation-content"><AnnotationExcerpt note={note} /><p>{note.body}</p></div>}
+    </> }]
+  })
   const connected = selectedNode ? visible.edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id).length : 0
   const saveViews = (next: SavedView[]) => {
     localStorage.setItem(viewKey, JSON.stringify(next))
@@ -154,7 +216,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           <select aria-label={t('搜索范围', 'Search scope')} value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}>
             <option value="label">{t('标题搜索', 'Title search')}</option><option value="full">{t('全库搜索', 'Full library search')}</option>
           </select>
-          <input ref={searchInput} aria-label={t('搜索节点', 'Find records')} placeholder={scope === 'label' ? t('输入节点标题', 'Enter a record title') : t('输入任意字段值', 'Enter any field value')} value={query} onChange={(event) => setQuery(event.target.value)}
+          <input ref={searchInput} aria-label={t('搜索节点', 'Find records')} placeholder={scope === 'label' ? (notes?.length ? t('搜索节点标题或批注', 'Find titles or annotations') : t('输入节点标题', 'Enter a record title')) : t('输入任意字段值', 'Enter any field value')} value={query} onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); focusFirstResult() } }} />
           {query && <button type="button" onClick={() => { setQuery(''); setResults(null); searchInput.current?.focus() }}>{t('清除', 'Clear')}</button>}
         </form>
@@ -211,7 +273,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           </details>}
         </aside>
         <div className="graph-main">
-          <GraphCanvas ref={canvas} layout={layout} nodes={visible.nodes} edges={visible.edges} active={selected}
+          <GraphCanvas ref={canvas} layout={layout} nodes={visible.nodes} edges={visible.edges} active={selected} noteCards={noteCards}
             selection={selectedNode ? { id: selectedNode.id, content: <>
               <small>{recordLabel(selectedNode.type)} · ID {selectedNode.id.split(':')[1]} · {t(`${connected} 条可见连线`, `${connected} visible links`)}</small>
               <strong>{selectedNode.label}</strong>
@@ -220,15 +282,19 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
               <div><button onClick={() => locate(selectedNode.id)}>{t('居中', 'Center')}</button>{selectedNode.id !== center && <button onClick={() => open(selectedNode)}>{t('打开详情', 'Open Details')}</button>}</div>
             </> } : undefined}
             onSelect={(node) => setSelected(node?.id ?? null)}
-            onDrop={actions.dropNode}
-            onOpen={open} onDelete={() => { if (selectedNode && !center) deleteNode(selectedNode) }}
-            onMenu={(event, node, edge) => setMenu({ x: Math.min(event.clientX, window.innerWidth - 165), y: Math.min(event.clientY, window.innerHeight - 142), node, edge })}
+            onDrop={(source, target) => { if (source.type !== 'annotation' && target.type !== 'annotation') actions.dropNode(source, target) }}
+            onOpen={openGraphNode} onDelete={() => { if (selectedNode && !center) deleteNode(selectedNode) }}
+            onMenu={(event, node, edge) => {
+              const noteId = node?.type === 'annotation' ? node.id : edge?.type === 'annotation_target' ? edge.target : undefined
+              if (noteId) { setMenu(null); setNoteMenu({ id: noteId, point: annotationMenuPoint(event) }) }
+              else setMenu({ x: Math.min(event.clientX, window.innerWidth - 165), y: Math.min(event.clientY, window.innerHeight - 172), node, edge })
+            }}
           />
           {data && !searching && visible.nodes.length === 0 && <p className="graph-stage-message graph-empty">{layout.nodes.length ? t('没有匹配的节点', 'No matching records') : t('这个库里还没有可显示的节点', 'No records to display')}</p>}
           {query.trim() && <aside className="graph-inspector">
             {query.trim() && <div className="graph-search-results">
               <b aria-live="polite">{searching ? t('正在搜索…', 'Searching…') : t(`${searchCount} 个结果`, `${searchCount} results`)}</b>
-              <ul>{matches.slice(0, resultLimit).map((item, index) => <li key={item.id}><button id={index === 0 ? 'graph-first-result' : undefined} aria-pressed={selected === item.id} onClick={() => locate(item.id)} onDoubleClick={() => { const node = visible.nodes.find((candidate) => candidate.id === item.id); if (node) open(node) }}>
+              <ul>{matches.slice(0, resultLimit).map((item, index) => <li key={item.id}><button id={index === 0 ? 'graph-first-result' : undefined} aria-pressed={selected === item.id} onClick={() => locate(item.id)} onDoubleClick={() => { const node = visible.nodes.find((candidate) => candidate.id === item.id); if (node) openGraphNode(node) }}>
                 <span>{item.label}</span><small>{recordLabel(item.id.split(':')[0])}{item.matchedField !== 'label' ? ` · ${item.snippet}` : ''}</small>
               </button></li>)}
               {rawMatches.slice(0, Math.max(0, resultLimit - matches.length)).map((item, index) => <li key={`${item.table}:${item.field}:${index}`}><button id={matches.length === 0 && index === 0 ? 'graph-first-result' : undefined} onClick={() => onRawMatch?.(item)}><span>{item.table}</span><small>{item.snippet}</small></button></li>)}</ul>
@@ -238,10 +304,11 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           </aside>}
         </div>
       </div>
-      <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} {t('节点', 'records')} · {visible.edges.length} {t('条连线', 'links')}</span><span>{t('拖到节点上可关联或合并 · 双击打开详情', 'Drag to link or merge records. Double-click to open details.')}</span></footer>
+      <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} {t('节点', 'records')} · {visible.edges.length} {t('条连线', 'links')}</span><span>{notes?.length ? t('双击打开节点详情或修改批注', 'Double-click to open a record or edit an annotation.') : t('拖到节点上可关联或合并 · 双击打开详情', 'Drag to link or merge records. Double-click to open details.')}</span></footer>
       {menu && <div className="graph-menu" style={{ left: menu.x, top: menu.y }}>
         {menu.node && <>
           {menu.node.id !== center && <button onClick={() => open(menu.node!)}>{t('打开详情', 'Open Details')}</button>}
+          {annotations && <button onClick={() => annotations.add(target(menu.node!))}>{t('新增批注', 'Add Annotation')}</button>}
           <button onClick={() => locate(menu.node!.id)}>{t('居中查看', 'Center View')}</button>
           <button onClick={() => void navigator.clipboard.writeText(menu.node!.label).catch(() => undefined)}>{t('复制标题', 'Copy Title')}</button>
           {!center && <button className="danger" onClick={() => deleteNode(menu.node!)}>{t('删除节点', 'Delete Record')}</button>}
@@ -249,6 +316,8 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
         {!menu.node && menu.edge && <button onClick={() => actions.inspectEdge(menu.edge)}>{t('查看连线', 'View Link')}</button>}
         {!menu.node && !menu.edge && <button onClick={() => { setTypes([]); setFilters({}); setQuery(''); setResults(null) }}>{t('清除筛选与搜索', 'Clear Filters and Search')}</button>}
       </div>}
+      {noteMenu && activeNote && <AnnotationMenu point={noteMenu.point} onClose={() => setNoteMenu(undefined)}
+        actions={noteActions(activeNote)} />}
       {actions.dialogs}
       {removal.dialog}
     </div>

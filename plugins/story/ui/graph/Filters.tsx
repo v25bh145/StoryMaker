@@ -6,7 +6,7 @@ export interface Condition { field: string; op: Operator; value: string }
 export type Filters = Record<string, Condition[]>
 const operators: Array<[Operator, string]> = [['eq', '等于'], ['ne', '不等于'], ['gte', '大于等于'], ['lte', '小于等于'], ['contains', '包含']]
 const unset: Condition = { field: '', op: 'eq', value: '' }
-const names: Record<string, string> = { label: '标题', id: '编号', ...GRAPH_FIELDS }
+const names: Record<string, string> = { label: '标题', id: '编号', annotation_body: '批注内容', annotation_quote: '引用文字', annotation_scope: '批注范围', ...GRAPH_FIELDS }
 
 function valueOf(node: GraphNode, field: string): unknown {
   if (field === 'label') return node.label
@@ -31,8 +31,8 @@ export function matchesConditions(node: GraphNode, conditions: Condition[]) {
 export function TypeConditions({ type, nodes, conditions, onChange }: { type: string; nodes: GraphNode[]; conditions: Condition[]; onChange: (next: Condition[]) => void }) {
   const fields = ['label', 'id', ...new Set(nodes.flatMap((node) => Object.keys(node.attrs ?? {})).filter((key) => key !== 'id'))]
   const update = (index: number, condition: Condition) => onChange(conditions.map((entry, i) => i === index ? condition : entry))
-  return <section className="type-conditions" aria-label={`${nodeLabel(type)}的条件`}>
-    <header><b>{nodeLabel(type)}</b><button onClick={() => onChange([...conditions, unset])}>加条件</button></header>
+  return <section className="type-conditions" aria-label={`${(type === 'annotation' ? '批注' : nodeLabel(type))}的条件`}>
+    <header><b>{(type === 'annotation' ? '批注' : nodeLabel(type))}</b><button onClick={() => onChange([...conditions, unset])}>加条件</button></header>
     {conditions.map((condition, index) => {
       const candidates = [...new Set(nodes.map((node) => valueOf(node, condition.field)).filter((value) => value != null))]
       const numeric = candidates.length > 0 && candidates.every((value) => typeof value === 'number')

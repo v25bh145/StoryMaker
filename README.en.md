@@ -34,7 +34,7 @@ When you create a library, choose 从一句话创建 (Start from a sentence) and
 
 Pick a writing skill, for example, short drama. StoryMaker returns three openings that go in different directions. Open one and you'll find a title, a synopsis, characters, and the first few beats. Change what doesn't work, then keep that version.
 
-Skills are optional `.md` or `.txt` prompt files. You can select up to eight at once. You can generate without one.
+Skills are optional `.md` or `.txt` prompt files. You can select up to eight at once. You can generate without one. If you switch creation modes, you can return to the openings and continue editing.
 
 <p align="center">
   <img src="docs/assets/readme/seed.png" alt="Three generated openings, with one selected for editing the title, synopsis, and characters" width="720"><br>
@@ -60,20 +60,27 @@ Open a character and you can limit the graph to one or two hops around them. If 
 
 ## Rewrite a beat, see the diff first
 
-To rewrite a beat, describe what should happen in the summary and click 分析摘要 (Analyze summary). StoryMaker builds a change preview: the old text on the left, the suggestion on the right. Check the changes you want and apply them. Anything that conflicts with an established fact or with what a character knows is listed separately.
+To rewrite a beat, describe what should happen in the summary and click 分析摘要 (Analyze summary). StoryMaker builds a preview that shows the original text alongside the suggested change. Check the changes you want and apply them. Anything that conflicts with an established fact or with what a character knows is listed separately.
 
-If an edit spans several beats, write a prompt in the task panel. Type `/` to reference characters and plot threads, choose the context this passage needs, and you'll still get a preview before anything is written.
+Select text in a summary and right-click to add a note. You can also annotate a whole node or field, then find the note in Annotations in the sidebar.
+
+Open Tasks → Writing Assistant and type `/` to reference a character, plot point, or note. Choose Reply Only to discuss the story. In Automatic mode the assistant can propose library changes, which you can review and apply individually.
 
 <p align="center">
-  <img src="docs/assets/readme/preview.png" alt="Change preview with old text on the left, suggestions on the right, and per-item confirmation" width="880"><br>
-  <sub>The old text on the left, the suggestion on the right. Apply only the changes you want.</sub>
+  <img src="docs/assets/readme/preview.png" alt="A beat change preview showing the original summary, suggested revision, and Apply Changes button" width="880"><br>
+  <sub>Compare the original text with the suggested revision, then apply the changes you want.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/assistant.png" alt="The Writing Assistant references the note about the watch in Reply Only mode" width="880"><br>
+  <sub>Type a slash to reference a note, then choose Reply Only to discuss the beat.</sub>
 </p>
 
 ## Lay it out on the timeline
 
 Once a video is imported, the story gets a timeline: beats, scenes, and shots laid out in time. Drag a shot to move it, drag its edge to change the duration, and the linked scene and beat follow.
 
-For example, give the shot where the rabbit pulls out his watch two extra seconds so the audience actually sees the clue. Save when you're done; the timeline and the detail panel use the same timing.
+For example, give the shot where the rabbit pulls out his watch two extra seconds so the audience actually sees the clue. Save when you're done. The timeline and the detail panel use the same timing. Use Edit → Undo to revert a saved timeline edit.
 
 <p align="center">
   <img src="docs/assets/readme/tracks.gif" alt="Dragging a shot on the timeline and changing its duration while the linked scene and details update" width="880"><br>
@@ -118,11 +125,15 @@ The app interface is currently in Chinese. The steps below include the Chinese l
 On first launch:
 
 1. Open Settings (`⌘,` on macOS; File → Settings… on Windows), then open System and find Story Settings.
-2. Add an API key for an LLM. DeepSeek, OpenAI, Zhipu GLM, and Alibaba Cloud Bailian are built in. With a custom API, enter the OpenAI-compatible address and key, then click Fetch Models to choose a model or type its name.
+2. Add an API key for an LLM. DeepSeek, OpenAI, Zhipu GLM, and Alibaba Cloud Bailian are built in. With a custom API, enter the OpenAI-compatible address and key, then click Fetch Models. Use the same Model dropdown to select a fetched model or choose Enter model name manually. If the service returns no list, enter the name directly. You can also set the context window and maximum output tokens for a custom model.
 3. To import video, add a vision model (VLM).
 4. Press `⌘⇧N` (`Ctrl+Shift+N` on Windows), create a library, and pick an entry point.
 
 You can create a blank library, add records by hand, and browse the graph without a key. Generation, import, rewriting, and arrangement need a model.
+
+<p align="center">
+  <img src="docs/assets/readme/model-select.png" alt="The Model dropdown shows a model fetched from a custom API" width="720">
+</p>
 
 On first launch, StoryMaker chooses Chinese or English based on your system language. Change the language and task notifications under Settings → System, or choose a theme under Appearance. Story tasks show their status and current step. Select View in Task Manager to open the corresponding task.
 

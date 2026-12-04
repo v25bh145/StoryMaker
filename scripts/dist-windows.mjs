@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildRelease, sha256, validateRelease } from './lib/python-runtime.mjs'
+import { storydbSourceRevision } from './lib/storydb-source.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const version = '3.13.3'
@@ -57,6 +58,7 @@ function writeRelease(runtime, site) {
   const release = buildRelease({ pythonVersion: version, components: {
     ffmpeg, storydb: storyVersion.slice('storydb-'.length, -'.dist-info'.length),
   }, files })
+  release.storydbSource = storydbSourceRevision(storydb)
   const checked = validateRelease(release)
   if (!checked.ok) throw new Error(checked.errors.join('；'))
   fs.writeFileSync(path.join(runtime, 'RELEASE.json'), `${JSON.stringify(release, null, 2)}\n`)
@@ -90,10 +92,12 @@ function prepareRuntime() {
 try {
   run(uv, ['--version'])
   prepareRuntime()
-  pnpm(['run', 'build'])
-  // pnpm dlx 的嵌套路径可能超出 NSIS 编译器可处理的长度。
-  run('npx', ['--yes', 'electron-builder@26.18.0', '--win', 'nsis', '--x64', '--publish', 'never'],
-    { shell: process.platform === 'win32' })
+  if (!process.argv.includes('--runtime-only')) {
+    pnpm(['run', 'build'])
+    // pnpm dlx 的嵌套路径可能超出 NSIS 编译器可处理的长度。
+    run('npx', ['--yes', 'electron-builder@26.18.0', '--win', 'nsis', '--x64', '--publish', 'never'],
+      { shell: process.platform === 'win32' })
+  }
 } catch (error) {
   console.error(`[dist:win] ${error.message}`)
   process.exitCode = 1

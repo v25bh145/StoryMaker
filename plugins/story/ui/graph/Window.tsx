@@ -17,9 +17,10 @@ import { Tracks } from './Tracks'
 import { RawData } from './RawData'
 import { isStoryJobActive, useStoryJob } from '../useStoryJob'
 import { TaskProgress, TaskManagerButton } from '../TaskProgress'
+import { AnnotationManager, AnnotationProvider, AnnotationToggle, NodeAnnotations } from '../Annotations'
 import './window.css'
 
-type Page = 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'raw' | `records:${string}`
+type Page = 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'annotations' | 'raw' | `records:${string}`
 
 interface Stats {
   meta: { title?: string }
@@ -85,7 +86,8 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   const t = useStoryLocale()
   const [page, setPage] = useState<Page>(generation ? 'tasks' : 'graph')
   const [trackHistory, setTrackHistory] = useState<{ episode: number }>()
-  const [showGenerator, setShowGenerator] = useState(Boolean(generation))
+  const [task, setTask] = useState<TaskPage>(generation ? 'generate' : 'arrange')
+  const [tasksExpanded, setTasksExpanded] = useState(Boolean(generation))
   const [generationJobId, setGenerationJobId] = useState(generation?.jobId ?? '')
   const [location, setLocation] = useState<GraphLocation | null>(() => targetLocation(focus))
   const [stats, setStats] = useState<Stats | null>(null)
@@ -172,10 +174,10 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
     if (next === 'raw') setRawMatch(undefined)
     setPage(next)
   }
-  const locate = async (target: NodeTarget) => {
+  const locate = async (target: NodeTarget, noteId?: number) => {
     if (!await canLeave()) return
     setPage('graph')
-    setLocation(targetLocation(target))
+    setLocation(noteId === undefined ? targetLocation(target) : { id: `annotation:${noteId}` })
   }
 
   useEffect(() => { void load() }, [load])
@@ -189,7 +191,8 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   useEffect(() => {
     document.title = filename
     const offChanged = sdk.onEvent('story.dbChanged', (payload) => {
-      if ((payload as { dbPath?: string })?.dbPath === dbPath) void load()
+      const changed = payload as { dbPath?: string; types?: string[] }
+      if (changed?.dbPath === dbPath && !changed.types?.includes('annotation')) void load()
     })
     const offFocus = sdk.onEvent('story.focus', (payload) => { if (payload) void locate(payload as NodeTarget) })
     const offRefresh = sdk.onEvent('story.refresh', () => { void load() })
@@ -201,7 +204,8 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
       if (!await canLeave()) return
       const { jobId } = payload as { jobId: string }
       if (jobId) setGenerationJobId(jobId)
-      setShowGenerator(true)
+      setTask('generate')
+      setTasksExpanded(true)
       setPage('tasks')
     })()
   }), [])
@@ -231,7 +235,8 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
 
   const removal = useDeleteRecord(dbPath, load, setError)
   const openGenerator = () => {
-    setShowGenerator(true)
+    setTask('generate')
+    setTasksExpanded(true)
     setPage('tasks')
   }
   const onDirty = useCallback((dirty: boolean) => {
@@ -287,13 +292,13 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   const navButton = (id: Page, label: string) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => void navigate(id)}>{label}</button>
   const listType = page.startsWith('records:') ? page.slice('records:'.length) : null
   return (
-    <div className="story-window">
+    <AnnotationProvider dbPath={dbPath}><div className="story-window">
       <header className="story-file"><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? t('正在读取…', 'Loading…') : t('刷新', 'Refresh')}</button></header>
       <div className="story-workspace">
         <aside className="story-sidebar">
           <nav aria-label={t('故事页面', 'Story pages')}>
             <div className="story-nav-group">
-              {navButton('graph', t('全图', 'Graph'))}{navButton('overview', t('概览', 'Overview'))}{navButton('tracks', t('轨道', 'Tracks'))}
+              {navButton('graph', t('全图', 'Graph'))}{navButton('overview', t('概览', 'Overview'))}{navButton('tracks', t('轨道', 'Tracks'))}{navButton('annotations', t('批注', 'Annotations'))}
             </div>
             <details open>
               <summary>{t('节点列表', 'Story records')}</summary>
@@ -310,13 +315,26 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
               </div>
             </details>
             <div className="story-nav-group">
-              <p className="nav-section">{t('工作流', 'Workflows')}</p>{navButton('review', t('审阅', 'Review'))}{navButton('tasks', t('任务', 'Tasks'))}
+              <p className="nav-section">{t('工作流', 'Workflows')}</p>{navButton('review', t('审阅', 'Review'))}
             </div>
+            <details className="story-task-nav" open={tasksExpanded} onToggle={(event) => setTasksExpanded(event.currentTarget.open)}>
+              <summary>{t('任务', 'Tasks')}</summary>
+              <div className="story-node-group" role="group" aria-label={t('任务类型', 'Task types')}>
+                {(Object.keys(taskOptions) as TaskPage[]).map((item) => <button key={item}
+                  aria-current={page === 'tasks' && task === item ? 'page' : undefined}
+                  onClick={() => void (async () => {
+                    if (page !== 'tasks' && !await canLeave()) return
+                    setTask(item)
+                    setPage('tasks')
+                  })()}>{t(taskOptions[item].label[0], taskOptions[item].label[1])}</button>)}
+              </div>
+            </details>
           </nav>
         </aside>
         <main className="story-main">
           {(error || pageError) && <div className="banner error">{error || pageError}</div>}
           {pageLoading && page !== 'overview' && <p className={page === 'tracks' || page === 'tasks' ? 'page-loading page-loading-float' : 'page-loading'} role="status">{t('正在读取记录…', 'Loading records…')}</p>}
+          {page === 'annotations' && <AnnotationManager nodes={data?.nodes ?? []} locate={locate} open={open} />}
           {page === 'overview' && !pageError && <Overview stats={stats} onJump={navigate} />}
           <div className="graph-host" hidden={page !== 'graph'}>
             <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => void openRaw(match.table, match)} />
@@ -333,14 +351,14 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
           </div>}
           {page === 'review' && <Review projectPath={dbPath} selection={null} onSelect={() => undefined} onLocate={(row) => open({ type: row.source, id: row.target_id })} onRebuild={() => void rebuildFromSource()} />}
           <div hidden={page !== 'tasks'} className="story-tasks-host">
-            <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} showGenerator={showGenerator} onShowGenerator={setShowGenerator}
+            <TasksPage dbPath={dbPath} drafts={rows.draft ?? []} selected={task} onSelectTask={setTask}
               generationJobId={generationJobId} onGenerationJob={setGenerationJobId} onLocate={(type, id) => open({ type, id })} nodes={data?.nodes ?? (loading ? undefined : [])} />
           </div>
           {removal.dialog}
           {page === 'raw' && <RawData key={JSON.stringify([rawTable, rawMatch])} dbPath={dbPath} table={rawTable} initialMatch={rawMatch} onDirty={onDirty} />}
         </main>
       </div>
-    </div>
+    </div></AnnotationProvider>
   )
 }
 
@@ -394,6 +412,7 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate, onGenerate, onDelete }: {
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
+  const [notesShown, setNotesShown] = useState(false)
   const [menu, setMenu] = useState<ListMenu | null>(null)
   const timeline = new Map((rows.timeline ?? []).map((row) => [row.id, text(row.name)]))
   const plotline = new Map((rows.plotline ?? []).map((row) => [row.id, text(row.name)]))
@@ -427,7 +446,7 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate, onGenerate, onDelete }: {
             {[...timeline.entries()].map(([id, name]) => <option key={String(id)} value={String(id)}>{name}</option>)}
           </select>
           <button onClick={onCreate}>新增拍</button>
-          <button className="primary" onClick={onGenerate}>由提示词生成</button>
+          <button className="primary" onClick={onGenerate}>创作助手</button><AnnotationToggle targets={beats.map((row) => ({ type: 'beat', id: Number(row.id) }))} shown={notesShown} onChange={setNotesShown} />
         </div>
       </header>
       {beats.length > 0 && <div className="beat-trends">
@@ -440,7 +459,7 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate, onGenerate, onDelete }: {
           <tbody>
             {beats.map((row, index) => (
               <tr key={String(row.id)} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'beat', id: Number(row.id) })) }} onClick={() => onOpen({ type: 'beat', id: Number(row.id) })}>
-                <td><button className="record-title">{text(row.title)}</button><small>{text(row.story_time_text)}</small></td>
+                <td><button className="record-title">{text(row.title)}</button><small>{text(row.story_time_text)}</small>{notesShown && <NodeAnnotations target={{ type: 'beat', id: Number(row.id) }} />}</td>
                 <td className="num">{text(row.id)}</td><td className="num">{text(row.ordinal)}</td>
                 <td>{timeline.get(row.timeline_id) ?? '—'}</td>
                 <td>{plots.get(Number(row.id))?.join('、') || '—'}</td>
@@ -491,6 +510,7 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
   onDelete: (target: NodeTarget) => void
 }) {
   const [collapsed, setCollapsed] = useState(() => new Set(DEFAULT_COLLAPSED))
+  const [notesShown, setNotesShown] = useState(false)
   const [menu, setMenu] = useState<ListMenu | null>(null)
   const children = useMemo(() => PARENT_FIELDS.map((field, index) => {
     const groups = new Map<number, Row[]>()
@@ -504,6 +524,13 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
 
   const episodeShotCount = (id: number) => (children[1]?.get(id) ?? [])
     .reduce((count, scene) => count + (children[2]?.get(Number(scene.id))?.length ?? 0), 0)
+
+  const visibleTargets = (list: Row[], depth: number): NodeTarget[] => list.flatMap((row) => {
+    const type = ARRANGE_TYPES[depth]!
+    const id = Number(row.id)
+    const folded = collapsed.has(`${type}:${id}`) !== collapsed.has(type)
+    return [{ type, id }, ...(!folded ? visibleTargets(children[depth]?.get(id) ?? [], depth + 1) : [])]
+  })
 
   const drawRows = (list: Row[], depth: number) => list.map((row) => {
     const type = ARRANGE_TYPES[depth]!
@@ -533,7 +560,7 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
               })
             }} /> : <span className="chevron leaf" aria-hidden="true" />}
           <button className="record-title">{label || '未命名草稿'}</button>
-        </div></td>
+        </div>{notesShown && <NodeAnnotations target={target} />}</td>
         <td className="num">{id}</td><td>{nodeLabel(type)}</td><td className="tree-summary">{summary}</td>
       </tr>
       {!folded && nested.length > 0 && drawRows(nested, depth + 1)}
@@ -547,7 +574,7 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
       <header className="page-head"><h2>编排</h2><div className="list-tools">
         <button onClick={() => onCreate('draft')}>新增草稿</button>
         <button onClick={() => setCollapsed(new Set())}>展开全部</button>
-        <button onClick={() => setCollapsed(new Set(ARRANGE_TYPES))}>折叠全部</button>
+        <button onClick={() => setCollapsed(new Set(ARRANGE_TYPES))}>折叠全部</button><AnnotationToggle targets={visibleTargets(rows.draft ?? [], 0)} shown={notesShown} onChange={setNotesShown} />
       </div></header>
       <div className="table-wrap"><table className="story-table tree">
         <thead><tr><th>标题</th><th>ID</th><th>类型</th><th>摘要</th></tr></thead>
@@ -563,6 +590,7 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
 function WorldPage({ rows, onOpen, onLocate, onCreate, onDelete }: { rows: Record<string, Row[]>; onOpen: (target: NodeTarget) => void; onLocate: (target: NodeTarget) => void; onCreate: () => void; onDelete: (target: NodeTarget) => void }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
+  const [notesShown, setNotesShown] = useState(false)
   const [menu, setMenu] = useState<ListMenu | null>(null)
   const list = (rows.world ?? []).filter((row) => (!kind || row.kind === kind) && (!query || text(row.name).includes(query)))
   const kinds = [...new Set((rows.world ?? []).map((row) => text(row.kind)).filter(Boolean))]
@@ -573,10 +601,10 @@ function WorldPage({ rows, onOpen, onLocate, onCreate, onDelete }: { rows: Recor
         <select aria-label="按类型筛选" value={kind} onChange={(event) => setKind(event.target.value)}>
           <option value="">全部类型</option>{kinds.map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
-        <button onClick={onCreate}>新增世界观</button>
+        <button onClick={onCreate}>新增世界观</button><AnnotationToggle targets={list.map((row) => ({ type: 'world_rule', id: Number(row.id) }))} shown={notesShown} onChange={setNotesShown} />
       </div></header>
       <div className="table-wrap"><table className="story-table"><thead><tr><th>标题</th><th>ID</th><th>类型</th><th>陈述</th><th>代价</th><th>限制</th></tr></thead><tbody>
-        {list.map((row) => <tr key={String(row.id)} onClick={() => onOpen({ type: 'world_rule', id: Number(row.id) })} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'world_rule', id: Number(row.id) })) }}><td><button className="record-title">{text(row.name)}</button></td><td className="num">{text(row.id)}</td><td>{text(row.kind)}</td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
+        {list.map((row) => <tr key={String(row.id)} onClick={() => onOpen({ type: 'world_rule', id: Number(row.id) })} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'world_rule', id: Number(row.id) })) }}><td><button className="record-title">{text(row.name)}</button>{notesShown && <NodeAnnotations target={{ type: 'world_rule', id: Number(row.id) }} />}</td><td className="num">{text(row.id)}</td><td>{text(row.kind)}</td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
       </tbody></table></div>
       {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} onDelete={onDelete} />}
     </div>
@@ -589,21 +617,20 @@ const taskOptions = {
   video_add_episode: { label: ['追加一集', 'Import Another Episode'], description: ['从视频提取场景和镜头，追加到选定草稿。', 'Extract scenes and shots from a video and add them to a draft.'] },
   template: { label: ['抽模板', 'Extract Template'], description: ['从当前故事提取可供新项目复用的结构。', 'Save a reusable story structure for new projects.'] },
   continuity: { label: ['连续性校验', 'Check Continuity'], description: ['核对时间线、角色认知和伏笔，定位有证据的冲突。', 'Look for conflicts in timelines, character knowledge, and foreshadowing.'] },
-  generate: { label: ['由提示词生成', 'Generate from Prompt'], description: ['根据创作提示提出故事库变更，审核后写入。', 'Preview proposed story changes before saving them.'] },
+  generate: { label: ['创作助手', 'Writing Assistant'], description: ['讨论创作问题、起草文字，或预览并应用故事库变更。', 'Discuss the story, draft text, or review and apply library changes.'] },
 } as const
-type TaskKind = Exclude<keyof typeof taskOptions, 'generate' | 'continuity'>
+type TaskPage = keyof typeof taskOptions
+type TaskKind = Exclude<TaskPage, 'generate' | 'continuity'>
 
-function TasksPage({ dbPath, drafts, showGenerator, onShowGenerator, generationJobId, onGenerationJob, onLocate, nodes }: {
-  dbPath: string; drafts: Row[]; showGenerator: boolean; onShowGenerator: (show: boolean) => void
+function TasksPage({ dbPath, drafts, selected, onSelectTask, generationJobId, onGenerationJob, onLocate, nodes }: {
+  dbPath: string; drafts: Row[]; selected: TaskPage; onSelectTask: (task: TaskPage) => void
   onLocate: (type: string, id: number) => void
   generationJobId: string; onGenerationJob: (id: string) => void; nodes?: GraphPayload['nodes']
 }) {
   const t = useStoryLocale()
-  const [kind, setKind] = useState<TaskKind>('arrange')
+  const kind: TaskKind = selected === 'generate' || selected === 'continuity' ? 'arrange' : selected
   const [format, setFormat] = useState<ArrangeFormat>('novel')
-  const [showContinuity, setShowContinuity] = useState(false)
   const [suggestion, setSuggestion] = useState<{ prompt: string }>()
-  const selected = showGenerator ? 'generate' : showContinuity ? 'continuity' : kind
   const [prompts, setPrompts] = useState({ arrange: '', render: '' })
   const [skills, setSkills] = useState<string[]>([])
   const [draftId, setDraftId] = useState('')
@@ -616,8 +643,12 @@ function TasksPage({ dbPath, drafts, showGenerator, onShowGenerator, generationJ
       if (selected) setOutputs((current) => ({ ...current, [outputKind]: selected }))
     } catch (cause) { setMessage(messageOf(cause)) }
   }
-  const [message, setMessage] = useState('')
-  const [jobId, setJobId] = useState('')
+  const [messages, setMessages] = useState<Partial<Record<TaskKind, string>>>({})
+  const [jobIds, setJobIds] = useState<Partial<Record<TaskKind, string>>>({})
+  const jobId = jobIds[kind] ?? ''
+  const message = messages[kind]
+  const setMessage = (value: string) => setMessages((current) => ({ ...current, [kind]: value }))
+  const setJobId = (value: string) => setJobIds((current) => ({ ...current, [kind]: value }))
   const [busy, setBusy] = useState(false)
   const { job, error: progressError, retry } = useStoryJob(jobId)
   const active = Boolean(jobId && isStoryJobActive(job))
@@ -656,28 +687,14 @@ function TasksPage({ dbPath, drafts, showGenerator, onShowGenerator, generationJ
         <TaskManagerButton />
       </header>
       <div className="tasks-workspace">
-        <nav className="tasks-navigation" aria-label={t('任务类型', 'Task types')}>
-          {(Object.keys(taskOptions) as Array<keyof typeof taskOptions>).map((item) => <button key={item}
-            aria-current={selected === item ? 'page' : undefined}
-            disabled={locked && item !== 'generate' && item !== 'continuity' && item !== kind}
-            onClick={() => {
-              if (item !== 'generate' && item !== 'continuity') {
-                if (item !== kind) setJobId('')
-                setKind(item)
-                setMessage('')
-              }
-              setShowContinuity(item === 'continuity')
-              onShowGenerator(item === 'generate')
-            }}>{t(taskOptions[item].label[0], taskOptions[item].label[1])}</button>)}
-        </nav>
         <section className="tasks-card" aria-labelledby="story-task-heading">
           <header className="tasks-card-head"><h3 id="story-task-heading">{t(taskOptions[selected].label[0], taskOptions[selected].label[1])}</h3>
             <p>{t(taskOptions[selected].description[0], taskOptions[selected].description[1])}</p></header>
-          <div hidden={!showGenerator}><GenerateStory dbPath={dbPath} jobId={generationJobId} onJob={onGenerationJob} nodes={nodes} suggestion={suggestion} /></div>
+          <div hidden={selected !== 'generate'}><GenerateStory dbPath={dbPath} jobId={generationJobId} onJob={onGenerationJob} nodes={nodes} suggestion={suggestion} /></div>
           <div hidden={selected !== 'continuity'}><Continuity dbPath={dbPath} onLocate={onLocate} onSuggest={(prompt) => {
-            setSuggestion({ prompt }); setShowContinuity(false); onShowGenerator(true)
+            setSuggestion({ prompt }); onSelectTask('generate')
           }} /></div>
-          <div className="task-form" hidden={showGenerator || showContinuity}>
+          <div className="task-form" hidden={selected === 'generate' || selected === 'continuity'}>
             {kind === 'arrange' && <ArrangeFormatPicker value={format} onChange={setFormat} disabled={locked} />}
             {(kind === 'render' || kind === 'video_add_episode') && <label className="field"><span>{t('草稿', 'Draft')}</span>
               <select value={draftId} disabled={locked} onChange={(event) => setDraftId(event.target.value)}>

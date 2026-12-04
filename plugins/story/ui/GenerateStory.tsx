@@ -16,6 +16,7 @@ import { TaskProgress } from './TaskProgress'
 type LegacyChange = Omit<Change, 'key' | 'type'> & { key?: string; type?: string; table: string }
 export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbPath: string; jobId: string; onJob: (id: string) => void; nodes?: GraphNode[]; suggestion?: { prompt: string } }) {
   const t = useStoryLocale()
+  const [mode, setMode] = useState<'auto' | 'reply'>('auto')
   const [prompt, setPrompt] = useState('')
   const [memory, setMemory] = useState<MemoryOptions>({})
   const [references, setReferences] = useState<SummaryReference[]>([])
@@ -28,18 +29,18 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
   const [excluded, setExcluded] = useState<string[]>([])
   const [edits, setEdits] = useState<PreviewEdits>({})
   const previewHead = useRef<HTMLElement>(null)
-  const { job, error: pollError, retry } = useStoryJob<{ changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[] }>(jobId)
+  const { job, error: pollError, retry } = useStoryJob<{ changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[]; reply?: string }>(jobId)
   const active = Boolean(jobId) && isStoryJobActive(job)
-  const changes = job?.state === 'succeeded' ? job.result?.changes.map((change, index): Change => ({
+  const changes = job?.state === 'succeeded' ? job.result?.changes?.map((change, index): Change => ({
     ...change, key: change.key ?? `legacy:${index}`, type: change.type ?? NODE_BY_TABLE[change.table] ?? change.table,
   })) : undefined
   const memoryArgs = { prompt: prompt.trim(), references: references.map(({ type, id }) => ({ type, id })) }
-  const input = JSON.stringify({ memoryArgs, memory, skills })
+  const input = JSON.stringify({ memoryArgs, memory, skills, mode })
   const stale = Boolean(submittedInput && submittedInput !== input)
   const hasPreview = Boolean(changes?.length)
   const selected = changes?.filter(({ key }) => !excluded.includes(key)).map(({ key }) => key) ?? []
 
-  useEffect(() => { if (suggestion) { setPrompt(suggestion.prompt); setReferences([]) } }, [suggestion])
+  useEffect(() => { if (suggestion) { setPrompt(suggestion.prompt); setReferences([]); setMode('auto') } }, [suggestion])
   useEffect(() => { setEdits({}); setExcluded([]); setApplied(undefined) }, [jobId])
   useEffect(() => {
     if (!hasPreview) return
@@ -54,7 +55,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
     setError('')
     try {
       const { job: started } = await call<{ job: { id: string } }>('story.jobs.start', {
-        kind: 'story_generate', path: dbPath, args: { ...memoryArgs, memory }, skillPaths: skills,
+        kind: 'story_generate', path: dbPath, args: { ...memoryArgs, memory, mode }, skillPaths: skills,
       }, 30_000)
       setApplied(undefined)
       setSubmittedInput(input)
@@ -77,19 +78,26 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(false) }
   }
-  return <section className="task-form generate-story" aria-label={t('提示词生成', 'Generate from Prompt')}>
+  return <section className="task-form generate-story" aria-label={t('创作提示与回答', 'Writing Prompts and Replies')}>
     <SummaryInput label={t('创作提示', 'Writing prompt')} value={prompt} nodes={nodes} disabled={busy || active}
-      placeholder={t('例如：续写两拍，让主角发现证词。键入 / 引用故事节点', 'For example, write two more beats where the protagonist discovers the testimony. Type / to reference a story record.')}
+      placeholder={t('例如：续写两拍，让主角发现证词。键入 / 引用故事节点或批注', 'For example, write two more beats where the protagonist discovers the testimony. Type / to reference a story record or annotation.')}
       onChange={(value, selected) => { setPrompt(value); setReferences(selected) }} />
     {prompt.length > 12000 && <p className="error-text" role="alert">{t('创作提示最多 12,000 字符。', 'The prompt can contain up to 12,000 characters.')}</p>}
     <StoryMemory dbPath={dbPath} nodes={nodes} args={memoryArgs} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
+    <label className="field"><span>{t('输出方式', 'Response mode')}</span>
+      <select value={mode} disabled={busy || active} onChange={(event) => setMode(event.target.value === 'reply' ? 'reply' : 'auto')}>
+        <option value="auto">{t('自动', 'Automatic')}</option>
+        <option value="reply">{t('仅回答', 'Reply Only')}</option>
+      </select>
+    </label>
     <SkillPicker value={skills} onChange={setSkills} disabled={busy || active} />
     <div className="task-actions">
-      <button className="primary" disabled={(!prompt.trim() && !skills.length) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{t('生成变更预览', 'Preview Changes')}</button>
+      <button className="primary" disabled={(!prompt.trim() && !skills.length) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
       {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消生成', 'Cancel Generation')}</button>}
     </div>
     <TaskProgress id={jobId} job={job} />
-    {job?.state === 'succeeded' && !changes?.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
+    {job?.state === 'succeeded' && job.result?.reply && <article className="generate-reply" aria-label={t('助手回答', 'Assistant reply')}>{job.result.reply}</article>}
+    {job?.state === 'succeeded' && !job.result?.reply && !changes?.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
     {job?.state === 'failed' && <p role="alert">{job.error?.message || t('生成失败', 'Generation failed')}</p>}
     {pollError && <p role="alert">{pollError} <button onClick={retry}>{t('重试查询', 'Retry')}</button></p>}
     {error && <p className="error-text" role="alert">{error}</p>}

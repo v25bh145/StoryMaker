@@ -1,5 +1,6 @@
 import { useMemo, useState, type MouseEvent } from 'react'
 import { GRAPH_FIELDS, nodeLabel } from '../copy'
+import { AnnotationToggle, NodeAnnotations, useAnnotations } from '../Annotations'
 import type { GraphNode } from './model'
 
 export interface NodeTarget { type: string; id: number }
@@ -7,7 +8,7 @@ export interface ListMenu extends NodeTarget { x: number; y: number }
 
 export function menuAt(event: MouseEvent, target: NodeTarget): ListMenu {
   event.preventDefault()
-  return { ...target, x: Math.min(event.clientX, window.innerWidth - 170), y: Math.min(event.clientY, window.innerHeight - 188) }
+  return { type: target.type, id: target.id, x: Math.min(event.clientX, window.innerWidth - 170), y: Math.min(event.clientY, window.innerHeight - 188) }
 }
 
 export function RecordMenu({ menu, onClose, onOpen, onLocate, onCreate, onDelete }: {
@@ -18,9 +19,11 @@ export function RecordMenu({ menu, onClose, onOpen, onLocate, onCreate, onDelete
   onCreate?: () => void
   onDelete: (target: NodeTarget) => void
 }) {
+  const annotations = useAnnotations()
   return <div className="list-menu" style={{ left: menu.x, top: menu.y }} onClick={onClose}>
     <button onClick={() => onOpen(menu)}>打开详情</button>
     <button onClick={() => onLocate(menu)}>在全图中查看</button>
+    {annotations && <button onClick={() => annotations.add(menu)}>新增批注</button>}
     {onCreate && <button onClick={onCreate}>新增下级</button>}
     <button onClick={() => void navigator.clipboard.writeText(String(menu.id)).catch(() => undefined)}>复制 ID</button>
     <button className="danger" onClick={() => onDelete(menu)}>删除节点…</button>
@@ -35,6 +38,7 @@ export function RecordsPage({ type, nodes, onOpen, onLocate, onCreate, onDelete 
   onCreate: () => void
   onDelete: (target: NodeTarget) => void
 }) {
+  const [notesShown, setNotesShown] = useState(false)
   const [query, setQuery] = useState('')
   const [menu, setMenu] = useState<ListMenu | null>(null)
   const [page, setPage] = useState(0)
@@ -43,20 +47,22 @@ export function RecordsPage({ type, nodes, onOpen, onLocate, onCreate, onDelete 
   const columns = [...new Set(all.flatMap((node) => Object.keys(node.attrs ?? {})))].filter((key) => key in GRAPH_FIELDS)
   const size = 100
   const currentPage = Math.min(page, Math.max(0, Math.ceil(rows.length / size) - 1))
+  const pageRows = rows.slice(currentPage * size, (currentPage + 1) * size)
   return <div className="list-page" onClick={() => { if (menu) setMenu(null) }} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
     <header className="page-head">
       <h2>{nodeLabel(type)} <small>{rows.length}</small></h2>
       <div className="list-tools">
         <input aria-label="搜索标题" placeholder="搜索标题" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0) }} />
+        <AnnotationToggle targets={pageRows.map((node) => ({ type, id: Number(node.id.split(':')[1]) }))} shown={notesShown} onChange={setNotesShown} />
         <button onClick={onCreate}>新增{nodeLabel(type)}</button>
       </div>
     </header>
     <div className="table-wrap"><table className="story-table">
       <thead><tr><th>标题</th><th>ID</th>{columns.map((key) => <th key={key}>{GRAPH_FIELDS[key]}</th>)}</tr></thead>
-      <tbody>{rows.slice(currentPage * size, (currentPage + 1) * size).map((node) => {
+      <tbody>{pageRows.map((node) => {
         const target = { type, id: Number(node.id.split(':')[1]) }
         return <tr key={node.id} onContextMenu={(event) => setMenu(menuAt(event, target))} onClick={() => onOpen(target)}>
-          <td><button className="record-title">{node.label}</button></td>
+          <td><button className="record-title">{node.label}</button>{notesShown && <NodeAnnotations target={target} />}</td>
           <td className="num">{target.id}</td>
           {columns.map((key) => <td key={key}>{String(node.attrs?.[key] ?? '—')}</td>)}
         </tr>

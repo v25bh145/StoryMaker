@@ -106,7 +106,7 @@
     },
     {
       "id": "story.generate",
-      "title": "由提示词生成",
+      "title": "创作助手",
       "target": "focused-ui",
       "when": "focus.type == 'story-graph'"
     }

@@ -1,3 +1,5 @@
+import { AnnotationToggle, NodeAnnotations, useAnnotations } from '../Annotations'
+import { menuAt, type ListMenu } from './Records'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { call, messageOf, sdk } from '../api'
 import { nodeLabel } from '../copy'
@@ -34,6 +36,9 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
   onShotsSaved: (spans: Record<number, Span>) => void
   historyTarget?: { episode: number }
 }) {
+  const annotations = useAnnotations()
+  const [notesShown, setNotesShown] = useState(false)
+  const [noteMenu, setNoteMenu] = useState<ListMenu>()
   const [episode, setEpisode] = useState<number>()
   const [preferredDraft, setPreferredDraft] = useState<number>()
   const [zoom, setZoom] = useState(46)
@@ -340,9 +345,20 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
     setDragGhost(previewSpans(clips, linkedSpans(clips, clip, editing.span)))
   }
 
-  return <section className="tracks-page">
+  const annotatedNodes = useMemo(() => {
+    const nodes = new Map<string, { type: string; id: number; label: string }>()
+    const add = (type: string, id: number, label: string) => nodes.set(`${type}:${id}`, { type, id, label })
+    for (const clip of clips) add(clip.type, clip.id, clip.label)
+    for (const row of untimedScenes) add('scene', Number(row.id), String(row.slugline || `场景 ${row.ordinal}`))
+    return [...nodes.values()]
+  }, [clips, untimedScenes])
+
+  return <section className="tracks-page" onClick={() => setNoteMenu(undefined)} onKeyDown={(event) => {
+    if (event.key === 'Escape') setNoteMenu(undefined)
+  }}>
     <header className="page-head tracks-head">
       <h2>轨道</h2><div className="list-tools">
+        <AnnotationToggle targets={annotatedNodes} shown={notesShown} onChange={setNotesShown} />
         <select aria-label="轨道草稿" value={draftId ?? ''} disabled={busy || !drafts.length}
           onChange={(event) => void changeSelection(Number(event.target.value))}>
           {!drafts.length && <option value="">暂无草稿</option>}
@@ -405,6 +421,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
                   title={`${clip.label} · ${clock(shown.start)}–${clock(shown.end)}`}
                   data-changed={key in draft || !sameSpan(shown, originalByKey.get(key))} data-id={nodeKey(clip)}
                   style={{ left: shown.start * scale, width: Math.max(11, (shown.end - shown.start) * scale) }}
+                  onContextMenu={(event) => setNoteMenu(menuAt(event, clip))}
                   onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void openClip(clip) } }}
                   onPointerDown={(event) => {
                     if (event.button !== 0) return
@@ -428,6 +445,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
       <h3>{episodeId == null ? '暂无章节' : !chapterScenes.length ? '本章暂无场景' : timedScenes.length === 0 ? '本章场景暂无镜头' : '暂无镜头的场景'}</h3>
       <p>{episodeId == null ? '新建草稿和章节后即可添加场景。' : '添加镜头后，这些场景会出现在时间轨上。'}</p>
       {untimedScenes.length > 0 && <div className="track-scenes">{untimedScenes.map((row) => <button key={String(row.id)}
+        onContextMenu={(event) => setNoteMenu(menuAt(event, { type: 'scene', id: Number(row.id) }))}
         aria-pressed={inspector?.type === 'scene' && inspector.id === Number(row.id)}
         onClick={() => void (async () => {
           if (!await canChangeInspector()) return
@@ -439,7 +457,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
     {!inspector && timedScenes.length > 0 && <section className="track-scene-index" aria-label="本章场景">
       <h3>本章场景 <small>{timedScenes.length}</small></h3>
       <ul>{[...timedScenes].sort((left, right) => left.start - right.start).map((clip) => <li key={clip.id}>
-        <button type="button" onClick={() => {
+        <button type="button" onContextMenu={(event) => setNoteMenu(menuAt(event, clip))} onClick={() => {
           void openClip(clip)
           if (scroll.current) scroll.current.scrollLeft = Math.max(0, clip.start * scale - 35)
         }}>
@@ -447,6 +465,11 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
         </button>
       </li>)}</ul>
     </section>}
+    {notesShown && <div className="track-annotations">{annotatedNodes.filter((target) => annotations?.forNode(target).length).map((target) =>
+      <section key={`${target.type}:${target.id}`}><strong>{target.label}</strong><NodeAnnotations target={target} /></section>)}</div>}
+    {noteMenu && annotations && <div className="list-menu" style={{ left: noteMenu.x, top: noteMenu.y }}>
+      <button onClick={() => annotations.add(noteMenu)}>新增批注</button>
+    </div>}
     {inspector && <div className="track-inspector">
       <article className="track-selection" aria-label="内嵌节点详情">
         {selectedClip && !inspector.draft && <div className="track-range">

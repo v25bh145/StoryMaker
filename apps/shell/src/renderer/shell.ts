@@ -440,6 +440,20 @@ export class ShellRuntime {
       const { id, label } = payload as { id: string; label: string }
       this.#recordHistory({ kind: 'story', id, label })
     })
+    hub.handle('main', 'history.discardStory', (payload, { from }) => {
+      if (from !== 'plugin:story') throw busError('E_INVALID', '故事库历史只能由故事插件管理')
+      const ids = new Set((payload as { ids: string[] }).ids)
+      this.#historyQueue = this.#historyQueue.then(() => {
+        const keep = (entry: HistoryEntry) => {
+          if (entry.kind !== 'story' || !ids.has(entry.id)) return true
+          this.#dropHistory(entry)
+          return false
+        }
+        this.#undoStack = this.#undoStack.filter(keep)
+        this.#redoStack = this.#redoStack.filter(keep)
+      })
+      return this.#historyQueue
+    })
     hub.handle('main', 'history.read', (payload, { from }) => {
       const { scope } = payload as { scope: string }
       return this.#windowHistory.get(JSON.stringify([from.slice(4), scope])) ?? null

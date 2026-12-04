@@ -30,7 +30,7 @@ const KIND_LABEL: Record<string, string> = {
   template: '模板',
   fake: '假作业',
   story_seed: '生成开场方案',
-  story_generate: '生成故事变更',
+  story_generate: '创作助手',
   beat_summary: '从摘要整理拍',
   continuity: '连续性校验',
 }

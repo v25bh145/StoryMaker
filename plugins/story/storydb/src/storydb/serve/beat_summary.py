@@ -311,6 +311,8 @@ def explicit_references(db: StoryDB, references, text: str = "") -> list[dict]:
 
 
 def _context(db: StoryDB, args: dict) -> dict:
+    from . import author_notes
+
     context = {}
     fields = {}
     story_memory = memory.build(db, args)
@@ -339,7 +341,8 @@ def _context(db: StoryDB, args: dict) -> dict:
             raise read.InvalidError("修改前的拍字段必须为对象")
         if any(name not in beat or beat[name] != value for name, value in before_fields.items()):
             raise records.StaleError("拍已被其他窗口修改，请重新加载后再分析")
-    explicit = [projected for item in explicit_references(db, args.get("references"), args["summary"])
+    node_refs, note_refs = author_notes.split_references(args.get("references"))
+    explicit = [projected for item in explicit_references(db, node_refs, args["summary"])
                 if (projected := memory.context_row(item["type"], item, story_memory, args, display_label=True))]
     current = memory.context_row("beat", beat, story_memory, args) if beat else None
     related = {}
@@ -356,6 +359,7 @@ def _context(db: StoryDB, args: dict) -> dict:
         "关联": related,
         "本次故事记忆": story_memory,
         "显式引用": explicit, "节点目录": context, "字段": fields,
+        "引用的作者批注": author_notes.references(db, note_refs, story_memory, args),
         "关联清单": {table: data.table_meta(db, table)["columns"] for table in RELATED_TABLES},
     }
 

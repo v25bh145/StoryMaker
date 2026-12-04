@@ -7,7 +7,8 @@
   "description": "Electron in-app window framework with pluginable windows, menus and a message bus",
   "scripts": {
     "start": "node scripts/start.mjs",
-    "build": "pnpm run build:main && pnpm run build:renderer && pnpm run build:plugins",
+    "build": "npm run build:story-runtime && npm run build:main && npm run build:renderer && npm run build:plugins",
+    "build:story-runtime": "node scripts/refresh-story-runtime.mjs",
     "build:main": "node scripts/build-main.mjs",
     "build:renderer": "vite build --config apps/shell/vite.config.ts",
     "build:plugins": "node scripts/build-plugins.mjs",

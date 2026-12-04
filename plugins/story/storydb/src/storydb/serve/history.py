@@ -67,13 +67,21 @@ def _connect(path, *, write=False):
                                    uri=True, isolation_level=None, timeout=2))
 
 
-def _revision(connection):
-    digest = hashlib.sha256()
+def _revisions(connection):
+    from . import author_notes
+
+    full = hashlib.sha256()
+    story = hashlib.sha256()
     for pragma in ("user_version", "application_id"):
-        digest.update(str(connection.execute(f"PRAGMA {pragma}").fetchone()[0]).encode() + b"\n")
+        encoded = str(connection.execute(f"PRAGMA {pragma}").fetchone()[0]).encode() + b"\n"
+        full.update(encoded)
+        story.update(encoded)
     for line in connection.iterdump():
-        digest.update(line.encode() + b"\n")
-    return digest.hexdigest()
+        encoded = line.encode() + b"\n"
+        full.update(encoded)
+        if line != 'DELETE FROM "sqlite_sequence";' and not author_notes.is_annotation_dump_line(line):
+            story.update(encoded)
+    return {"full": full.hexdigest(), "story": story.hexdigest(), "purge": author_notes.purge_token(connection)}
 
 
 def _backup(source, target):
@@ -91,7 +99,7 @@ def _save_snapshot(source, target):
     try:
         with closing(sqlite3.connect(scratch)) as dst:
             _backup(source, dst)
-            revision = _revision(dst)
+            revision = _revisions(dst)
         scratch.replace(target)
         return revision
     finally:
@@ -103,7 +111,7 @@ def _read_revision(path):
         return None
     with _connect(path) as connection:
         connection.execute("BEGIN")
-        return _revision(connection)
+        return _revisions(connection)
 
 
 def _publish_file(snapshot, path):
@@ -155,6 +163,27 @@ class History:
         if folder.is_dir():
             shutil.rmtree(folder)
 
+    def purged_entries(self, path):
+        if not self.root.exists():
+            return []
+        from . import author_notes
+
+        with _connect(path) as connection:
+            purge = author_notes.purge_token(connection)
+        if not purge:
+            return []
+        discarded = []
+        for entry in self.root.glob("*/*/entry.json"):
+            try:
+                record = json.loads(entry.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            before, after = record.get("before"), record.get("after")
+            if (record["path"] == str(path) and isinstance(before, dict) and isinstance(after, dict)
+                    and after["purge"] != purge and before["story"] == after["story"]):
+                discarded.append(entry.parent.name)
+        return discarded
+
     def apply(self, session, entry, direction, *, jobs, connections):
         if direction not in ("undo", "redo"):
             raise HistoryError("历史操作无效")
@@ -177,6 +206,8 @@ class History:
 
     @staticmethod
     def _apply(path, record, source, target, folder):
+        from . import author_notes
+
         if not path.exists():
             if record[source] is not None:
                 raise HistoryError("故事库已被移走，无法恢复这一步")
@@ -187,7 +218,19 @@ class History:
             # A second connection cannot write and race with the restore.
             dst.execute("PRAGMA locking_mode = EXCLUSIVE")
             dst.execute("BEGIN EXCLUSIVE")
-            if _revision(dst) != record[source]:
+            revisions = _revisions(dst)
+            expected = record[source]
+            # A permanent purge stays in effect when replaying an older story snapshot.
+            purge = revisions["purge"]
+            purged = bool(purge and isinstance(expected, dict) and purge != expected["purge"])
+            if purged:
+                other = record[target]
+                if isinstance(other, dict) and expected["story"] == other["story"]:
+                    raise HistoryError("批注已全部删除，此操作无法恢复")
+                matches = revisions["story"] == expected["story"]
+            else:
+                matches = revisions["full"] == (expected["full"] if isinstance(expected, dict) else expected)
+            if not matches:
                 raise HistoryError("故事库已被其他程序修改，无法恢复这一步")
             dst.execute("COMMIT")
             # Capture the redo image only when its original state is about to be replaced.
@@ -195,7 +238,16 @@ class History:
                 _save_snapshot(dst, folder / "after.db")
             if record[target] is not None:
                 with _connect(folder / f"{target}.db") as src:
-                    _backup(src, dst)
+                    if purged:
+                        with tempfile.TemporaryDirectory(dir=folder) as scratch, closing(
+                            sqlite3.connect(Path(scratch) / "restored.db"),
+                        ) as cleaned:
+                            _backup(src, cleaned)
+                            with cleaned:
+                                author_notes.discard_snapshot_notes(cleaned, author_notes.purge_state(dst))
+                            _backup(cleaned, dst)
+                    else:
+                        _backup(src, dst)
                 return
             if dst.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
                 raise HistoryError("故事库正在使用，无法撤销建库操作")
