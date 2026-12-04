@@ -71,6 +71,7 @@ describe('resolvePython', () => {
     })
     expect(result.source).toBe('bundled')
     expect(result.command).toBe(BUNDLED)
+    expect(result.args).toEqual(['-B'])
     expect(result.tried).toEqual(['/nope/python', BUNDLED])
   })
 
@@ -103,7 +104,7 @@ describe('resolvePython', () => {
   it('Windows 内置 Python 使用 UTF-8 管道输出', () => {
     const bundled = path.join(RESOURCES, 'python', 'bin', 'python.exe')
     const { options } = world({ platform: 'win32', existsSync: (target: string) => target === bundled })
-    expect(resolvePython(options)).toMatchObject({ command: bundled, args: ['-X', 'utf8'] })
+    expect(resolvePython(options)).toMatchObject({ command: bundled, args: ['-B', '-X', 'utf8'] })
   })
 
   it('两处都没有 → E_STORY_PYTHON_NOT_FOUND，并带上提示与尝试过的路径', () => {

@@ -122,8 +122,8 @@ function resolvePython(options = {}) {
       candidates.push({
         source: 'bundled',
         command: path.join(root, directory, 'bin', exe),
-        // Windows 的重定向管道默认使用系统代码页，宿主按 UTF-8 读取。
-        args: platform === 'win32' ? ['-X', 'utf8'] : [],
+        // 保持已签名的运行时资源只读；Windows 的管道还需要明确使用 UTF-8。
+        args: platform === 'win32' ? ['-B', '-X', 'utf8'] : ['-B'],
       })
     }
   }

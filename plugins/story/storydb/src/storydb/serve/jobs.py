@@ -368,8 +368,9 @@ class JobManager:
         env["PYTHONUNBUFFERED"] = "1"
         source = str(Path(__file__).resolve().parents[2])
         env["PYTHONPATH"] = source + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        python_flags = ["-B"] if sys.dont_write_bytecode else []
         proc = subprocess.Popen(
-            [self.python, "-m", self.worker_module, "--job-file", str(record)],
+            [self.python, *python_flags, "-m", self.worker_module, "--job-file", str(record)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=log,
