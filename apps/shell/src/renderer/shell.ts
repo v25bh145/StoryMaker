@@ -404,6 +404,7 @@ export class ShellRuntime {
       this.rebuildMenu()
       this.store.setState({ phase: 'ready' })
       this.scheduleSave()
+      if (this.#commandMap.has('tutorial.firstRun')) void this.dispatchCommand('tutorial.firstRun')
     } catch (error) {
       this.store.setState({ phase: 'error', error: messageOf(error) })
     }

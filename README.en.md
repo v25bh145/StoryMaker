@@ -20,6 +20,8 @@ It's for people who build a story piece by piece. If you want a model to produce
 
 ## How it works
 
+StoryMaker opens the user guide on first launch. Follow three lessons to create a library, explore the graph, and try Writing Assistant. Open **Help → User Guide** anytime to pick up where you left off or search for a topic like “API key”, “import”, or “export”.
+
 A story is a local SQLite library. Inside are records that point at each other: characters, beats, relationships, facts, who knows what, setups, timelines, scenes, shots.
 
 A beat (拍) is the unit where the situation changes: someone wants something, meets an obstacle, and the scene ends somewhere different.

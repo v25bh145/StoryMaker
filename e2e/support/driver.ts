@@ -83,6 +83,7 @@ function launchEnv(userDataDir: string, extra: Record<string, string> = {}): Rec
 }
 
 export interface LaunchOptions {
+  firstRunTutorial?: boolean
   /** 不传就自己建一个临时目录，`dispose()` 时删掉。 */
   userDataDir?: string
   env?: Record<string, string>
@@ -178,6 +179,12 @@ export class StoryMakerApp {
     const userDataDir = options.userDataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-e2e-user-'))
     const instance = new StoryMakerApp(userDataDir)
     instance.#ownsUserData = owned
+    if (!options.firstRunTutorial) {
+      const pluginDir = path.join(userDataDir, 'plugin-data')
+      const tutorialState = path.join(pluginDir, 'tutorial.json')
+      fs.mkdirSync(pluginDir, { recursive: true })
+      if (!fs.existsSync(tutorialState)) fs.writeFileSync(tutorialState, JSON.stringify({ firstRunShown: true }))
+    }
     options.prepare?.(userDataDir)
     await instance.#start(options)
     return instance
