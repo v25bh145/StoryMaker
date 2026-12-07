@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { bridge, type AppLocale } from '@storymaker/plugin-sdk'
+import { bridge, USER_INTERACTION_TIMEOUT_MS, type AppLocale } from '@storymaker/plugin-sdk'
 import { taskActivity, taskKind, taskState } from '../../../packages/plugin-sdk/src/task-labels'
 
 const sdk = bridge()
 const PAGE_SIZE = 20
 
 type JobState = 'queued' | 'running' | 'paused' | 'pausing' | 'cancel_requested' | 'succeeded' | 'failed' | 'cancelled'
+type JobAction = 'pause' | 'resume' | 'cancel'
 
 interface Job {
   id: string
@@ -13,6 +14,7 @@ interface Job {
   dbPath?: string
   state: JobState
   cancelRequested?: boolean
+  seq?: number
   phase?: string
   activity?: string
   progress?: { percent?: number; done?: number; total?: number; note?: string } | null
@@ -78,9 +80,18 @@ function progressOf(job: Job): number | null {
   return Number.isFinite(value) ? Math.round(Math.min(100, Math.max(0, value))) : null
 }
 
-function stateOf(job: Job): JobState {
+function stateOf(job: Job, pending?: JobAction): JobState {
+  if (pending === 'cancel') return 'cancel_requested'
+  if (pending === 'pause') return 'pausing'
+  if (pending === 'resume') return 'queued'
   return job.cancelRequested && ['queued', 'running', 'pausing', 'paused'].includes(job.state) ? 'cancel_requested' : job.state
 }
+
+const jobKey = ({ provider, id }: Pick<Job, 'provider' | 'id'>) => `${provider}:${id}`
+const newestJob = (previous: Job | undefined, next: Job) =>
+  previous && (previous.seq ?? -1) > (next.seq ?? -1) ? previous : next
+const messageOf = (cause: unknown) => cause && typeof cause === 'object' && 'message' in cause
+  ? String(cause.message) : String(cause)
 
 function errorText(error: NonNullable<Job['error']>): string {
   if (typeof error === 'string') return error
@@ -110,7 +121,7 @@ function TasksApp(): React.ReactElement {
   const [detail, setDetail] = useState<Job | null>(null)
   const [logs, setLogs] = useState<LogsResult | null>(null)
   const [logsFailed, setLogsFailed] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<Record<string, JobAction>>({})
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const noticeTimer = useRef<number | undefined>(undefined)
@@ -141,7 +152,10 @@ function TasksApp(): React.ReactElement {
         state: state || undefined,
       })
       if (seq !== loadSeq.current) return
-      setJobs(result.jobs)
+      setJobs((previous) => {
+        const byKey = new Map(previous.map((job) => [jobKey(job), job]))
+        return result.jobs.map((job) => newestJob(byKey.get(jobKey(job)), job))
+      })
       setTotal(result.total)
       setProviders(result.providers)
       setError(null)
@@ -154,7 +168,7 @@ function TasksApp(): React.ReactElement {
     const seq = ++detailSeq.current
     await Promise.all([
       sdk.request<DetailResult>('plugin:tasks', 'tasks.detail', { provider, id }).then(({ job }) => {
-        if (seq === detailSeq.current) setDetail(job)
+        if (seq === detailSeq.current) setDetail((previous) => newestJob(previous ?? undefined, job))
       }).catch((cause) => {
         if (seq === detailSeq.current) flash(`读取详情失败：${cause instanceof Error ? cause.message : String(cause)}`)
       }),
@@ -171,6 +185,7 @@ function TasksApp(): React.ReactElement {
   const select = useCallback((target: Pick<Job, 'provider' | 'id'>) => {
     detailSeq.current += 1
     setSelected({ provider: target.provider, id: target.id })
+    sdk.saveState({ provider: target.provider, id: target.id })
     setDetail(null)
     setLogs(null)
     setLogsFailed(false)
@@ -187,17 +202,48 @@ function TasksApp(): React.ReactElement {
     return () => { active = false; unsubscribe() }
   }, [select])
 
-  const current = jobs.find((job) => selected?.id === job.id && selected.provider === job.provider) ?? detail
-  const currentState = current?.state
+  const listed = jobs.find((job) => selected?.id === job.id && selected.provider === job.provider)
+  const current = listed ? newestJob(detail ?? undefined, listed) : detail
+  const pendingAction = current ? pending[jobKey(current)] : undefined
+  const currentState = current && stateOf(current, pendingAction)
   const selectedError = current?.error || detail?.error
   const usage = usageOf(current) ?? usageOf(detail)
+
+  const applyJob = useCallback((job: Job) => {
+    setJobs((previous) => previous.map((item) => jobKey(item) === jobKey(job)
+      ? newestJob(item, { ...item, ...job }) : item))
+    setDetail((previous) => previous && jobKey(previous) === jobKey(job)
+      ? newestJob(previous, { ...previous, ...job }) : previous)
+  }, [])
+
+  // A stop request can finish between the regular list and log refreshes.
   useEffect(() => {
-    if (!selected) return
+    if (!selected || pendingAction || (currentState !== 'pausing' && currentState !== 'cancel_requested')) return
+    let active = true
+    let timer = 0
+    const check = async () => {
+      try {
+        const { job } = await sdk.request<DetailResult>('plugin:tasks', 'tasks.detail', selected)
+        if (active) {
+          applyJob(job)
+          if (stateOf(job) !== currentState) return
+        }
+      } catch {
+        // The regular refresh will report provider errors.
+      }
+      if (active) timer = window.setTimeout(() => void check(), 180)
+    }
+    void check()
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [selected, pendingAction, currentState, applyJob])
+
+  useEffect(() => {
+    if (!selected || pendingAction || currentState === 'pausing' || currentState === 'cancel_requested') return
     void loadDetail(selected.provider, selected.id)
-    if (!currentState || !['queued', 'running', 'pausing', 'cancel_requested'].includes(currentState)) return
+    if (currentState !== 'queued' && currentState !== 'running') return
     const timer = window.setInterval(() => void loadDetail(selected.provider, selected.id), 3000)
     return () => window.clearInterval(timer)
-  }, [selected, currentState, loadDetail])
+  }, [selected, currentState, pendingAction, loadDetail])
 
   useEffect(() => {
     void sdk.request('plugin:tasks', 'tasks.seen').catch(() => undefined)
@@ -225,38 +271,31 @@ function TasksApp(): React.ReactElement {
 
   const openConcurrency = () => void sdk.request('main', 'settings.open', { section: 'story-settings' }).catch((cause) => flash(String(cause)))
 
-  const cancel = async (job: Job) => {
-    const choice = await sdk.confirm({
-      title: '取消任务',
-      message: `取消「${taskKind(job.kind || job.id, locale)}」？`,
-      detail: '已经写入的产物会保留；正在运行的任务会在下一个检查点停止。',
-      buttons: ['返回', '取消任务'],
-      cancelId: 0,
-      defaultId: 0,
-    })
-    if (choice !== 1) return
-    setBusy(true)
+  const control = async (job: Job, action: JobAction) => {
+    const key = jobKey(job)
+    const name = { pause: t('暂停任务', 'Pause Task'), resume: t('继续任务', 'Resume Task'), cancel: t('取消任务', 'Cancel Task') }[action]
     try {
-      await sdk.request('plugin:tasks', 'tasks.cancel', { provider: job.provider, id: job.id })
-      flash('已请求取消')
-      await load()
+      if (action === 'cancel') {
+        const kind = taskKind(job.kind || job.id, locale)
+        const choice = await sdk.request<number>('main', 'dialog.confirm', {
+          title: name,
+          message: t(`取消「${kind}」？`, `Cancel “${kind}”?`),
+          detail: t('已经写入的产物会保留。', 'Files already written will be kept.'),
+          buttons: [t('返回', 'Go Back'), name],
+          cancelId: 0,
+          defaultId: 0,
+        }, { timeoutMs: USER_INTERACTION_TIMEOUT_MS })
+        if (choice !== 1) return
+      }
+      setPending((actions) => ({ ...actions, [key]: action }))
+      const result = await sdk.request<{ job?: Job }>('plugin:tasks', `tasks.${action}`,
+        { provider: job.provider, id: job.id }, { timeoutMs: 12_000 })
+      if (result?.job) applyJob({ ...result.job, provider: job.provider })
     } catch (cause) {
-      flash(`取消失败：${cause instanceof Error ? cause.message : String(cause)}`)
+      flash(t(`${name}失败：${messageOf(cause)}`, `${name} failed: ${messageOf(cause)}`))
     } finally {
-      setBusy(false)
-    }
-  }
-
-  const control = async (job: Job, action: 'pause' | 'resume') => {
-    setBusy(true)
-    try {
-      await sdk.request('plugin:tasks', `tasks.${action}`, { provider: job.provider, id: job.id })
-      await load()
-      await loadDetail(job.provider, job.id)
-    } catch (cause) {
-      flash(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(false)
+      setPending(({ [key]: _, ...actions }) => actions)
+      void load()
     }
   }
 
@@ -327,7 +366,7 @@ function TasksApp(): React.ReactElement {
             </div>
           ) : (
             jobs.map((job) => {
-              const rowState = stateOf(job)
+              const rowState = stateOf(job, pending[jobKey(job)])
               const progress = progressOf(job)
               const totalTokens = usageOf(job)?.total_tokens
               const indeterminate = progress === null && rowState === 'running'
@@ -375,22 +414,26 @@ function TasksApp(): React.ReactElement {
                   <h2>{taskKind(current.kind || current.id, locale)}</h2>
                   <p>{current.providerName || current.provider} · {current.id}</p>
                 </div>
-                <span className={`pill ${stateOf(current)}`}>{taskState(stateOf(current), locale)}</span>
+                <span role="status" className={`pill ${currentState}`}>{taskState(currentState!, locale)}</span>
               </div>
               <div className="detail-actions">
                 {current.kind === 'story_generate' && current.state === 'succeeded' && <button onClick={() => void generate(current)}>{t('审阅生成内容', 'Review Generated Changes')}</button>}
-                {current.provider === 'story' && ['queued', 'running'].includes(stateOf(current)) &&
-                  <button disabled={busy} onClick={() => void control(current, 'pause')}>{t('暂停任务', 'Pause Task')}</button>}
-                {current.provider === 'story' && current.state === 'paused' &&
-                  <button disabled={busy} onClick={() => void control(current, 'resume')}>{t('继续任务', 'Resume Task')}</button>}
+                {current.provider === 'story' && ['queued', 'running'].includes(currentState!) &&
+                  <button disabled={Boolean(pendingAction)} onClick={() => void control(current, 'pause')}>{t('暂停任务', 'Pause Task')}</button>}
+                {current.provider === 'story' && currentState === 'paused' &&
+                  <button onClick={() => void control(current, 'resume')}>{t('继续任务', 'Resume Task')}</button>}
                 <button
                   className="danger"
-                  disabled={busy || !['queued', 'running', 'pausing', 'paused'].includes(stateOf(current))}
-                  onClick={() => void cancel(current)}
+                  disabled={Boolean(pendingAction) || !['queued', 'running', 'pausing', 'paused'].includes(currentState!)}
+                  onClick={() => void control(current, 'cancel')}
                 >
                   {t('取消任务', 'Cancel Task')}
                 </button>
               </div>
+              {currentState === 'paused' && <p className="paused-note">{t(
+                '可以关闭应用，下次打开任务管理后点击「继续任务」。',
+                'You can close the app and choose Resume Task in Task Manager next time.',
+              )}</p>}
               <dl className="facts">
                 <dt>{t('库', 'Library')}</dt><dd>{current.dbPath || '—'}</dd>
                 <dt>{t('阶段', 'Current step')}</dt><dd>{taskActivity(current, locale) || '—'}</dd>

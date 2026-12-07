@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import logging
 import sys
@@ -32,7 +33,8 @@ from .history import History, request_history
 logger = logging.getLogger("storydb.serve.jobs")
 
 JOBS_DIR = "jobs"
-CANCEL_GRACE_SECONDS = 1.5
+STOP_GRACE_SECONDS = 0.35
+STOP_TERM_SECONDS = 0.30
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
 ACTIVE_STATES = frozenset({"queued", "running", "pausing"})
 
@@ -210,6 +212,9 @@ class JobManager:
     def cancel_path(self, job_id: str) -> Path:
         return self.dir / f"{job_id}.cancel"
 
+    def _commit_path(self, job_id: str) -> Path:
+        return self.dir / f"{job_id}.commit"
+
     # ---------------------------------------------------------------- 查询
     def get(self, job_id: str) -> Job:
         with self._lock:
@@ -226,7 +231,9 @@ class JobManager:
         with self._lock:
             jobs = list(self._jobs.values())
         if state:
-            jobs = [job for job in jobs if job.state == state]
+            jobs = [job for job in jobs if (
+                "cancel_requested" if not job.terminal and job.cancel_requested else job.state
+            ) == state]
         if q:
             needle = q.lower()
 
@@ -298,8 +305,9 @@ class JobManager:
     def cancel(self, job_id: str) -> Job:
         with self._lock:
             job = self.get(job_id)
-            if job.terminal:
+            if job.terminal or job.cancel_requested:
                 return job
+            stopping = job.state == "pausing"
             job.cancel_requested = True
             self._append(job, {"type": "cancel-requested"})
             self._write_record(job)
@@ -309,8 +317,8 @@ class JobManager:
         if queued:
             self._finalize(job, 0, forced="cancelled")
             return job
-        if proc is not None:
-            threading.Thread(target=self._escalate, args=(job, proc), daemon=True).start()
+        if proc is not None and not stopping:
+            self._stop_worker(job, proc)
         return job
 
     def pause(self, job_id: str, *, auto_resume: bool = False) -> Job:
@@ -324,12 +332,15 @@ class JobManager:
             self._write_record(job)
             if job.state == "pausing":
                 self.cancel_path(job.id).touch()
+                proc = self._procs.get(job.id)
+                if proc is not None and not auto_resume:
+                    self._stop_worker(job, proc)
             return job
 
     def resume(self, job_id: str, *, env_extra: dict[str, str] | None = None) -> Job:
         with self._lock:
             job = self.get(job_id)
-            if job.state != "paused" or self._stopping:
+            if job.state != "paused" or job.cancel_requested or self._stopping:
                 return job
             if env_extra is not None:
                 self._env_extra[job.id] = dict(env_extra)
@@ -409,7 +420,7 @@ class JobManager:
             for job in sorted(self._jobs.values(), key=lambda item: item.created_at):
                 if running >= self.max_workers:
                     return
-                if job.state != "queued":
+                if job.state != "queued" or job.cancel_requested:
                     continue
                 running += 1
                 self._start(job)
@@ -420,6 +431,7 @@ class JobManager:
         job.started_at = job.started_at or _now()
         cleanup_module.sweep_project_dir(job.db_path)
         cleanup_module.sweep_work_dir(_work_dir(job))
+        self._commit_path(job.id).unlink(missing_ok=True)
         record = self.record_path(job.id)
         self._write_record(job)
         self._append(job, {"type": "started"})
@@ -438,6 +450,7 @@ class JobManager:
             bufsize=1,
             env=env,
             cwd=str(self.state_dir),
+            start_new_session=os.name != "nt",
         )
         job.pid = proc.pid
         self._procs[job.id] = proc
@@ -520,6 +533,7 @@ class JobManager:
             if job.terminal:
                 return
             saved = self._saved_result(job)
+            self._commit_path(job.id).unlink(missing_ok=True)
             if job.state == "pausing" and not job.cancel_requested and returncode != 0 and saved is None:
                 job.state = "paused"
                 job.pid = None
@@ -530,10 +544,12 @@ class JobManager:
                 self._write_record(job)
                 self._pump()
                 return
-            if saved is not None and not job.cancel_requested:
+            if saved is not None:
                 job.result = saved
                 job.error = None
+                job.cancel_requested = False
                 returncode = 0
+                forced = None
             if forced == "cancelled" or job.cancel_requested or returncode == 3:
                 job.state = "cancelled"
             elif job.error is not None or returncode != 0:
@@ -582,24 +598,43 @@ class JobManager:
             if self._owners.get(path) == job.id:
                 self._owners.pop(path, None)
 
-    def _escalate(self, job: Job, proc: subprocess.Popen) -> None:
-        """先给 pass 边界机会自己退；不听话就 SIGTERM，再 1.5s 就 SIGKILL。"""
-        for _ in range(int(CANCEL_GRACE_SECONDS / 0.02)):
-            if proc.poll() is not None:
-                return
-            time.sleep(0.02)
-        try:
-            proc.terminate()
-        except ProcessLookupError:  # pragma: no cover
+    def _stop_worker(self, job: Job, proc: subprocess.Popen) -> None:
+        threading.Thread(target=self._escalate, args=(job, proc), daemon=True).start()
+
+    @staticmethod
+    def _signal_worker(proc: subprocess.Popen, *, force: bool = False) -> None:
+        if proc.poll() is not None:
             return
-        for _ in range(int(CANCEL_GRACE_SECONDS / 0.02)):
-            if proc.poll() is not None:
-                return
-            time.sleep(0.02)
         try:
-            proc.kill()
+            if os.name != "nt":
+                os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+            else:
+                try:
+                    stopped = subprocess.run(
+                        ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                        capture_output=True, timeout=1.0, creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
+                    if stopped.returncode != 0:
+                        proc.kill()
+                except (OSError, subprocess.TimeoutExpired):
+                    proc.kill()
         except ProcessLookupError:  # pragma: no cover
             pass
+
+    def _escalate(self, job: Job, proc: subprocess.Popen) -> None:
+        """Allow a checkpoint to settle, then interrupt blocked I/O and child processes."""
+        try:
+            proc.wait(timeout=STOP_GRACE_SECONDS)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        if self._commit_path(job.id).exists():
+            return
+        self._signal_worker(proc)
+        try:
+            proc.wait(timeout=STOP_TERM_SECONDS)
+        except subprocess.TimeoutExpired:
+            self._signal_worker(proc, force=True)
 
     # ---------------------------------------------------------------- 事件
     def _append(self, job: Job, payload: dict[str, Any]) -> dict[str, Any]:
@@ -647,6 +682,7 @@ class JobManager:
         payload = job.as_dict()
         payload["stateDir"] = str(self.state_dir)
         payload["cancelFile"] = str(self.cancel_path(job.id))
+        payload["commitFile"] = str(self._commit_path(job.id))
         payload["resultFile"] = str(self._result_path(job))
         payload["checkpointDir"] = str(self.dir / job.id)
         return payload
@@ -679,14 +715,14 @@ class JobManager:
                         job.seq = max(job.seq, int(event["seq"]))
                 spec = KINDS.get(job.kind)
                 if spec and job.resumable and job.state in ACTIVE_STATES | {"paused"}:
-                    if job.cancel_requested:
-                        self._finalize(job, 3, forced="cancelled")
-                        recovered.append(job)
-                        continue
                     saved = self._saved_result(job)
                     if saved is not None:
                         job.result = saved
                         self._finalize(job, 0)
+                        recovered.append(job)
+                        continue
+                    if job.cancel_requested:
+                        self._finalize(job, 3, forced="cancelled")
                         recovered.append(job)
                         continue
                     job.auto_resume = job.auto_resume or job.state in {"queued", "running"}
@@ -729,26 +765,23 @@ class JobManager:
             for job in self._jobs.values():
                 if job.resumable:
                     self.pause(job.id, auto_resume=True)
-            procs = tuple(self._procs.values())
+            procs = tuple(self._procs.items())
             drainers = tuple(self._drainers)
         # Give active checkpoints time to close the worker before stopping it.
         deadline = time.monotonic() + 1.0
-        for proc in procs:
+        for _, proc in procs:
             while proc.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.02)
-        waiting = [proc for proc in procs if proc.poll() is None]
+        waiting = [proc for job_id, proc in procs if proc.poll() is None and not self._commit_path(job_id).exists()]
         for proc in waiting:
-            try:
-                proc.terminate()
-            except ProcessLookupError:
-                pass
+            self._signal_worker(proc)
         deadline = time.monotonic() + 0.3
         for proc in waiting:
             if proc.poll() is None:
                 try:
                     proc.wait(timeout=max(0, deadline - time.monotonic()))
                 except subprocess.TimeoutExpired:
-                    proc.kill()
+                    self._signal_worker(proc, force=True)
                     proc.wait()
                 except ProcessLookupError:
                     pass

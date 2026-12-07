@@ -43,15 +43,26 @@ def emit(payload: dict[str, Any]) -> None:
 class _Sink:
     """把 observe 事件转成协议行，并在取消文件出现时返回 False。"""
 
-    def __init__(self, cancel_file: Path | None) -> None:
+    def __init__(self, cancel_file: Path | None, commit_file: Path | None, destination: Path) -> None:
         self.cancel_file = cancel_file
+        self.commit_file = commit_file
+        self.destination = destination
 
     def __call__(self, event: dict[str, Any]) -> bool:
+        kind = event["type"]
+        if kind == "commit" and self.commit_file and Path(event["destination"]).resolve() == self.destination:
+            # Publish the fence before checking for a competing stop request.
+            self.commit_file.touch()
+        if kind in {"phase", "call", "commit"} and self.cancel_file and self.cancel_file.exists():
+            if not self.commit_file or kind == "commit" or not self.commit_file.exists():
+                return False
+        if kind == "commit":
+            return True
         try:
             emit(event)
         except BrokenPipeError:
             return False
-        return not (event["type"] in {"phase", "call"} and self.cancel_file is not None and self.cancel_file.exists())
+        return True
 
 
 def run_fake(job: dict[str, Any]) -> None:
@@ -170,13 +181,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     _PROTOCOL = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
     os.dup2(2, 1)
     cancel_file = Path(record["cancelFile"]) if record.get("cancelFile") else None
+    commit_file = Path(record["commitFile"]) if record.get("commitFile") else None
+    destination = record["args"].get("out_db") if record["kind"] == "template" else None
 
     runner = resolve_runner(str(record.get("kind")))
     if runner is None:
         emit({"type": "error", "error": {"code": "E_JOB_KIND", "message": f"未知作业类型 {record.get('kind')}"}})
         return EXIT_FAILED
 
-    observe.set_sink(_Sink(cancel_file))
+    observe.set_sink(_Sink(cancel_file, commit_file, Path(destination or record["dbPath"]).resolve()))
     try:
         instructions = (record.get("args") or {}).get("skill_instructions") or ""
         if not isinstance(instructions, str) or len(instructions) > 110_000:

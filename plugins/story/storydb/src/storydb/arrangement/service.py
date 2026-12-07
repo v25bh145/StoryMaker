@@ -89,6 +89,7 @@ def arrange_db(
         progress=lambda done, _: observe.emit_phase("编排章节", done=done, total=total),
     )
     observe.emit_phase("保存章节编排", done=total - 1, total=total)
+    observe.begin_commit(str(db_path))
     draft_id, episode_count, scene_count, shot_count = _persist(
         snapshot, plan, scene_plans, opts
     )

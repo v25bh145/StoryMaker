@@ -192,6 +192,7 @@ def abstract_template_db(
     observe.emit_phase("提炼故事模板", done=1, total=3)
     prototype, check = _abstract_prototype(runner, _abstract_digest(runner, digest), opts, lexicon)
     observe.emit_phase("保存模板", done=2, total=3)
+    observe.begin_commit(str(target))
     persisted = persist(prototype, None, target, story=False, overwrite=opts.overwrite)
     _ = persisted
     characters = [e for e in prototype.entities if e.kind == "character"]
@@ -373,6 +374,7 @@ def instantiate_template_db(
         )
     observe.emit_phase("校验并保存故事库", done=2, total=3)
     validate_instance(prototype, template_names=template_names)
+    observe.begin_commit(str(target))
     persisted = persist(prototype, None, target, story=False, overwrite=opts.overwrite)
     return InstantiateResult(
         db_path=target,

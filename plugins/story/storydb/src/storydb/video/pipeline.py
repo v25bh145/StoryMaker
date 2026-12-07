@@ -199,6 +199,7 @@ def run_video_pipeline(
             entity_data, beat_spans, scene_spans, draft_title, options
         )
     observe.emit_phase("保存故事库", done=7, total=8)
+    observe.begin_commit(str(db_target))
     counts = _write_stage(
         db_target,
         video_path,

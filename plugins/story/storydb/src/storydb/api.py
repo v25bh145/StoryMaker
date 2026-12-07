@@ -344,6 +344,7 @@ def _build(
     )
     extraction = pipeline.run()
     observe.emit_phase("保存故事库")
+    observe.begin_commit(str(target))
     persisted = persist(
         extraction.prototype,
         book,

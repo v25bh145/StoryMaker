@@ -236,6 +236,7 @@ def run_init_story(job: Mapping[str, Any]) -> dict[str, Any]:
             with create_db(target) as db, db.transaction():
                 db.execute("INSERT INTO T0_1_meta(id,title,kind) VALUES (1,?,?)", (title, kind))
                 db.execute("INSERT INTO T1_1_timeline(name,kind) VALUES ('主线','main')")
+            observe.begin_commit(str(path))
             os.link(target, path)
     except FileExistsError as exc:
         raise StoryDBError("目标数据库文件已经存在") from exc

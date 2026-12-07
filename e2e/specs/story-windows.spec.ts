@@ -181,10 +181,10 @@ test.describe('story provider', () => {
       STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '1',
     } })
     let sm = await launch()
-    const start = async (name: string, steps: number) => (await sm.request<{ job: { id: string } }>(
-      'plugin:story', 'story.jobs.start', { kind: 'fake', path: path.join(userDataDir, `${name}.db`), args: { steps, sleep: 0.1 } },
+    const start = async (name: string, steps: number, sleep = 0.1) => (await sm.request<{ job: { id: string } }>(
+      'plugin:story', 'story.jobs.start', { kind: 'fake', path: path.join(userDataDir, `${name}.db`), args: { steps, sleep } },
     )).job.id
-    const detail = async (id: string) => (await sm.request<{ job: { state: string; attempts: number; autoResume: boolean; result?: { steps: number } } }>(
+    const detail = async (id: string) => (await sm.request<{ job: { state: string; phase: string; attempts: number; autoResume: boolean; result?: { steps: number } } }>(
       'plugin:tasks', 'tasks.detail', { provider: 'story', id },
     )).job
     const openTask = async (id: string) => {
@@ -193,17 +193,20 @@ test.describe('story provider', () => {
       return sm.frame(group.id)
     }
     try {
-      const paused = await start('paused', 100)
       await sm.command('story.settings')
       const [settings] = await sm.windows({ typeId: 'story-settings' })
       const form = sm.frame(settings.id)
       await form.getByLabel('任务并发数').fill('1')
       await form.getByRole('button', { name: '保存', exact: true }).click()
       await expect(form.getByText('已保存。', { exact: false })).toBeVisible()
+      const paused = await start('paused', 1, 6)
+      await expect.poll(async () => (await detail(paused)).phase).toBe('fake')
       const inFlight = await start('in-flight', 45)
       expect((await detail(inFlight)).state).toBe('queued')
       const tasks = await openTask(paused)
       await tasks.getByRole('button', { name: '暂停任务' }).click()
+      await expect(tasks.getByRole('status').filter({ hasText: '已暂停' })).toBeVisible({ timeout: 2_000 })
+      await expect(tasks.getByText('可以关闭应用，下次打开任务管理后点击「继续任务」。')).toBeVisible()
       await expect.poll(async () => (await detail(paused)).state).toBe('paused')
       await expect.poll(async () => (await detail(inFlight)).state).toBe('running')
 
@@ -214,7 +217,7 @@ test.describe('story provider', () => {
       expect(await detail(paused)).toMatchObject({ state: 'paused', autoResume: false, attempts: 1 })
       await expect.poll(() => detail(inFlight), { timeout: 20_000 }).toMatchObject({ state: 'succeeded', attempts: 2, result: { steps: 45 } })
       await (await openTask(paused)).getByRole('button', { name: '继续任务' }).click()
-      await expect.poll(() => detail(paused), { timeout: 20_000 }).toMatchObject({ state: 'succeeded', attempts: 2, result: { steps: 100 } })
+      await expect.poll(() => detail(paused), { timeout: 20_000 }).toMatchObject({ state: 'succeeded', attempts: 2, result: { steps: 1 } })
     } finally {
       await sm.dispose()
       fs.rmSync(userDataDir, { recursive: true, force: true })
@@ -231,6 +234,7 @@ test.describe('story provider', () => {
         STORYMAKER_STORY_SKIP_IMPORT: '1',
         STORYMAKER_TEST_STORY_DB: currentDb,
         STORYMAKER_TEST_STORY_FAKE: '1',
+        STORYMAKER_TEST_CONFIRM: '1',
       },
     })
     try {
@@ -248,7 +252,8 @@ test.describe('story provider', () => {
       await expect(frame.locator('.detail-head h2')).toHaveText('测试任务')
       const started = await sm.request<{ jobs: Array<{ id: string }> }>('plugin:story', 'story.tasks.list', { limit: 1 })
       const jobId = started.jobs[0]!.id
-      await sm.request('plugin:tasks', 'tasks.cancel', { provider: 'story', id: jobId })
+      await frame.getByRole('button', { name: '取消任务', exact: true }).click()
+      await expect(frame.locator('.detail-head .pill')).toHaveText('已取消', { timeout: 2_000 })
       await expect.poll(async () => {
         const payload = await sm.request<{ jobs: Array<{ id: string; state: string }> }>('plugin:tasks', 'tasks.list', { limit: 20 })
         return payload.jobs.find((job) => job.id === jobId)?.state

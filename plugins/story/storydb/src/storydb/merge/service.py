@@ -397,6 +397,7 @@ def _merge_into(
 
     _checkpoint(work)
     target.parent.mkdir(parents=True, exist_ok=True)
+    observe.begin_commit(str(target))
     os.replace(work, target)
 
     elapsed = time.monotonic() - started

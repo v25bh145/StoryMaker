@@ -108,7 +108,13 @@ def emit_warning(code: str, message: str, **context: Any) -> None:
     emit("warning", code=code, message=message, context=dict(context))
 
 
+def begin_commit(destination: str) -> None:
+    """Mark the last cancellable boundary before publishing local output."""
+    emit("commit", destination=destination)
+
+
 __all__ = [
+    "begin_commit",
     "Cancelled",
     "Event",
     "Sink",

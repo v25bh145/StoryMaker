@@ -70,6 +70,7 @@ button:disabled { cursor: default; opacity: .45; }
 .detail-actions { display: flex; gap: 8px; margin: 12px 0; }
 .detail-actions button, .logs-head button { border: 1px solid light-dark(#d8dde8, #3a4763); background: light-dark(#fff, #202835); border-radius: 6px; padding: 4px 10px; }
 .detail-actions .danger { color: light-dark(#b91c1c, #f09999); border-color: light-dark(#f0c6c6, #703030); background: light-dark(#fff7f7, #3c1a1a); }
+.paused-note { margin: 0 0 12px; color: light-dark(#4b5563, #c3c9d2); font-size: 12px; }
 .facts { display: grid; grid-template-columns: 44px 1fr; gap: 4px 8px; margin: 4px 0 12px; font-size: 11px; }
 .facts dt { color: light-dark(#6b7280, #b2bfd0); }
 .facts dd { margin: 0; word-break: break-all; }
