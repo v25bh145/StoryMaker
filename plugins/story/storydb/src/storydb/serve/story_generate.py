@@ -296,17 +296,20 @@ def analyze(job: dict, *, llm=None) -> dict:
         context = memory.build(db, args)
         changes = []
         issues = []
-        baseline = continuity.rule_issues(db)
+        baseline = None
 
         def validate(plan):
+            nonlocal baseline
             observe.emit_phase("校验变更", done=2, total=3)
             snapshot.execute("SAVEPOINT validation")
             try:
                 operations = plan.get("operations", [])
                 if mode == "reply" and (operations or not (plan.get("reply") or "").strip()):
                     raise ValueError("仅回答模式需要提供 reply，并省略 operations 或使用空数组")
+                if operations and baseline is None:
+                    baseline = continuity.rule_issues(db)
                 changes[:] = _execute(db, {"operations": operations})
-                issues[:] = continuity.new_issues(db, baseline)
+                issues[:] = continuity.new_issues(db, baseline) if changes else []
             except (StoryDBError, sqlite3.Error, KeyError, ValueError, TypeError, OverflowError) as exc:
                 raise ValueError(str(exc)) from exc
             finally:

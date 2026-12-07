@@ -29,6 +29,7 @@ export function NewProject() {
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState('novel')
   const [prompt, setPrompt] = useState('')
+  const [openingCount, setOpeningCount] = useState(3)
   const [skills, setSkills] = useState<string[]>([])
   const [output, setOutput] = useState('')
   const [jobId, setJobId] = useState('')
@@ -41,13 +42,14 @@ export function NewProject() {
   const [seedSession, setSeedSession] = useState<SeedSession>()
   useEffect(() => {
     void sdk.whenReady.then(({ state }) => {
-      const saved = state as { mode?: Mode; source?: string; title?: string; kind?: string; prompt?: string; skills?: string[]; output?: string; jobId?: string; requestId?: string; created?: string; seedEdit?: SeedEdit; seedSession?: SeedSession } | null
+      const saved = state as { mode?: Mode; source?: string; title?: string; kind?: string; prompt?: string; openingCount?: number; skills?: string[]; output?: string; jobId?: string; requestId?: string; created?: string; seedEdit?: SeedEdit; seedSession?: SeedSession } | null
       if (saved) {
         setMode(saved.mode ?? 'blank')
         setSource(saved.source ?? '')
         setTitle(saved.title ?? '')
         setKind(saved.kind ?? 'novel')
         setPrompt(saved.prompt ?? '')
+        if (saved.openingCount && saved.openingCount >= 1 && saved.openingCount <= 6) setOpeningCount(saved.openingCount)
         setSkills(saved.skills ?? [])
         setOutput(saved.output ?? '')
         setJobId(saved.jobId ?? '')
@@ -66,8 +68,8 @@ export function NewProject() {
     })
   }, [])
   useEffect(() => {
-    if (restored) sdk.saveState({ mode, source, title, kind, prompt, skills, output, jobId, requestId, created, seedEdit, seedSession })
-  }, [restored, mode, source, title, kind, prompt, skills, output, jobId, requestId, created, seedEdit, seedSession])
+    if (restored) sdk.saveState({ mode, source, title, kind, prompt, openingCount, skills, output, jobId, requestId, created, seedEdit, seedSession })
+  }, [restored, mode, source, title, kind, prompt, openingCount, skills, output, jobId, requestId, created, seedEdit, seedSession])
   const { job, error: pollError, retry } = useStoryJob<{
     openings?: Opening[]; db_path?: string; warnings?: { code: string; message: string }[]
   }>(jobId)
@@ -97,11 +99,11 @@ export function NewProject() {
     setRequestId(requestId)
     setCreated('')
     setSeedEdit(undefined)
-    sdk.saveState({ mode, source, title, kind, prompt, skills, output, jobId: '', requestId, seedSession })
+    sdk.saveState({ mode, source, title, kind, prompt, openingCount, skills, output, jobId: '', requestId, seedSession })
     try {
       const jobKind = { blank: 'init_story', seed: 'story_seed', text: 'build_text', video: 'build_video', template: 'template' }[mode]
       const args = mode === 'blank' ? { title: title.trim(), kind }
-        : mode === 'seed' ? { kind, prompt: prompt.trim() }
+        : mode === 'seed' ? { kind, prompt: prompt.trim(), opening_count: openingCount }
         : mode === 'template' ? { action: 'instantiate', template_db: source, out_db: output, prompt: prompt.trim() }
           : { source, kind, overwrite: false, ...(title.trim() && mode === 'video' ? { draft_title: title.trim() } : {}) }
       const result = await call<{ job: StoryJob<unknown> }>('story.createProject', { kind: jobKind, dbPath: output, args, requestId, skillPaths: mode === 'blank' ? [] : skills }, 30_000)
@@ -147,6 +149,11 @@ export function NewProject() {
         {(mode === 'template' || mode === 'seed') && <>
           <label className="field"><span>{mode === 'seed' ? t('一句话设想', 'Premise in one sentence') : t('创作要求', 'Writing instructions')}</span><textarea rows={4} maxLength={12000} disabled={disabled} placeholder={mode === 'seed' ? t('例如：收废品的少年捡到一封明天才会寄出的信。', 'For example, a boy finds a letter that will only be mailed tomorrow.') : undefined} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
         </>}
+        {mode === 'seed' && <label className="field"><span>{t('开场方案数量', 'Number of openings')}</span>
+          <select value={openingCount} disabled={disabled} onChange={(event) => setOpeningCount(Number(event.target.value))}>
+            {[1, 2, 3, 4, 5, 6].map((count) => <option key={count} value={count}>{count}</option>)}
+          </select>
+        </label>}
         {mode !== 'blank' && <SkillPicker value={skills} onChange={setSkills} disabled={disabled} />}
         <div className="project-file"><button disabled={disabled} onClick={() => void pickOutput()}>{t('保存位置…', 'Save Location…')}</button><span title={output}>{output || t('选择一个新的数据库文件', 'Choose a new library file')}</span></div>
         <div className="row">

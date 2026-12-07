@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -62,6 +63,7 @@ class DeepSeekLLM:
             max_retries if max_retries is not None else self.profile.max_retries
         )
         self.sleep = sleep
+        self._tls_context = ssl.create_default_context()
 
     @classmethod
     def from_config(cls, path: str | Path, **kwargs: Any) -> "DeepSeekLLM":
@@ -206,7 +208,7 @@ class DeepSeekLLM:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=self._tls_context) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             status = int(exc.code)

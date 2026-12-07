@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from ..db import StoryDB, open_db
+from ..fsutil import atomic_write_text
 from ..errors import LLMError, RenderError
 from ..extract.runner import TaskRunner, is_length_error
 from ..serve import observe
@@ -78,6 +79,12 @@ def _ask_episode(
     max_repair_attempts: int,
 ) -> dict[str, Any]:
     expected = [scene.id for scene in episode.scenes]
+    budget_for = getattr(runner.llm, "max_tokens_for", None)
+    budget = budget_for("render.episode") if callable(budget_for) else None
+    target = payload["episode"].get("target_words") or 0
+    shot_count = sum(len(scene.shots) for scene in episode.scenes)
+    if budget and len(expected) > 1 and max(target * 1.6, shot_count * 64) + 1024 > budget:
+        return _render_scene_batches(runner, payload, episode, max_repair_attempts=max_repair_attempts)
     last_error: str | None = None
     attempts = max(0, max_repair_attempts) + 1
     for _ in range(attempts):
@@ -294,6 +301,11 @@ def _previous_tail(draft_dir: Path, episode: EpisodeRow) -> str:
         return ""
 
 
+def _owns_render_dir(directory: Path, resume_id: str | None) -> bool:
+    marker = directory / ".storydb-job"
+    return bool(resume_id and marker.is_file() and marker.read_text(encoding="utf-8") == resume_id)
+
+
 def _render_draft(
     db: StoryDB,
     draft: DraftRow,
@@ -325,7 +337,8 @@ def _render_draft(
     if not selected:
         raise RenderError("没有可渲染的集", details={"draft_id": draft.id})
 
-    if draft_dir.exists() and options.episode_nos is None and not options.overwrite:
+    replay = _owns_render_dir(draft_dir, options.resume_id)
+    if draft_dir.exists() and options.episode_nos is None and not options.overwrite and not replay:
         raise RenderError(
             "目标目录已存在，使用 overwrite=True 重跑",
             details={"dir": str(draft_dir)},
@@ -343,12 +356,14 @@ def _render_draft(
 
     for episode in selected:
         path = draft_dir / f"ep-{episode.no:02d}.md"
-        if path.exists() and not options.overwrite:
+        if path.exists() and not options.overwrite and not replay:
             raise RenderError(
                 "目标集文件已存在，使用 overwrite=True 重跑",
                 details={"dir": str(draft_dir), "episode_no": episode.no},
             )
 
+    if options.resume_id and not replay:
+        atomic_write_text(draft_dir / ".storydb-job", options.resume_id)
     existing = _load_manifest(draft_dir / "manifest.json")
     summary_by_no: dict[int, str] = {}
     manifest_episodes: dict[int, dict[str, Any]] = {}
@@ -414,7 +429,7 @@ def _render_draft(
                 if table:
                     body = body.rstrip() + "\n\n---\n\n" + table + "\n"
             path = draft_dir / f"ep-{episode.no:02d}.md"
-            path.write_text(body, encoding="utf-8")
+            atomic_write_text(path, body)
             _update_words(db, episode, text_by_id)
             summary = _summary(data)
             summary_by_no[episode.no] = summary
@@ -524,6 +539,7 @@ def render_db(
                 draft_dir.exists()
                 and opts.episode_nos is None
                 and not opts.overwrite
+                and not _owns_render_dir(draft_dir, opts.resume_id)
             ):
                 raise RenderError(
                     "目标目录已存在，使用 overwrite=True 重跑",

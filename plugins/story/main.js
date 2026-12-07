@@ -399,6 +399,7 @@ module.exports = {
         onClient: (client) => {
           startStream(client)
           flushProgress()
+          void resumeInterrupted(client).catch((error) => log(`恢复任务失败：${safe(error.message)}`))
         },
       })
       return service
@@ -515,7 +516,11 @@ module.exports = {
     handle('story.settings.set', async (payload) => {
       const next = mergeSettings(settings, payload.settings ?? payload)
       if (JSON.stringify(next) === JSON.stringify(settings)) return { ok: true, settings: publicView(settings), settingsText: describe(settings) }
-      const restart = next.pythonPath !== settings.pythonPath || next.port !== settings.port || next.maxWorkers !== settings.maxWorkers
+      const restart = next.pythonPath !== settings.pythonPath || next.port !== settings.port
+      if (!restart && next.maxWorkers !== settings.maxWorkers && service?.client) {
+        await service.client.post('/api/jobs/concurrency', { maxWorkers: next.maxWorkers })
+      }
+      if (service && !restart) service.env = buildEnv(next)
       ctx.storage.set(SETTINGS_KEY, next)
       settings = next
       if (restart) {
@@ -880,6 +885,35 @@ module.exports = {
       return api.post(`/api/jobs/${encodeURIComponent(String(payload.id))}/cancel`, {})
     }
 
+    async function resumeInterrupted(api) {
+      let offset = 0
+      const pending = []
+      for (;;) {
+        const { jobs, total } = await api.get('/api/jobs', { query: { state: 'paused', limit: 100, offset } })
+        pending.push(...jobs.filter((job) => job.autoResume))
+        offset += jobs.length
+        if (!jobs.length || offset >= total) break
+      }
+      for (const job of pending.reverse()) {
+        try {
+          await api.post(`/api/jobs/${job.id}/resume`, { models: jobModels(settings) })
+        } catch (error) {
+          log(`未能继续任务 ${job.id}：${safe(error.message)}`)
+        }
+      }
+    }
+
+    const taskControl = (action) => async (payload = {}) => {
+      if (!payload.id) throw storyError('E_INVALID', '缺少任务 id')
+      const api = await client()
+      return api.post(`/api/jobs/${encodeURIComponent(String(payload.id))}/${action}`,
+        action === 'resume' ? { models: jobModels(settings) } : {})
+    }
+    for (const action of ['pause', 'resume']) {
+      handle(`story.tasks.${action}`, taskControl(action))
+      handle(`tasks.${action}`, taskControl(action))
+    }
+
     handle('story.tasks.list', taskList)
     handle('story.tasks.detail', taskDetail)
     handle('story.tasks.logs', taskLogs)
@@ -1025,7 +1059,7 @@ module.exports = {
     handle('story.jobs.start', startJob)
     const createProject = async (payload) => {
       if (payload.kind === 'story_seed') {
-        const args = { kind: payload.args?.kind, prompt: payload.args?.prompt, creation_id: payload.requestId }
+        const args = { kind: payload.args?.kind, prompt: payload.args?.prompt, opening_count: payload.args?.opening_count, creation_id: payload.requestId }
         return startJob({ ...payload, dbPath: path.join(serviceStateDir(), 'opening-preview.db'), args })
       }
       const output = path.resolve(String(payload.dbPath || ''))
@@ -1173,6 +1207,19 @@ module.exports = {
       await fs.rm(path.join(serviceStateDir(), 'history', historySession), { recursive: true, force: true }).catch(() => undefined)
     })
 
+    // Start the service on app reopen only if durable work needs it.
+    void (async () => {
+      const directory = path.join(serviceStateDir(), 'jobs')
+      for (const name of await fs.readdir(directory).catch(() => [])) {
+        if (!/^[a-f0-9]{12}\.json$/.test(name)) continue
+        const job = await fs.readFile(path.join(directory, name), 'utf8').then(JSON.parse).catch(() => null)
+        if (disposed) return
+        if (job?.resumable && (job.autoResume || ['queued', 'running'].includes(job.state))) {
+          await client()
+          return
+        }
+      }
+    })().catch((error) => log(`读取待恢复任务失败：${safe(error.message)}`))
     log(`已加载（状态目录 ${serviceStateDir()}）`)
   },
 }

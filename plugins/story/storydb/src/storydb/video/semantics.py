@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any, Mapping, Sequence
@@ -14,6 +15,8 @@ from ..errors import LLMError
 from ..extract.runner import TaskRunner, is_batch_error, parallel_map
 from ..serve import observe
 from ..llm.base import Attachment
+from .dialogue import cues_in_range
+from .models import Cue, Shot, ShotEvidence
 from .vlm import evidence_from_json
 
 logger = logging.getLogger("storydb.video")
@@ -175,3 +178,110 @@ def shot_evidence(
         compact_payload=lambda: {**payload, "dialogue": payload["dialogue"][:500]},
     )
     return evidence_from_json(data)
+
+
+_SHOT_COLUMNS = (
+    "id", "description", "shot_size", "camera_angle", "camera_pos", "camera_mov",
+    "camera_zoom", "effect", "location", "characters",
+)
+
+
+def _expand_shot_rows(data: Any) -> Any:
+    if not isinstance(data, dict) or not isinstance(data.get("shots"), list):
+        return data
+    shots = []
+    for row in data["shots"]:
+        if isinstance(row, list):
+            row = {key: value for key, value in zip(_SHOT_COLUMNS, row) if value is not None}
+            if isinstance(row.get("location"), list):
+                row["location"] = dict(zip(("name", "int_ext", "time_of_day", "appearance"), row["location"]))
+            if isinstance(row.get("characters"), list):
+                row["characters"] = [
+                    dict(zip(("name", "appearance", "emotion"), item)) if isinstance(item, list) else item
+                    for item in row["characters"]
+                ]
+        if not isinstance(row, dict) or not isinstance(row.get("description"), str):
+            continue
+        row = dict(row)
+        index = row.get("id")
+        if isinstance(index, str) and re.fullmatch(r"[0-9]{1,9}", index):
+            row["id"] = int(index)
+        if type(row.get("id")) is not int:
+            continue
+        if isinstance(row.get("location"), str):
+            row["location"] = {"name": row["location"]}
+        elif row.get("location") is None:
+            row.pop("location", None)
+        if not isinstance(row.get("characters"), list):
+            continue
+        shots.append(row)
+    return {**data, "shots": shots}
+
+
+def _complete_shot_rows(text: str) -> dict | None:
+    start = re.match(r'\s*(?:```(?:json)?\s*)?\{\s*"shots"\s*:\s*\[', text)
+    if start is None:
+        return None
+    decoder = json.JSONDecoder()
+    rows = []
+    end = start.end()
+    # Only positional shot rows begin with an integer ID and a description.
+    # Resynchronize after an invalid row without losing later complete rows.
+    for match in re.finditer(r'\[\s*"?[0-9]{1,9}"?\s*,\s*"', text[start.end():]):
+        offset = start.end() + match.start()
+        if offset < end:
+            continue
+        try:
+            row, end = decoder.raw_decode(text, offset)
+        except ValueError:
+            continue
+        rows.append(row)
+    return {"shots": rows} if rows else None
+
+
+def shot_batch_evidence(
+    runner: TaskRunner, shots: Sequence[Shot], cues: Sequence[Cue],
+) -> dict[int, ShotEvidence]:
+    """Keep chronological shot IDs attached to tiles, dialogue and returned records."""
+    import cv2
+    import numpy as np
+
+    frames = [cv2.imread(shot.keyframe or "", cv2.IMREAD_REDUCED_COLOR_2) for shot in shots]
+    if any(frame is None for frame in frames):
+        raise ValueError("无法读取镜头关键帧")
+    columns = min(4, len(shots))
+    tile_width = 192 if all(frame.shape[0] >= frame.shape[1] * 1.5 for frame in frames) else 320
+    tile_height = 320
+    rows = (len(shots) + columns - 1) // columns
+    sheet = np.zeros((rows * tile_height, columns * tile_width, 3), dtype=np.uint8)
+    metadata = []
+    for pos, (shot, frame) in enumerate(zip(shots, frames)):
+        height, width = frame.shape[:2]
+        scale = min(tile_width / width, (tile_height - 24) / height)
+        thumb = cv2.resize(
+            frame, (max(1, round(width * scale)), max(1, round(height * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+        y = pos // columns * tile_height
+        x = pos % columns * tile_width
+        sheet[y + 24:y + 24 + thumb.shape[0], x:x + thumb.shape[1]] = thumb
+        cv2.putText(sheet, str(shot.index), (x + 4, y + 19), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+        metadata.append({"id": shot.index, "duration_ms": shot.duration_ms,
+                         "dialogue": " / ".join(c.text for c in cues_in_range(cues, shot.start_ms, shot.end_ms))})
+    ok, jpeg = cv2.imencode(".jpg", sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    if not ok:
+        raise ValueError("无法编码镜头关键帧")
+    expected = {shot.index for shot in shots}
+
+    def validate(data):
+        ids = [row["id"] for row in data["shots"]]
+        if not ids or not set(ids) <= expected or len(ids) != len(set(ids)):
+            raise ValueError("每条记录必须对应一个唯一输入 id")
+
+    result = runner.run(
+        "video.shot_batch", {"shots": metadata}, images=[Attachment("image/jpeg", jpeg.tobytes())],
+        scope=f"shots={shots[0].index}-{shots[-1].index}", max_tokens=6000,
+        validate=validate, normalize=_expand_shot_rows, recover_partial=_complete_shot_rows,
+        continue_truncated=False,
+    )
+    return {row["id"]: evidence_from_json(row) for row in result["shots"]}

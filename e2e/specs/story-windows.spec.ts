@@ -174,6 +174,53 @@ test('story v2 代理：schema/rows/record 与 serve 一致', async () => {
 })
 
 test.describe('story provider', () => {
+  test('任务可暂停并跨重启继续，实时并发设置控制排队', async () => {
+    test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-task-resume-'))
+    const launch = () => StoryMakerApp.launch({ userDataDir, env: {
+      STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '1',
+    } })
+    let sm = await launch()
+    const start = async (name: string, steps: number) => (await sm.request<{ job: { id: string } }>(
+      'plugin:story', 'story.jobs.start', { kind: 'fake', path: path.join(userDataDir, `${name}.db`), args: { steps, sleep: 0.1 } },
+    )).job.id
+    const detail = async (id: string) => (await sm.request<{ job: { state: string; attempts: number; autoResume: boolean; result?: { steps: number } } }>(
+      'plugin:tasks', 'tasks.detail', { provider: 'story', id },
+    )).job
+    const openTask = async (id: string) => {
+      await sm.request('plugin:tasks', 'tasks.open', { provider: 'story', id })
+      const [group] = await sm.windows({ typeId: 'tasks' })
+      return sm.frame(group.id)
+    }
+    try {
+      const paused = await start('paused', 100)
+      await sm.command('story.settings')
+      const [settings] = await sm.windows({ typeId: 'story-settings' })
+      const form = sm.frame(settings.id)
+      await form.getByLabel('任务并发数').fill('1')
+      await form.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(form.getByText('已保存。', { exact: false })).toBeVisible()
+      const inFlight = await start('in-flight', 45)
+      expect((await detail(inFlight)).state).toBe('queued')
+      const tasks = await openTask(paused)
+      await tasks.getByRole('button', { name: '暂停任务' }).click()
+      await expect.poll(async () => (await detail(paused)).state).toBe('paused')
+      await expect.poll(async () => (await detail(inFlight)).state).toBe('running')
+
+      const closed = sm.app.waitForEvent('close')
+      await sm.app.evaluate(({ app }) => app.quit())
+      await closed
+      sm = await launch()
+      expect(await detail(paused)).toMatchObject({ state: 'paused', autoResume: false, attempts: 1 })
+      await expect.poll(() => detail(inFlight), { timeout: 20_000 }).toMatchObject({ state: 'succeeded', attempts: 2, result: { steps: 45 } })
+      await (await openTask(paused)).getByRole('button', { name: '继续任务' }).click()
+      await expect.poll(() => detail(paused), { timeout: 20_000 }).toMatchObject({ state: 'succeeded', attempts: 2, result: { steps: 100 } })
+    } finally {
+      await sm.dispose()
+      fs.rmSync(userDataDir, { recursive: true, force: true })
+    }
+  })
+
   test('任务管理聚合 story 任务并取消', async () => {
     test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-tasks-story-'))
@@ -434,8 +481,7 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     await frame.locator('.story-sidebar nav button', { hasText: '审阅' }).click()
     await expect(frame.locator('.review-panel, .browser, .rows').first()).toBeVisible({ timeout: 20_000 })
 
-    await frame.locator('.story-sidebar summary').getByText('任务', { exact: true }).click()
-    await frame.locator('.story-sidebar [aria-label="任务类型"]').getByRole('button', { name: '编排', exact: true }).click()
+    await frame.locator('.story-sidebar').getByRole('button', { name: '创作助手', exact: true }).click()
     await expect(frame.locator('.task-form:visible')).toBeVisible()
   } finally {
     await sm.dispose()
@@ -875,8 +921,7 @@ test('任务页：打开任务管理', async () => {
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
-    await frame.locator('.story-sidebar summary').getByText('任务', { exact: true }).click()
-    await frame.locator('.story-sidebar [aria-label="任务类型"]').getByRole('button', { name: '编排', exact: true }).click()
+    await frame.locator('.story-sidebar').getByRole('button', { name: '创作助手', exact: true }).click()
     await frame.locator('button', { hasText: '打开任务管理' }).click()
     await expect.poll(async () => (await sm.windows({ typeId: 'tasks' })).length, { timeout: 15_000 }).toBe(1)
     const [tasks] = await sm.windows({ typeId: 'tasks' })

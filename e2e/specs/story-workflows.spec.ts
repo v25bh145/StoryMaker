@@ -9,6 +9,11 @@ import { storyTestPython as python, storydbSource as storydb } from '../support/
 
 const env = { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1' }
 
+async function chooseStoryTask(frame: import('@playwright/test').FrameLocator, task: string, prompt = '') {
+  await frame.getByRole('textbox', { name: '创作提示' }).fill(`${prompt ? prompt + ' ' : ''}#${task}`)
+  await frame.getByRole('group', { name: '选择创作任务' }).getByRole('button', { name: `${task} 任务`, exact: true }).click()
+}
+
 async function fakeModel(reply: (system: string, input: string) => unknown | Promise<unknown>) {
   const server = http.createServer(async (request, response) => {
     try {
@@ -145,7 +150,8 @@ test('从拍列表生成，拖入文本技能，确认写入，再从列表删�
     const summary = async () => (await sm.request<{ counts: { beats: number } }>('plugin:story', 'story.stats', { path: db })).counts.beats
     expect(await summary()).toBe(0)
     await frame.getByRole('button', { name: '确认并写入' }).click()
-    await expect(frame.getByRole('region', { name: '创作提示与回答', exact: true }).getByRole('status')).toHaveText('已写入 3 项变更')
+    await expect(frame.getByRole('region', { name: '创作提示与回答', exact: true })
+      .getByRole('status').filter({ hasText: '已写入 3 项变更' })).toBeVisible()
     await beats.click()
     await expect(frame.getByRole('img', { name: /情绪随列表/ })).toBeVisible()
     const row = frame.getByRole('row', { name: /在车站等证人/ })
@@ -335,13 +341,18 @@ with open_db(sys.argv[1]) as db, db.transaction():
 
     await sm.command(`window.focus-tab:${graph.windowId}`)
     const graphFrame = sm.frame(graph.groupId)
-    await graphFrame.getByText('任务', { exact: true }).first().click()
+    await graphFrame.getByRole('button', { name: '创作助手', exact: true }).click()
     const submit = graphFrame.getByRole('button', { name: '提交任务' })
-    await graphFrame.getByRole('button', { name: '渲染', exact: true }).click()
+    await chooseStoryTask(graphFrame, '渲染')
     await expect(submit).toBeDisabled()
     await graphFrame.getByRole('button', { name: '选择输出目录…' }).click()
     await expect(graphFrame.locator('code').filter({ hasText: render })).toBeVisible()
-    await graphFrame.getByRole('button', { name: '抽模板', exact: true }).click()
+    const prompt = graphFrame.getByRole('textbox', { name: '创作提示' })
+    await prompt.press('End')
+    await prompt.pressSequentially('#抽模板')
+    await prompt.press('Enter')
+    await expect(prompt.locator('.story-reference')).toHaveCount(1)
+    await expect(prompt.locator('.story-reference')).toContainText('抽模板')
     await expect(submit).toBeDisabled()
     await graphFrame.getByRole('button', { name: '选择输出文件…' }).click()
     await expect(graphFrame.locator('code').filter({ hasText: template })).toBeVisible()
@@ -389,17 +400,15 @@ with open_db(sys.argv[1]) as db, db.transaction():
     await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
     const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
     const frame = sm.frame(groupId)
-    await frame.getByText('任务', { exact: true }).first().click()
     await frame.getByRole('button', { name: '创作助手' }).click()
     await frame.getByRole('textbox', { name: '创作提示' }).fill('/主线')
     await expect(frame.getByRole('group', { name: '引用故事节点或批注' }).getByRole('button', { name: '主线 时间线' })).toBeVisible()
-    await frame.locator('.story-sidebar [aria-label="任务类型"]').getByRole('button', { name: '编排', exact: true }).click()
+    await chooseStoryTask(frame, '编排', '按视角编排小说')
     const submit = frame.getByRole('button', { name: '提交任务' })
-    await frame.getByLabel('编排意图').fill('按视角编排小说')
     await submit.click()
     await expect(frame.getByText('任务已完成', { exact: true })).toBeVisible()
     await frame.getByLabel('编排体裁').selectOption('short_drama')
-    await frame.getByLabel('编排意图').fill('把三拍编成一集短剧')
+    await chooseStoryTask(frame, '编排', '把三拍编成一集短剧')
     await submit.click()
     await expect(frame.getByText('任务已完成', { exact: true })).toBeVisible()
     await expect.poll(() => plans).toEqual([{ mode: 'text', form: 'novel' }, { mode: 'video', form: 'script' }])
@@ -433,7 +442,7 @@ test('一句话开场可编辑后落库，任务检查提供证据并可预览�
     const body = JSON.parse(input)
     calls.push(body)
     if (body['创作设想']) return {
-      openings: ['雾中的信', '迟来的信', '无人认领的信'].map((title) => ({
+      openings: ['雾中的信', '迟来的信'].map((title) => ({
         title, scene: '码头', summary: `${title}改变了送信人的计划。`,
         characters: [{ name: '林遥', description: '寻找寄信人的邮差' }],
         beats: [{ title: '取信', description: '地址被抹去，邮差发现寄信人的线索。' }],
@@ -458,6 +467,7 @@ test('一句话开场可编辑后落库，任务检查提供证据并可预览�
     await seedMode.press('Enter')
     await expect(seedMode).toHaveAttribute('aria-pressed', 'true')
     await seed.getByLabel('一句话设想').fill('邮差在码头捡到一封寄给明天的信。')
+    await seed.getByLabel('开场方案数量').selectOption('2')
     await seed.getByText('提示技能', { exact: true }).click()
     const picker = seed.getByRole('button', { name: '选择技能文件…' })
     const box = (await picker.boundingBox())!
@@ -466,6 +476,7 @@ test('一句话开场可编辑后落库，任务检查提供证据并可预览�
     await seed.getByRole('button', { name: '生成开场方案' }).click()
     await expect(seed.getByRole('heading', { name: '选择并编辑开场' })).toBeVisible()
     expect(calls[0]?.['用户选用的技能']).toContain('用一封信驱动冲突')
+    expect(calls[0]?.['开场数量']).toBe(2)
     expect(fs.existsSync(db)).toBe(false)
     await seed.getByLabel('一句话设想').fill('修改设想，保留已有开场')
     await expect(seed.getByRole('heading', { name: '选择并编辑开场' })).toBeVisible()
@@ -481,14 +492,9 @@ test('一句话开场可编辑后落库，任务检查提供证据并可预览�
     await expect(seed.getByText('故事库已创建')).toBeVisible()
     const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
     const frame = sm.frame(groupId)
-    const tasks = frame.locator('.story-task-nav')
-    if (await tasks.getAttribute('open') === null) await tasks.locator('summary').click()
-    await tasks.getByRole('button', { name: '编排', exact: true }).click()
-    const panel = frame.locator('.tasks-card')
-    const height = await panel.evaluate((element) => element.getBoundingClientRect().height)
-    await frame.getByRole('button', { name: '连续性校验', exact: true }).click()
-    expect(await panel.evaluate((element) => element.getBoundingClientRect().height)).toBe(height)
-    await frame.getByRole('button', { name: '运行连续性校验' }).click()
+    await frame.getByRole('button', { name: '创作助手', exact: true }).click()
+    await chooseStoryTask(frame, '连续性校验')
+    await frame.getByRole('button', { name: '提交任务', exact: true }).click()
     await expect(frame.getByText('时间未交代')).toBeVisible()
     await frame.getByRole('button', { name: '采用建议生成变更' }).click()
     const prompt = frame.getByRole('textbox', { name: '创作提示' })
@@ -602,7 +608,6 @@ with open_db(sys.argv[1]) as db, db.transaction():
     await graphFrame.getByRole('textbox', { name: '搜索节点' }).fill('迷雾对应')
     await expect(graphFrame.locator('.graph-annotation-node')).toHaveCount(1)
     await expect(noteNode).toContainText('迷雾对应少年的困惑')
-    await graphFrame.locator('.story-sidebar').getByText('任务', { exact: true }).click()
     await graphFrame.locator('.story-sidebar').getByRole('button', { name: '创作助手' }).click()
     const prompt = graphFrame.getByRole('textbox', { name: '创作提示' })
     await prompt.fill('如何用环境呼应失忆？ /困惑')

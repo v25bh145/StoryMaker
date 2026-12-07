@@ -97,6 +97,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                 result = runner.run("continuity.review", {
                     "待检查拍": batch, "证据拍": examples, "故事记忆": focus_memory,
                     "因果边": relations, "人物认知": known, "伏笔事件": foreshadows,
+                    **({"检查重点": job["args"]["prompt"]} if job.get("args", {}).get("prompt") else {}),
                 }, validate=validate, include_schema_requirements=True, retry_truncated=False)
             except LLMError as exc:
                 if is_length_error(exc) and end - start > 1:

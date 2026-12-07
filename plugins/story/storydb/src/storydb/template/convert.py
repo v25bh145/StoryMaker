@@ -646,6 +646,9 @@ def prototype_from_output(data: dict[str, Any], *, template: bool = False) -> Pr
                 # 允许用 alias 的 key 引用
                 alias_key = next((a.key for a in aliases if a.key == ref), None)
             if alias_key is None:
+                # An event using a character's canonical name is not a new alias.
+                if ref in names:
+                    continue
                 raise TemplateValidationError(f"引用不存在的别名：{ref!r}")
             status = (
                 _enum(item.get("status"), ALIAS_EVENT_STATUSES, "start", "别名事件状态")
@@ -718,16 +721,18 @@ def prototype_from_output(data: dict[str, Any], *, template: bool = False) -> Pr
         if relation_key:
             return relation_key
         for separator in ("-", "—", "－", "/", "→"):
-            if separator not in ref:
+            left, sep, tail = ref.partition(separator)
+            if not sep:
                 continue
-            left, right = (part.strip() for part in ref.split(separator, 1))
-            left_key = find_entity(left)
-            right_key = find_entity(right)
-            if not left_key or not right_key or left_key == right_key:
-                return None
-            for relation in relations:
-                if {relation.from_key, relation.to_key} == {left_key, right_key}:
-                    return relation.key
+            left_key = find_entity(left.strip())
+            for right in (tail, tail.split(separator, 1)[0]):
+                right_key = find_entity(right.strip())
+                if not left_key or not right_key or left_key == right_key:
+                    continue
+                matches = [relation for relation in relations
+                           if {relation.from_key, relation.to_key} == {left_key, right_key}]
+                if len(matches) == 1:
+                    return matches[0].key
         return None
 
     relation_events: list[RelationEvent] = []

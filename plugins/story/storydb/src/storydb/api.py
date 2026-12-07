@@ -313,7 +313,7 @@ def _build(
         output_tokens = max_tokens_for("extract.parse") if callable(max_tokens_for) else None
         partition_chars = max(
             1000,
-            min(10_000, int(context_tokens * opts.partition_token_ratio / 0.65),
+            min(3500, int(context_tokens * opts.partition_token_ratio / 0.65),
                 int(output_tokens * 0.8) if output_tokens else 10_000),
         )
     observe.emit_phase("读取原文并筛选非正文")

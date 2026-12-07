@@ -16,7 +16,7 @@ const { createClient } = require('./api')
 const DEFAULT_HEALTH_TIMEOUT_MS = process.platform === 'win32' ? 20_000 : 8_000
 const DEFAULT_POLL_MS = 100
 const DEFAULT_RESTART_DELAYS = [1_000, 3_000, 9_000]
-const DISPOSE_BUDGET_MS = 1_200
+const DISPOSE_BUDGET_MS = 2_500
 const STDERR_TAIL = 20
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -352,7 +352,7 @@ class StoryService {
     })
   }
 
-  /** 退出：先礼后兵，总预算 ~1.2s。 */
+  /** Give the daemon time to persist paused jobs before terminating it. */
   async stop(budgetMs = DISPOSE_BUDGET_MS) {
     this.stopping = true
     const child = this.child

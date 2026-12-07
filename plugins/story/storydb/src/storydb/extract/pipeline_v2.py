@@ -234,11 +234,7 @@ class ExtractionPipeline:
         self._stage("R2c dedupe entities by name", self._dedupe_entities_by_name)
         self._stage("R3 resolve locations", self._resolve_locations)
         logger.info("R5 start beats=%d entities=%d", len(self.prototype.beats), len(self.prototype.entities))
-        self._stage("R5 global passes", self._run_global_passes)
-        if story:
-            self._stage("R6.1 chapters", self._write_chapters)
-            if scenes:
-                self._stage("R6.2 scenes", self._write_scenes)
+        self._stage("R5 global passes", lambda: self._run_global_passes(story=story, scenes=scenes))
 
     def run(self) -> Extraction:
         started = time.monotonic()
@@ -484,12 +480,13 @@ class ExtractionPipeline:
             )
 
         beat_map: dict[str, str] = {}
+        beats = []
         raw_beats = list(data.get("beats") or [])
         raw_beats.sort(key=lambda item: _clamp(item.get("sentence_start"), 0, 0, 10**9))
         for index, raw in enumerate(raw_beats, start=1):
             local = _text(raw.get("key")) or f"b{index}"
             key = prefix + local
-            if any(beat.key == key for beat in self.prototype.beats):
+            if key in beat_map:
                 key = f"{key}#{index}"
             start = _clamp(raw.get("sentence_start"), 0, partition.sentence_start, partition.sentence_end)
             end = _clamp(raw.get("sentence_end"), 0, partition.sentence_start, partition.sentence_end)
@@ -531,6 +528,7 @@ class ExtractionPipeline:
                 source_end=last.end,
             )
             self.prototype.beats.append(beat)
+            beats.append(beat)
             self.spans[beat.key] = BeatSourceSpan(
                 beat_key=beat.key,
                 chapter_index=partition.chapter_index,
@@ -541,11 +539,11 @@ class ExtractionPipeline:
             beat_map[local] = key
             beat_map[key] = key
 
-        beats = [beat for beat in self.prototype.beats if beat.partition_index == partition.index]
         if not beats:
             raise ValueError(f"划分 {partition.index} 没有解析出任何拍")
         self._repair_partition_coverage(partition, beats)
 
+        cast = {}
         for raw in data.get("beat_entities") or []:
             beat_key = beat_map.get(_text(raw.get("beat")))
             entity_key = entity_map.get(_text(raw.get("entity")))
@@ -554,7 +552,7 @@ class ExtractionPipeline:
             self._upsert_beat_entity(
                 beat_key,
                 entity_key,
-                role=_enum(raw.get("role"), set(_ROLE_RANK), "actor"),
+                cast=cast, role=_enum(raw.get("role"), set(_ROLE_RANK), "actor"),
                 appearance=_optional(raw.get("appearance")),
                 emotion=_optional(raw.get("emotion")),
             )
@@ -741,6 +739,7 @@ class ExtractionPipeline:
         beat_key: str,
         entity_key: str,
         *,
+        cast: dict,
         role: str,
         appearance: str | None,
         emotion: str | None,
@@ -748,21 +747,11 @@ class ExtractionPipeline:
         entity = self.prototype.entity_by_key(entity_key)
         if entity is not None and entity.kind == "location":
             role = "location"
-        existing = next(
-            (item for item in self.prototype.beat_entities
-             if item.beat_key == beat_key and item.entity_key == entity_key),
-            None,
-        )
+        existing = cast.get((beat_key, entity_key))
         if existing is None:
-            self.prototype.beat_entities.append(
-                BeatEntity(
-                    beat_key=beat_key,
-                    entity_key=entity_key,
-                    role=role,
-                    appearance=appearance,
-                    emotion=emotion,
-                )
-            )
+            item = BeatEntity(beat_key=beat_key, entity_key=entity_key, role=role, appearance=appearance, emotion=emotion)
+            cast[beat_key, entity_key] = item
+            self.prototype.beat_entities.append(item)
             return
         if _ROLE_RANK.get(role, 0) > _ROLE_RANK.get(existing.role, 0):
             existing.role = role
@@ -831,11 +820,13 @@ class ExtractionPipeline:
             self._partitions[index:index + self.options.merge_group]
             for index in range(0, len(self._partitions), self.options.merge_group)
         ]
-        for group in groups:
-            self._merge_entity_group(group)
+        for plans in self._map_calls(self._plan_entity_group, groups, self._progress_stage("merge.entities")):
+            for data, relation_keys in plans:
+                self._apply_entity_group(data, relation_keys)
         self._dedupe_entities_by_name()
         if 1 < len(groups) and len(self.prototype.entities) <= 300:
-            self._merge_entity_group(self._partitions)
+            for data, relation_keys in self._plan_entity_group(self._partitions, cross_group=True):
+                self._apply_entity_group(data, relation_keys)
 
     def _dedupe_entities_by_name(self) -> None:
         """按 (kind, 规范化 name) 做最后一次确定性归并，保证 T1_2 唯一键。
@@ -850,7 +841,8 @@ class ExtractionPipeline:
                 continue
             buckets.setdefault((entity.kind, name.casefold()), []).append(entity)
         merged = 0
-        for (_, _), group in buckets.items():
+        redirects = {}
+        for group in buckets.values():
             if len(group) < 2:
                 continue
             group.sort(
@@ -863,22 +855,24 @@ class ExtractionPipeline:
             )
             target = group[0]
             for source in group[1:]:
-                self._merge_entity_into(target, source.key)
+                self._merge_entity_fields(target, source)
+                redirects[source.key] = target.key
                 merged += 1
         if merged:
+            self._redirect_entities(redirects)
             logger.info("R2c deduped %d entity/entities by (kind, name)", merged)
 
-    def _merge_entity_group(self, partitions: Sequence[SourcePartition]) -> None:
+    def _plan_entity_group(self, partitions: Sequence[SourcePartition], *, cross_group: bool = False) -> list[tuple[dict, set[str]]]:
         prefixes = {f"p{partition.index}:" for partition in partitions}
         entities = [
             entity for entity in self.prototype.entities
             if any(entity.key.startswith(prefix) for prefix in prefixes)
         ]
         if len(entities) < 2:
-            return
+            return []
         entity_keys = {entity.key for entity in entities}
         aliases = [alias for alias in self.prototype.aliases if alias.entity_key in entity_keys]
-        relations = [
+        relations = [] if cross_group else [
             relation for relation in self.prototype.relations
             if relation.from_key in entity_keys and relation.to_key in entity_keys
         ]
@@ -888,7 +882,7 @@ class ExtractionPipeline:
                     "key": entity.key,
                     "kind": entity.kind,
                     "name": entity.name,
-                    "description": entity.description or "",
+                    "description": (entity.description or "")[:100] if cross_group else entity.description or "",
                     "importance": entity.importance,
                     "aliases": list(entity.aliases),
                 }
@@ -923,23 +917,26 @@ class ExtractionPipeline:
         except LLMError as exc:
             if not is_batch_error(exc):
                 raise
+            self._warn("extract.entity_merge", "实体合并未能完成，保留已有归并和同名匹配", partitions=len(partitions))
             if len(partitions) > 1:
                 middle = len(partitions) // 2
-                self._merge_entity_group(partitions[:middle])
-                self._merge_entity_group(partitions[middle:])
-            self._warn("extract.entity_merge", "实体合并未能完成，保留已有归并和同名匹配", partitions=len(partitions))
-            return
+                return (self._plan_entity_group(partitions[:middle], cross_group=cross_group)
+                        + self._plan_entity_group(partitions[middle:], cross_group=cross_group))
+            return []
+        return [(data, {relation.key for relation in relations})]
+
+    def _apply_entity_group(self, data, group_relation_keys):
+        entities = {entity.key: entity for entity in self.prototype.entities}
+        redirects = {}
         for cluster in data.get("clusters") or []:
             members = [str(item) for item in cluster.get("members") or []]
-            existing = [item for item in members if self.prototype.entity_by_key(item) is not None]
+            existing = [item for item in members if item in entities]
             if not existing:
                 continue
             canonical = _text(cluster.get("canonical"))
             if canonical not in existing:
                 canonical = existing[0]
-            target = self.prototype.entity_by_key(canonical)
-            if target is None:
-                continue
+            target = entities[canonical]
             name = _text(cluster.get("name"))
             if name:
                 target.name = name
@@ -948,8 +945,10 @@ class ExtractionPipeline:
                 if alias_text and alias_text not in target.aliases:
                     target.aliases.append(alias_text)
             for member in existing:
-                if member != canonical:
-                    self._merge_entity_into(target, member)
+                if member != canonical and member in entities:
+                    self._merge_entity_fields(target, entities.pop(member))
+                    redirects[member] = canonical
+        self._redirect_entities(redirects)
         for raw in data.get("aliases") or []:
             entity_key = _text(raw.get("entity"))
             alias_text = _text(raw.get("alias"))
@@ -971,7 +970,6 @@ class ExtractionPipeline:
                     ),
                 )
             )
-        group_relation_keys = {relation.key for relation in relations}
         for raw in data.get("relations") or []:
             relation = self._relation_by_key(_text(raw.get("key")))
             description = _text(raw.get("description"))
@@ -987,10 +985,7 @@ class ExtractionPipeline:
     def _relation_by_key(self, key: str) -> Relation | None:
         return next((item for item in self.prototype.relations if item.key == key), None)
 
-    def _merge_entity_into(self, target: Entity, source_key: str) -> None:
-        source = self.prototype.entity_by_key(source_key)
-        if source is None or source is target:
-            return
+    def _merge_entity_fields(self, target: Entity, source: Entity) -> None:
         self._merge_profile(target, source)
         if not target.role:
             target.role = source.role
@@ -1000,25 +995,25 @@ class ExtractionPipeline:
         for alias in source.aliases:
             if alias not in target.aliases:
                 target.aliases.append(alias)
+
+    def _redirect_entities(self, redirects: dict[str, str]) -> None:
+        if not redirects:
+            return
+        # A canonical entity can itself become a member of a later cluster.
+        for key, target in reversed(redirects.items()):
+            redirects[key] = redirects.get(target, target)
         for alias in self.prototype.aliases:
-            if alias.entity_key == source_key:
-                alias.entity_key = target.key
-            if alias.from_key == source_key:
-                alias.from_key = target.key
+            alias.entity_key = redirects.get(alias.entity_key, alias.entity_key)
+            alias.from_key = redirects.get(alias.from_key, alias.from_key)
         for relation in self.prototype.relations:
-            if relation.from_key == source_key:
-                relation.from_key = target.key
-            if relation.to_key == source_key:
-                relation.to_key = target.key
+            relation.from_key = redirects.get(relation.from_key, relation.from_key)
+            relation.to_key = redirects.get(relation.to_key, relation.to_key)
         for item in self.prototype.beat_entities:
-            if item.entity_key == source_key:
-                item.entity_key = target.key
+            item.entity_key = redirects.get(item.entity_key, item.entity_key)
         for beat in self.prototype.beats:
-            if beat.location_key == source_key:
-                beat.location_key = target.key
-            if beat.pov_key == source_key:
-                beat.pov_key = target.key
-        self.prototype.entities = [entity for entity in self.prototype.entities if entity.key != source_key]
+            beat.location_key = redirects.get(beat.location_key, beat.location_key)
+            beat.pov_key = redirects.get(beat.pov_key, beat.pov_key)
+        self.prototype.entities = [entity for entity in self.prototype.entities if entity.key not in redirects]
         self.prototype.aliases = _dedupe(
             [alias for alias in self.prototype.aliases if alias.entity_key != alias.from_key or alias.from_key is None],
             lambda item: (item.entity_key, item.from_key, item.alias.casefold()),
@@ -1063,13 +1058,15 @@ class ExtractionPipeline:
             entity for entity in self.prototype.entities
             if entity.kind in {"character", "creature"}
         ]
+        by_beat = {}
+        for item in self.prototype.beat_entities:
+            by_beat.setdefault(item.beat_key, []).append(item)
         for beat in self.prototype.beats:
             location = entity_by_key.get(beat.location_key or "")
             if location is None or location.kind != "location":
                 mentioned = [
                     entity_by_key.get(item.entity_key)
-                    for item in self.prototype.beat_entities
-                    if item.beat_key == beat.key
+                    for item in by_beat.get(beat.key, ())
                 ]
                 location = next(
                     (entity for entity in mentioned if entity is not None and entity.kind == "location"),
@@ -1087,8 +1084,7 @@ class ExtractionPipeline:
             if pov is None or pov.kind not in {"character", "creature"}:
                 actors = [
                     entity_by_key.get(item.entity_key)
-                    for item in self.prototype.beat_entities
-                    if item.beat_key == beat.key and item.role == "actor"
+                    for item in by_beat.get(beat.key, ()) if item.role == "actor"
                 ]
                 pov = next(
                     (entity for entity in actors if entity is not None and entity.kind in {"character", "creature"}),
@@ -1135,7 +1131,7 @@ class ExtractionPipeline:
             for entity in self.prototype.entities
         ]
 
-    def _run_global_passes(self) -> None:
+    def _run_global_passes(self, *, story: bool, scenes: bool) -> None:
         beats = list(self._beat_digests(sorted(self.prototype.beats, key=lambda item: item.ordinal)).values())
         entities = self._entity_brief()
         relations = [
@@ -1154,12 +1150,12 @@ class ExtractionPipeline:
             for alias in self.prototype.aliases
         ]
         windows = (
-            ("judge.relation_alias", 100, {"relations": relations, "aliases": aliases}),
-            ("judge.plotlines", 150, {"entities": entities}),
-            ("judge.timeline", 150, {}),
+            ("judge.relation_alias", 50, {"relations": relations, "aliases": aliases}),
+            ("judge.plotlines", 95, {"entities": entities}),
+            ("judge.timeline", 60, {}),
             ("judge.foreshadow", 150, {}),
-            ("judge.causality", 150, {}),
-            ("judge.facts", 120, {"entities": entities}),
+            ("judge.causality", 60, {}),
+            ("judge.facts", 24, {"entities": entities}),
             ("judge.cast", max(1, self.options.cast_window), {"entities": entities}),
         )
         jobs = [
@@ -1167,7 +1163,21 @@ class ExtractionPipeline:
             for task, size, extras in windows
             for index in range(0, len(beats), size)
         ]
-        responses = self._map_calls(self._call_beat_window, jobs, "叙事结构判定")
+        # All judgments use the same resolved beat/entity snapshot. Keep a
+        # single concurrency budget and apply results only after the reads.
+        if story:
+            for volumes in self._chapter_groups():
+                jobs.append(("judge.chapters", {"volumes": volumes}))
+            if scenes:
+                jobs.extend(("judge.scenes", {"beats": beats[i:i + 20], "entities": entities, "mode": "story"})
+                            for i in range(0, len(beats), 20))
+
+        def judge(job):
+            if job[0] == "judge.chapters":
+                return [self._judge_chapters(job[1]["volumes"])]
+            return self._call_beat_window(job)
+
+        responses = self._map_calls(judge, jobs, "叙事结构判定")
         by_task: dict[str, list[dict[str, Any]]] = {}
         for (task, _), chunks in zip(jobs, responses):
             by_task.setdefault(task, []).extend(chunks)
@@ -1181,8 +1191,13 @@ class ExtractionPipeline:
         ))
         self._apply_causality(self._merge_causality(by_task.get("judge.causality", [])))
         self._apply_facts(self._merge_facts(by_task.get("judge.facts", [])))
+        cast = {(item.beat_key, item.entity_key): item for item in self.prototype.beat_entities}
         for data in by_task.get("judge.cast", []):
-            self._apply_cast(data)
+            self._apply_cast(data, cast)
+        if story:
+            self._apply_chapters(by_task.get("judge.chapters", []))
+            if scenes:
+                self._write_scenes(by_task.get("judge.scenes", []))
 
     @staticmethod
     def _merge_judgments(
@@ -1815,7 +1830,7 @@ class ExtractionPipeline:
                     normalized.append(event)
         self.prototype.foreshadow_events = normalized
 
-    def _apply_cast(self, data: Mapping[str, Any]) -> None:
+    def _apply_cast(self, data: Mapping[str, Any], cast: dict) -> None:
         beat_keys = {beat.key for beat in self.prototype.beats}
         entity_keys = {entity.key for entity in self.prototype.entities}
         for raw in data.get("beat_entities") or []:
@@ -1826,19 +1841,19 @@ class ExtractionPipeline:
             self._upsert_beat_entity(
                 beat_key,
                 entity_key,
-                role=_enum(raw.get("role"), set(_ROLE_RANK), "actor"),
+                cast=cast, role=_enum(raw.get("role"), set(_ROLE_RANK), "actor"),
                 appearance=_optional(raw.get("appearance")),
                 emotion=_optional(raw.get("emotion")),
             )
 
     # ------------------------------------------------------------------ R6.1 chapters
-    def _write_chapters(self) -> None:
+    def _chapter_groups(self) -> list:
         volumes = self.source.volumes or ()
-        if not volumes:
-            return
         beats_by_chapter: dict[int, list[dict[str, Any]]] = {}
-        for beat in self._beat_digests(sorted(self.prototype.beats, key=lambda item: item.ordinal)).values():
-            beats_by_chapter.setdefault(beat["chapter"], []).append(beat)
+        for beat in sorted(self.prototype.beats, key=lambda item: item.ordinal):
+            beats_by_chapter.setdefault(beat.chapter_index, []).append({
+                "key": beat.key, "title": beat.title, "summary": beat.summary[:self.options.beat_summary_chars],
+            })
         payload_volumes = [
             {"volume_index": volume.index, "title": volume.title, "chapters": [
                 {"chapter_index": chapter.index, "no": chapter.number, "title": chapter.title,
@@ -1848,54 +1863,60 @@ class ExtractionPipeline:
             for volume in volumes
         ]
 
-        def call(items):
-            def validate(data):
-                drafts = {item["volume_index"]: item for item in data["drafts"]}
-                for volume in items:
-                    index = volume["volume_index"]
-                    if index not in drafts or not all(_text(drafts[index].get(field)) for field in ("premise", "theme_line")):
-                        raise ValueError(f"卷 {index} 缺少合法的稿信息。请使用输入编号并填写 premise 和 theme_line")
-
-            payload = {"volumes": items}
-            try:
-                return self._timed_call(
-                    "judge.chapters", payload, validate=validate,
-                    continue_truncated=len(items) == 1 and len(items[0]["chapters"]) == 1,
-                    compact_payload=lambda: {"volumes": [
-                        {**volume, "chapters": [
-                            {**chapter, "beats": [
-                                {"key": beat["key"], "title": beat["title"], "summary": beat["summary"][:80]}
-                                for beat in chapter["beats"]
-                            ]}
-                            for chapter in volume["chapters"]
-                        ]}
-                        for volume in items
-                    ]},
-                )
-            except LLMError as exc:
-                if not is_batch_error(exc):
-                    raise
-                if len(items) > 1:
-                    middle = len(items) // 2
-                    left, right = call(items[:middle]), call(items[middle:])
-                    return {key: left[key] + right[key] for key in ("drafts", "chapters")}
-                volume = items[0]
-                chapters = volume["chapters"]
-                if len(chapters) < 2:
-                    self._warn("extract.chapters", "整理章节失败，使用原文标题和已提取的情节",
-                               volume=volume["volume_index"])
-                    return {"drafts": [], "chapters": []}
-                middle = len(chapters) // 2
-                left, right = (call([{**volume, "chapters": part}]) for part in (chapters[:middle], chapters[middle:]))
-                return {"drafts": left["drafts"] or right["drafts"], "chapters": left["chapters"] + right["chapters"]}
-
         groups = [
-            {"volume_index": volume["volume_index"], "title": volume["title"], "chapters": volume["chapters"][offset:offset + 24]}
-            for volume in payload_volumes for offset in range(0, len(volume["chapters"]), 24)
+            {"volume_index": volume["volume_index"], "title": volume["title"], "chapters": volume["chapters"][offset:offset + 8]}
+            for volume in payload_volumes for offset in range(0, len(volume["chapters"]), 8)
         ]
-        responses = [call(payload_volumes)] if len(groups) == len(payload_volumes) else self._map_calls(
-            lambda group: call([group]), groups, self._progress_stage("judge.chapters"),
-        )
+        if not groups:
+            return []
+        return [payload_volumes] if len(groups) == len(payload_volumes) else [[group] for group in groups]
+
+    def _judge_chapters(self, items):
+        def validate(data):
+            drafts = {item["volume_index"]: item for item in data["drafts"]}
+            for volume in items:
+                index = volume["volume_index"]
+                if index not in drafts or not all(_text(drafts[index].get(field)) for field in ("premise", "theme_line")):
+                    raise ValueError(f"卷 {index} 缺少合法的稿信息。请使用输入编号并填写 premise 和 theme_line")
+
+        payload = {"volumes": items}
+        try:
+            return self._timed_call(
+                "judge.chapters", payload, validate=validate,
+                continue_truncated=len(items) == 1 and len(items[0]["chapters"]) == 1,
+                compact_payload=lambda: {"volumes": [
+                    {**volume, "chapters": [
+                        {**chapter, "beats": [
+                            {"key": beat["key"], "title": beat["title"], "summary": beat["summary"][:80]}
+                            for beat in chapter["beats"]
+                        ]}
+                        for chapter in volume["chapters"]
+                    ]}
+                    for volume in items
+                ]},
+            )
+        except LLMError as exc:
+            if not is_batch_error(exc):
+                raise
+            if len(items) > 1:
+                middle = len(items) // 2
+                left, right = self._judge_chapters(items[:middle]), self._judge_chapters(items[middle:])
+                return {key: left[key] + right[key] for key in ("drafts", "chapters")}
+            volume = items[0]
+            chapters = volume["chapters"]
+            if len(chapters) < 2:
+                self._warn("extract.chapters", "整理章节失败，使用原文标题和已提取的情节",
+                           volume=volume["volume_index"])
+                return {"drafts": [], "chapters": []}
+            middle = len(chapters) // 2
+            left, right = (self._judge_chapters([{**volume, "chapters": part}]) for part in (chapters[:middle], chapters[middle:]))
+            return {"drafts": left["drafts"] or right["drafts"], "chapters": left["chapters"] + right["chapters"]}
+
+    def _apply_chapters(self, responses) -> None:
+        volumes = self.source.volumes or ()
+        beats_by_chapter = {}
+        for beat in sorted(self.prototype.beats, key=lambda item: item.ordinal):
+            beats_by_chapter.setdefault(beat.chapter_index, []).append(beat)
         data = {key: [row for response in responses for row in response[key]] for key in ("drafts", "chapters")}
         drafts: dict[int, list[dict[str, Any]]] = {}
         for item in data["drafts"]:
@@ -1903,7 +1924,7 @@ class ExtractionPipeline:
         for volume in volumes:
             notes = drafts.get(volume.index, [])
             raw = notes[0] if notes else {}
-            summaries = [beat["summary"] for chapter in volume.chapters for beat in beats_by_chapter.get(chapter.index, [])]
+            summaries = [beat.summary for chapter in volume.chapters for beat in beats_by_chapter.get(chapter.index, [])]
             premise = _text(raw.get("premise")) or "；".join(summaries[:3])[:400] or volume.title
             theme_line = _text(raw.get("theme_line")) or (summaries[-1][:120] if summaries else volume.title)
             if len(notes) > 1:
@@ -1925,7 +1946,7 @@ class ExtractionPipeline:
         for volume in volumes:
             for chapter in volume.chapters:
                 raw = chapter_info.get(chapter.index, {})
-                beats = [beat for beat in self.prototype.beats if beat.chapter_index == chapter.index]
+                beats = beats_by_chapter.get(chapter.index, [])
                 first = min(beats, key=lambda item: item.ordinal) if beats else None
                 last = max(beats, key=lambda item: item.ordinal) if beats else None
                 self.prototype.episodes.append(
@@ -1941,25 +1962,10 @@ class ExtractionPipeline:
                 )
 
     # ------------------------------------------------------------------ R6.2 scenes
-    def _write_scenes(self) -> None:
-        beats = sorted(self.prototype.beats, key=lambda item: item.ordinal)
-        if not beats:
-            return
-        windows = [
-            beats[index:index + 25] for index in range(0, len(beats), 25)
-        ]
-        entities = self._entity_brief()
-        digests = self._beat_digests(beats)
-        jobs = [
-            (
-                "judge.scenes",
-                {"beats": [digests[beat.key] for beat in window], "entities": entities, "mode": "story"},
-            )
-            for window in windows
-        ]
-        for responses in self._map_calls(self._call_beat_window, jobs, self._progress_stage("judge.scenes")):
-            for data in responses:
-                self._apply_scenes(data)
+    def _write_scenes(self, responses) -> None:
+        beats = self.prototype.beats
+        for data in responses:
+            self._apply_scenes(data)
         existing = {scene.beat_key: scene for scene in self.prototype.scenes}
         for beat in beats:
             if beat.key not in existing:

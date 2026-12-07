@@ -128,7 +128,7 @@ class GLMClient:
     def chat(
         self, messages: list[Mapping[str, Any]], *, max_tokens: int = 1600, temperature: float = 0.2,
         structured_retry: bool = False,
-        retry_rate_limits: bool = True,
+        retry_rate_limits: bool = True, json_mode: bool = False,
     ) -> str:
         last: VLMError | None = None
         for model in self.models:
@@ -139,8 +139,11 @@ class GLMClient:
                 "temperature": temperature,
                 "max_tokens": output_budget(messages, max_tokens, max_output_tokens=cap, context_tokens=self.context_tokens),
             }
-            if self.provider is None and self.base_url == DEFAULT_BASE_URL and model.startswith(("glm-4.6v", "glm-4.1v")):
+            official = self.provider in {None, "glm"} and self.base_url == DEFAULT_BASE_URL
+            if official and not self.reasoning and model.lower().startswith(("glm-4.6v", "glm-4.1v")):
                 payload["thinking"] = {"type": "disabled"}
+            if official and json_mode and model.lower().startswith("glm-4.6v"):
+                payload["response_format"] = {"type": "json_object"}
             provider = self.provider or ("glm" if self.base_url == DEFAULT_BASE_URL else None)
             reasoning = "none" if structured_retry and provider in {"deepseek", "glm", "qwen", "openai"} else self.reasoning
             configure_request(payload, provider, reasoning)
@@ -199,19 +202,19 @@ class GLMClient:
 
 
 def evidence_from_json(data: Mapping[str, Any]) -> ShotEvidence:
+    def appearance(value):
+        if isinstance(value, Mapping):
+            return {str(key): str(detail) for key, detail in value.items() if detail}
+        return {"描述": value.strip()} if isinstance(value, str) and value.strip() else {}
+
     characters = []
     for item in data.get("characters") or []:
         if not isinstance(item, Mapping):
             continue
-        appearance = {
-            str(key): str(value)
-            for key, value in (item.get("appearance") or {}).items()
-            if value
-        }
         characters.append(
             CharacterMention(
                 name=str(item.get("name") or "").strip(),
-                appearance=appearance,
+                appearance=appearance(item.get("appearance")),
                 emotion=str(item.get("emotion") or "").strip(),
             )
         )
@@ -227,7 +230,7 @@ def evidence_from_json(data: Mapping[str, Any]) -> ShotEvidence:
         effect=_optional(data.get("effect")),
         description=str(data.get("description") or "").strip(),
         characters=tuple(characters),
-        location={str(k): str(v) for k, v in (location.get("appearance") or {}).items() if v},
+        location=appearance(location.get("appearance")),
         location_name=str(location.get("name") or "").strip(),
         raw=dict(data),
     )

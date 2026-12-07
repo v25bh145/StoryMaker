@@ -4,13 +4,13 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ..db import open_db
 from ..errors import ArrangementValidationError, LLMError
-from ..extract.runner import TaskRunner, is_length_error, parallel_map
+from ..extract.runner import TaskRunner, is_batch_error, is_length_error, parallel_map
 from ..llm import LLM, require_llm
 from ..prompts import PromptRegistry
 from ..serve import observe
@@ -76,11 +76,12 @@ def arrange_db(
     observe.emit_phase("规划章节结构")
     plan = _ask_plan(snapshot, prompt, runner, opts)
     total = len(plan.episodes) + 2
+    shot_options = replace(opts, max_workers=max(1, opts.max_workers // max(1, len(plan.episodes))))
 
     def collect(episode: PlanEpisode):
         scenes = _collect_scenes(snapshot, episode, prompt, runner, opts)
         if opts.mode == "video":
-            scenes = _collect_shots(snapshot, episode, scenes, prompt, runner, opts)
+            scenes = _collect_shots(snapshot, episode, scenes, prompt, runner, shot_options)
         return episode, scenes
 
     scene_plans = parallel_map(
@@ -130,6 +131,19 @@ def _ask_plan(
     }
     if options.form:
         constraints["form"] = options.form
+    large = len(snapshot.beats) > 400
+    if large:
+        constraints["allow_grouped_drops"] = True
+    selection = re.search(r"(?:选取|挑选|保留|压缩为)(?:最有代表性的|最重要的|关键的)?\s*([1-9][0-9]{0,2})\s*(?:个)?拍", prompt)
+    count = int(selection[1]) if selection and large else None
+    shortlist = count is not None and len(snapshot.beats) > count * 8
+    if shortlist:
+        constraints["selected_beat_count"] = count
+        if options.episode_count:
+            base, extra = divmod(count, options.episode_count)
+            constraints["suggested_episode_beat_counts"] = [
+                base + (index < extra) for index in range(options.episode_count)
+            ]
     if options.mode == "video":
         constraints.update(min_duration_sec=120, max_duration_sec=240, min_shots_per_episode=30, max_shots_per_episode=100)
     suggested_groups: list[list[int]] | None = None
@@ -147,22 +161,37 @@ def _ask_plan(
     payload: dict[str, Any] = {
         "prompt": prompt,
         "meta": snapshot.meta,
-        "beats": _beat_digest(snapshot),
+        "beats": () if shortlist else _compact_beat_digest(snapshot, runner) if large else _beat_digest(snapshot),
         "constraints": constraints,
     }
-    if suggested_groups:
+    if shortlist:
+        eligible = _shortlist_beats(snapshot, prompt, runner, count)
+        payload["beats"] = [[beat.ordinal, beat.title, (beat.summary or "")[:100], beat.tension]
+                            for beat in snapshot.beats if beat.ordinal in eligible]
+    if large:
+        payload["beat_columns"] = ["ordinal", "title", "summary", "tension"]
+    elif suggested_groups:
         payload["suggested_groups"] = suggested_groups
     def compact_payload():
         compact = {name: value for name, value in payload.items() if name != "previous_plan"}
-        compact["beats"] = [
-            {**beat, "summary": (beat.get("summary") or "")[:96]} for beat in payload["beats"]
-        ]
+        if large:
+            compact["beats"] = [[ordinal, title[:10], summary[:12], tension]
+                                for ordinal, title, summary, tension in payload["beats"]]
+        else:
+            compact["beats"] = [
+                {**beat, "summary": (beat.get("summary") or "")[:96]} for beat in payload["beats"]
+            ]
         return compact
 
     last: Plan | None = None
     for attempt in range(max(0, options.max_repair_attempts) + 1):
         data = runner.run("arrange.plan", payload, compact_payload=compact_payload)
-        last, fatal, errors = _normalize_plan(data, snapshot, options)
+        if shortlist and not _text(data.get("unassigned_reason")):
+            data["unassigned_reason"] = f"按作者要求选取 {count} 拍，压缩其余情节"
+        last, fatal, errors = _normalize_plan(
+            data, snapshot, options, allow_grouped_drops=large,
+            selection=(count, eligible) if shortlist else None,
+        )
         if last is not None and not errors:
             return last
         if fatal:
@@ -191,6 +220,7 @@ def _normalize_plan(
     data: Mapping[str, Any],
     snapshot: PrototypeSnapshot,
     options: ArrangeOptions,
+    *, allow_grouped_drops: bool = False, selection: tuple[int, set[int]] | None = None,
 ) -> tuple[Plan | None, bool, list[str]]:
     errors: list[str] = []
     warnings: list[Warning] = []
@@ -325,6 +355,10 @@ def _normalize_plan(
             f"集数必须是 {options.episode_count}，当前只有 {current} 集；{hint}"
         )
 
+    if selection is not None and not errors:
+        count, eligible = selection
+        seen = _fit_selection(episodes, count, eligible, beat_by_ordinal)
+
     dropped: list[DroppedBeat] = []
     dropped_ordinals: set[int] = set()
     for raw in data.get("dropped") or []:
@@ -334,7 +368,7 @@ def _normalize_plan(
             ordinal = int(raw.get("beat_ordinal"))
         except (TypeError, ValueError):
             continue
-        if ordinal not in beat_by_ordinal or ordinal in dropped_ordinals:
+        if ordinal not in beat_by_ordinal or ordinal in dropped_ordinals or ordinal in seen:
             continue
         dropped_ordinals.add(ordinal)
         beat = beat_by_ordinal[ordinal]
@@ -349,10 +383,16 @@ def _normalize_plan(
                 reason=reason,
             )
         )
-    for ordinal in beat_by_ordinal:
-        if ordinal in seen or ordinal in dropped_ordinals:
-            continue
-        errors.append(f"拍 {ordinal} 未被任何集覆盖")
+    grouped_reason = _text(data.get("unassigned_reason")) if allow_grouped_drops else None
+    missing = [beat for ordinal, beat in beat_by_ordinal.items() if ordinal not in seen and ordinal not in dropped_ordinals]
+    if grouped_reason:
+        dropped.extend(DroppedBeat(beat.id, beat.title, grouped_reason) for beat in missing)
+    elif missing:
+        if len(missing) <= 20:
+            errors.extend(f"拍 {beat.ordinal} 未被任何集覆盖" for beat in missing)
+        else:
+            errors.append(f"有 {len(missing)} 拍未覆盖，请补充分集或舍弃理由")
+
     # 缺拍是可通过一次修复解决的问题；返回 errors 让调用方重试，但 Plan 可用。
     plan = Plan(
         title=draft_title,
@@ -363,6 +403,69 @@ def _normalize_plan(
         warnings=warnings,
     )
     return plan, False, errors
+
+
+def _fit_selection(episodes, target, eligible, beats):
+    """Keep each episode and fit the author's explicit total using its candidates."""
+    seen = {ordinal for episode in episodes for ordinal in episode.beat_ordinals}
+    while len(seen) > target:
+        available = [(episode, ordinal) for episode in episodes if len(episode.beat_ordinals) > 1
+                     for ordinal in episode.beat_ordinals]
+        if not available:
+            raise ArrangementValidationError("指定拍数少于集数，无法为每集保留一拍")
+        episode, ordinal = min(available, key=lambda pair: (beats[pair[1]].tension, -len(pair[0].beat_ordinals)))
+        episode.beat_ordinals.remove(ordinal)
+        seen.remove(ordinal)
+    candidates = sorted(eligible - seen, key=lambda ordinal: (-beats[ordinal].tension, ordinal))
+    for ordinal in candidates[:target - len(seen)]:
+        episode = min(episodes, key=lambda item: min(abs(ordinal - chosen) for chosen in item.beat_ordinals))
+        index = next((i for i, chosen in enumerate(episode.beat_ordinals) if chosen > ordinal), len(episode.beat_ordinals))
+        episode.beat_ordinals.insert(index, ordinal)
+        seen.add(ordinal)
+    return seen
+
+
+def _shortlist_beats(snapshot: PrototypeSnapshot, prompt: str, runner: TaskRunner, count: int) -> set[int]:
+    beats = snapshot.beats
+    size = max(25, (len(beats) + 31) // 32)
+    sections = [beats[start:start + size] for start in range(0, len(beats), size)]
+
+    def shortlist(section):
+        allowed = {beat.ordinal for beat in section}
+
+        def validate(data):
+            if not set(data["ordinals"]) <= allowed:
+                raise ValueError("候选拍必须来自当前区段")
+
+        try:
+            return runner.run(
+                "story.digest",
+                {"focus": prompt, "beats": [[beat.ordinal, beat.title, (beat.summary or "")[:90]]
+                                           for beat in section]},
+                max_tokens=600, validate=validate, continue_truncated=False,
+            )["ordinals"]
+        except LLMError as exc:
+            if not is_batch_error(exc):
+                raise
+            return [beat.ordinal for beat in sorted(section, key=lambda beat: beat.tension, reverse=True)[:6]]
+
+    results = parallel_map(shortlist, sections, workers=16)
+    selected = {ordinal for section in results for ordinal in section}
+    if len(selected) < count:
+        selected.update(beat.ordinal for beat in sorted(beats, key=lambda beat: beat.tension, reverse=True)[:count])
+    return selected
+
+
+def _compact_beat_digest(snapshot: PrototypeSnapshot, runner: TaskRunner) -> list[list[Any]]:
+    # Leave output budget for ordinals and episode plans. Keep every ordinal
+    # available for selection, including low-tension passages needed as setup.
+    context = getattr(runner.llm, "context_tokens_for", None)
+    tokens = context("arrange.plan") if callable(context) else 128_000
+    summary_chars = max(0, min(120, (int(tokens or 128_000) * 2 // 3 // len(snapshot.beats) - 24) * 2 // 3))
+    rows = []
+    for beat in snapshot.beats:
+        rows.append([beat.ordinal, beat.title[:18], (beat.summary or "")[:summary_chars], beat.tension])
+    return rows
 
 
 def _beat_digest(snapshot: PrototypeSnapshot) -> list[dict[str, Any]]:
@@ -457,6 +560,7 @@ def _episode_cast(
     """本集出场人物/地点的 T1 档案 + 逐拍外观，供 scene/shot 保持连贯。"""
     beats = snapshot.beat_by_ordinal()
     entity_ids: set[int] = set()
+    appearances: dict[int, list[dict[str, Any]]] = {}
     for ordinal in episode.beat_ordinals:
         beat = beats[ordinal]
         if beat.location_id is not None:
@@ -465,6 +569,10 @@ def _episode_cast(
             entity_ids.add(beat.pov_id)
         for item in beat.entities:
             entity_ids.add(item.entity_id)
+            appearances.setdefault(item.entity_id, []).append({
+                "beat": ordinal, "role": item.role,
+                "appearance": _clip(item.appearance, 320), "emotion": _clip(item.emotion, 120),
+            })
     cast: list[dict[str, Any]] = []
     for entity_id in entity_ids:
         info = snapshot.entity(entity_id)
@@ -475,19 +583,6 @@ def _episode_cast(
             clipped = _clip(value, 220)
             if clipped:
                 profile[key] = clipped
-        appearances: list[dict[str, Any]] = []
-        for ordinal in episode.beat_ordinals:
-            for item in beats[ordinal].entities:
-                if item.entity_id != entity_id:
-                    continue
-                appearances.append(
-                    {
-                        "beat": ordinal,
-                        "role": item.role,
-                        "appearance": _clip(item.appearance, 320),
-                        "emotion": _clip(item.emotion, 120),
-                    }
-                )
         cast.append(
             {
                 "name": info.name,
@@ -495,7 +590,7 @@ def _episode_cast(
                 "aliases": list(info.aliases),
                 "description": _clip(info.description, 400),
                 "profile": profile,
-                "beat_appearances": appearances,
+                "beat_appearances": appearances.get(entity_id, []),
             }
         )
     cast.sort(key=lambda item: item["name"])
@@ -792,7 +887,7 @@ def _collect_shots(
                 fitted.extend({**shot, "duration_ms": time} for shot, time in zip(shots, times))
             return {first: fitted}
 
-    shot_by_scene: dict[int, list[dict[str, Any]]] = {}
+    batches = []
     start = 0
     while start < len(scenes):
         end = min(start + batch_size, len(scenes))
@@ -805,8 +900,13 @@ def _collect_shots(
                     end = index
                     break
                 expected += estimated
-        shot_by_scene.update(collect_batch(start + 1, scenes[start:end]))
+        batches.append((start, end))
         start = end
+    plans = parallel_map(
+        lambda span: collect_batch(span[0] + 1, scenes[span[0]:span[1]]),
+        batches, workers=options.max_workers,
+    )
+    shot_by_scene = {ordinal: shots for batch in plans for ordinal, shots in batch.items()}
     missing = [
         ordinal
         for ordinal in range(1, len(scenes) + 1)

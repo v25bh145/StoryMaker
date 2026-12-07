@@ -3,6 +3,8 @@ import type { AppLocale } from '@storymaker/manifest'
 const states: Record<string, [string, string]> = {
   queued: ['排队中', 'Queued'],
   running: ['进行中', 'Running'],
+  pausing: ['正在暂停', 'Pausing'],
+  paused: ['已暂停', 'Paused'],
   succeeded: ['已完成', 'Completed'],
   failed: ['失败', 'Failed'],
   cancelled: ['已取消', 'Cancelled'],
@@ -66,6 +68,7 @@ const phases: Record<string, string> = {
   检查故事连续性: 'Checking story continuity',
   校验完成: 'Continuity check complete',
   '校验结束，部分 AI 结果不可用': 'Check complete. Some AI results were unavailable.',
+  构思开场方案: 'Drafting openings',
   构思三个开场: 'Drafting three openings',
   读取故事库: 'Reading the story library',
   生成故事内容: 'Generating story content',

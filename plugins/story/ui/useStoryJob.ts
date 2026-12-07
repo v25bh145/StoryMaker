@@ -3,7 +3,8 @@ import { call, messageOf } from './api'
 
 export interface StoryJob<Result> {
   id: string
-  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  kind?: string
+  state: 'queued' | 'running' | 'paused' | 'pausing' | 'succeeded' | 'failed' | 'cancelled'
   phase?: string
   activity?: string
   progress?: { done?: number; total?: number; percent?: number; note?: string }
@@ -14,7 +15,7 @@ export interface StoryJob<Result> {
 }
 
 export function isStoryJobActive(job: StoryJob<unknown> | null) {
-  return !job || job.state === 'queued' || job.state === 'running'
+  return !job || job.state === 'queued' || job.state === 'running' || job.state === 'pausing' || job.state === 'paused'
 }
 
 export function jobSteps(job: StoryJob<unknown> | null) {

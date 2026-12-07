@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "overview": {"type": "string", "minLength": 1},
+    "ordinals": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 6, "uniqueItems": true}
+  },
+  "required": ["overview", "ordinals"],
+  "additionalProperties": false
+}

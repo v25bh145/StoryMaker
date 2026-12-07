@@ -1,0 +1,73 @@
+{
+  "type": "object",
+  "properties": {
+    "shots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "shot_size": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "camera_angle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "camera_pos": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "camera_mov": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "camera_zoom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effect": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "location": {
+            "type": "object"
+          },
+          "characters": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "id": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "description",
+          "characters"
+        ]
+      }
+    }
+  },
+  "required": [
+    "shots"
+  ]
+}

@@ -141,6 +141,9 @@ export function SettingsApp() {
     setMessage(undefined)
     setSaving(true)
     try {
+      if (!Number.isInteger(values.maxWorkers) || values.maxWorkers < 1 || values.maxWorkers > 8) {
+        throw new Error(t('任务并发数必须是 1 至 8 之间的整数。', 'Concurrent tasks must be a whole number from 1 to 8.'))
+      }
       for (const kind of ['llm', 'vlm'] as const) {
         if (values[kind].provider === 'custom' && limitFields.some((field) => {
           const value = values[kind][field]
@@ -275,7 +278,7 @@ export function SettingsApp() {
             />
           </label>
           <label className="field">
-            <span>{t('并发作业上限', 'Maximum concurrent tasks')}</span>
+            <span>{t('任务并发数', 'Concurrent tasks')}</span>
             <input
               type="number"
               min={1}

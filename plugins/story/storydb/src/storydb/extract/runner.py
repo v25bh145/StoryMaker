@@ -5,6 +5,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -123,6 +124,8 @@ class TaskRunner:
     def __post_init__(self) -> None:
         if self.prompt_versions is None:
             self.prompt_versions = {}
+        if self.journal is None and (checkpoint := os.environ.get("STORYDB_JOB_CHECKPOINT")):
+            self.journal = CallJournal(checkpoint)
 
     def run(
         self,
@@ -140,6 +143,7 @@ class TaskRunner:
         retry_truncated: bool = True,
         continue_truncated: bool = True,
         compact_payload: Callable[[], Mapping[str, Any]] | None = None,
+        recover_partial: Callable[[str], Any] | None = None,
     ) -> dict[str, Any]:
         """跑一次任务；有 journal 时先查缓存，再决定是否真的调用模型。
 
@@ -151,6 +155,7 @@ class TaskRunner:
         ``max_repair_output_chars`` 限制修复请求回传的上一轮输出长度。
         ``retry_truncated`` 控制输出为空时是否重试。可切分输入的任务可关闭 ``continue_truncated``。
         ``compact_payload`` 只在上下文超限时调用，由业务决定可缩减的辅助输入。
+        ``recover_partial`` 可恢复批次中的完整记录，由调用方重新请求缺失项。
         """
         prompt = self.prompts.get(task)
         with self._lock:
@@ -245,7 +250,10 @@ class TaskRunner:
                     response.usage.completion_tokens,
                     response.finish_reason or "stop",
                 )
-                data = self._decode(response, prompt.schema, normalize=normalize, output_limit=chunk.max_tokens or retry_tokens)
+                data = self._decode(
+                    response, prompt.schema, normalize=normalize,
+                    output_limit=chunk.max_tokens or retry_tokens, recover_partial=recover_partial,
+                )
                 if not isinstance(data, dict):
                     raise LLMOutputError(
                         f"{task} 的输出必须是 JSON object",
@@ -437,8 +445,11 @@ class TaskRunner:
         self, response: LLMResponse, schema: Mapping[str, Any], *,
         normalize: Callable[[Any], Any] | None = None,
         output_limit: int | None = None,
+        recover_partial: Callable[[str], Any] | None = None,
     ) -> Any:
-        if (response.finish_reason or "").lower() in _TRUNCATED:
+        truncated = (response.finish_reason or "").lower() in _TRUNCATED
+        recovered = recover_partial(response.text) if truncated and recover_partial else None
+        if truncated and recovered is None:
             raise LLMOutputError(
                 "LLM 输出因达到 max_tokens 被截断（finish_reason=length）",
                 details={
@@ -450,16 +461,13 @@ class TaskRunner:
                 },
             )
         try:
-            data = parse_json_text(response.text)
+            data = recovered if recovered is not None else parse_json_text(response.text)
         except ValueError as exc:
-            exhausted = output_limit is not None and response.usage.completion_tokens >= output_limit * 0.95
-            incomplete = isinstance(exc, json.JSONDecodeError) and (
-                exc.msg.startswith("Unterminated string") or not exc.doc[exc.pos:].strip()
-            )
-            details = {"task": response.task, "model": response.model, "regenerate": True}
-            if exhausted or incomplete:
-                details["finish_reason"] = "length"
-            raise LLMOutputError(f"LLM 输出无法解析为 JSON：{exc}", details=details) from exc
+            recovered = recover_partial(response.text) if recover_partial else None
+            if recovered is not None:
+                data = recovered
+            else:
+                raise self._decode_error(response, output_limit, exc) from exc
         try:
             if normalize is not None:
                 data = normalize(data)
@@ -470,6 +478,17 @@ class TaskRunner:
                 f"LLM 输出无法解析或未通过 schema：{exc}",
                 details={"task": response.task, "model": response.model},
             ) from exc
+
+    @staticmethod
+    def _decode_error(response: LLMResponse, output_limit: int | None, exc: ValueError) -> LLMOutputError:
+        exhausted = output_limit is not None and response.usage.completion_tokens >= output_limit * 0.95
+        incomplete = isinstance(exc, json.JSONDecodeError) and (
+            exc.msg.startswith("Unterminated string") or not exc.doc[exc.pos:].strip()
+        )
+        details = {"task": response.task, "model": response.model, "regenerate": True}
+        if exhausted or incomplete:
+            details["finish_reason"] = "length"
+        return LLMOutputError(f"LLM 输出无法解析为 JSON：{exc}", details=details)
 
     def try_run(
         self,

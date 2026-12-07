@@ -8,7 +8,7 @@
       "api_key": null,
       "api_key_env": "DEEPSEEK_API_KEY",
       "timeout_sec": 240,
-      "max_retries": 2,
+      "max_retries": 4,
       "tiers": {
         "fast": {
           "model": "deepseek-flash",

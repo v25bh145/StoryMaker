@@ -12,12 +12,36 @@ import type { ReviewRow } from './types'
 import { SkillPicker } from './Skills'
 import { isStoryJobActive, useStoryJob } from './useStoryJob'
 import { TaskProgress } from './TaskProgress'
+import { ArrangeFormatPicker, arrangeArgs, type ArrangeFormat } from './ArrangeFormat'
+import { pickTaskOutput } from './taskOutput'
+import { JobOutputs } from './JobOutputs'
+import { Continuity, type ContinuityResult } from './Continuity'
 
 type LegacyChange = Omit<Change, 'key' | 'type'> & { key?: string; type?: string; table: string }
-export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbPath: string; jobId: string; onJob: (id: string) => void; nodes?: GraphNode[]; suggestion?: { prompt: string } }) {
+const TASKS = [
+  ['arrange', '编排', 'Arrange'],
+  ['render', '渲染', 'Write Chapters'],
+  ['video_add_episode', '追加一集', 'Import Another Episode'],
+  ['template', '抽模板', 'Extract Template'],
+  ['continuity', '连续性校验', 'Check Continuity'],
+] as const
+
+export function GenerateStory({ dbPath, jobId, onJob, nodes, drafts, onLocate }: {
+  dbPath: string; jobId: string; onJob: (id: string) => void; nodes?: GraphNode[]
+  drafts: Record<string, unknown>[]; onLocate: (type: string, id: number) => void
+}) {
   const t = useStoryLocale()
   const [mode, setMode] = useState<'auto' | 'reply'>('auto')
   const [prompt, setPrompt] = useState('')
+  const [taskId, setTaskId] = useState(0)
+  const task = TASKS[taskId - 1]?.[0]
+  const [format, setFormat] = useState<ArrangeFormat>('novel')
+  const [draft, setDraft] = useState('')
+  const [outputs, setOutputs] = useState({ render: '', template: '' })
+  const outputKind = task === 'render' || task === 'template' ? task : undefined
+  const needsDraft = task === 'render' || task === 'video_add_episode'
+  const eligibleDrafts = task === 'video_add_episode' ? drafts.filter((item) => item.form === 'script') : drafts
+  const draftId = eligibleDrafts.some((item) => String(item.id) === draft) ? draft : ''
   const [memory, setMemory] = useState<MemoryOptions>({})
   const [references, setReferences] = useState<SummaryReference[]>([])
   const [skills, setSkills] = useState<string[]>([])
@@ -29,7 +53,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
   const [excluded, setExcluded] = useState<string[]>([])
   const [edits, setEdits] = useState<PreviewEdits>({})
   const previewHead = useRef<HTMLElement>(null)
-  const { job, error: pollError, retry } = useStoryJob<{ changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[]; reply?: string }>(jobId)
+  const { job, error: pollError, retry } = useStoryJob<{ changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[]; reply?: string } & Partial<ContinuityResult>>(jobId)
   const active = Boolean(jobId) && isStoryJobActive(job)
   const changes = job?.state === 'succeeded' ? job.result?.changes?.map((change, index): Change => ({
     ...change, key: change.key ?? `legacy:${index}`, type: change.type ?? NODE_BY_TABLE[change.table] ?? change.table,
@@ -40,7 +64,6 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
   const hasPreview = Boolean(changes?.length)
   const selected = changes?.filter(({ key }) => !excluded.includes(key)).map(({ key }) => key) ?? []
 
-  useEffect(() => { if (suggestion) { setPrompt(suggestion.prompt); setReferences([]); setMode('auto') } }, [suggestion])
   useEffect(() => { setEdits({}); setExcluded([]); setApplied(undefined) }, [jobId])
   useEffect(() => {
     if (!hasPreview) return
@@ -54,8 +77,22 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
     setBusy(true)
     setError('')
     try {
+      let args: Record<string, unknown> = { ...memoryArgs, memory, mode }
+      if (task === 'arrange') args = { db_path: dbPath, prompt: prompt.trim(), ...arrangeArgs[format] }
+      if (task === 'render') args = { db_path: dbPath, draft_ids: [Number(draftId)], out_dir: outputs.render, prompt: prompt.trim() || '把这份草稿渲染成正文' }
+      if (task === 'template') args = { action: 'abstract', db_path: dbPath, out_db: outputs.template }
+      if (task === 'continuity') args = { prompt: prompt.trim() }
+      if (task === 'video_add_episode') {
+        const files = await sdk.request<string[]>('main', 'dialog.openFile', {
+          title: t('选择要追加的视频', 'Choose the next episode'), defaultPath: dbPath,
+          filters: [{ name: t('视频', 'Video'), extensions: ['mp4', 'mov', 'mkv', 'm4v', 'webm'] }],
+        }, { timeoutMs: 5 * 60_000 })
+        const source = files?.[0]
+        if (!source) return
+        args = { db_path: dbPath, draft_id: Number(draftId), source }
+      }
       const { job: started } = await call<{ job: { id: string } }>('story.jobs.start', {
-        kind: 'story_generate', path: dbPath, args: { ...memoryArgs, memory, mode }, skillPaths: skills,
+        kind: task ?? 'story_generate', path: dbPath, args, skillPaths: skills,
       }, 30_000)
       setApplied(undefined)
       setSubmittedInput(input)
@@ -63,6 +100,14 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(false) }
   }
+  const chooseOutput = async () => {
+    if (!outputKind) return
+    try {
+      const location = await pickTaskOutput(outputKind, dbPath)
+      if (location) setOutputs((current) => ({ ...current, [outputKind]: location }))
+    } catch (cause) { setError(messageOf(cause)) }
+  }
+
   const apply = async () => {
     if (!changes?.length || !selected.length || busy || !schema || stale) return
     setBusy(true)
@@ -80,24 +125,40 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, suggestion }: { dbP
   }
   return <section className="task-form generate-story" aria-label={t('创作提示与回答', 'Writing Prompts and Replies')}>
     <SummaryInput label={t('创作提示', 'Writing prompt')} value={prompt} nodes={nodes} disabled={busy || active}
-      placeholder={t('例如：续写两拍，让主角发现证词。键入 / 引用故事节点或批注', 'For example, write two more beats where the protagonist discovers the testimony. Type / to reference a story record or annotation.')}
-      onChange={(value, selected) => { setPrompt(value); setReferences(selected) }} />
+      tasks={TASKS.map(([, zh, en], index) => ({ id: index + 1, type: 'task', label: t(zh, en) }))}
+      placeholder={t('例如：续写两拍，让主角发现证词。键入 # 选择任务，键入 / 引用故事节点或批注', 'For example, write two more beats where the protagonist discovers the testimony. Type # to choose a task or / to reference a story record or annotation.')}
+      onChange={(value, selected) => { setPrompt(value); setTaskId(selected.find((item) => item.type === 'task')?.id ?? 0); setReferences(selected.filter((item) => item.type !== 'task')) }} />
     {prompt.length > 12000 && <p className="error-text" role="alert">{t('创作提示最多 12,000 字符。', 'The prompt can contain up to 12,000 characters.')}</p>}
-    <StoryMemory dbPath={dbPath} nodes={nodes} args={memoryArgs} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
+    {!task && <><StoryMemory dbPath={dbPath} nodes={nodes} args={memoryArgs} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
     <label className="field"><span>{t('输出方式', 'Response mode')}</span>
       <select value={mode} disabled={busy || active} onChange={(event) => setMode(event.target.value === 'reply' ? 'reply' : 'auto')}>
         <option value="auto">{t('自动', 'Automatic')}</option>
         <option value="reply">{t('仅回答', 'Reply Only')}</option>
       </select>
-    </label>
+    </label></>}
+    {task === 'arrange' && <ArrangeFormatPicker value={format} onChange={setFormat} disabled={busy || active} />}
+    {needsDraft && <label className="field"><span>{t('草稿', 'Draft')}</span>
+      <select value={draftId} disabled={busy || active} onChange={(event) => setDraft(event.target.value)}>
+        <option value="">{t('选择草稿', 'Choose a draft')}</option>
+        {eligibleDrafts.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.title ?? '')}</option>)}
+      </select>
+    </label>}
+    {outputKind && <div className="project-file">
+      <button disabled={busy || active} onClick={() => void chooseOutput()}>{outputKind === 'render' ? t('选择输出目录…', 'Choose Output Folder…') : t('选择输出文件…', 'Choose Output File…')}</button>
+      {outputs[outputKind] && <code>{outputs[outputKind]}</code>}
+    </div>}
     <SkillPicker value={skills} onChange={setSkills} disabled={busy || active} />
     <div className="task-actions">
-      <button className="primary" disabled={(!prompt.trim() && !skills.length) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
+      <button className="primary" disabled={((!task || task === 'arrange') && !prompt.trim() && !skills.length) || Boolean(needsDraft && !draftId) || Boolean(outputKind && !outputs[outputKind]) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{task ? t('提交任务', 'Start Task') : mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
       {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消生成', 'Cancel Generation')}</button>}
     </div>
     <TaskProgress id={jobId} job={job} />
     {job?.state === 'succeeded' && job.result?.reply && <article className="generate-reply" aria-label={t('助手回答', 'Assistant reply')}>{job.result.reply}</article>}
-    {job?.state === 'succeeded' && !job.result?.reply && !changes?.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
+    <JobOutputs paths={job?.outputs} />
+    {job?.state === 'succeeded' && job.kind === 'continuity' && job.result?.issues && job.result.findings &&
+      <Continuity result={{ issues: job.result.issues, findings: job.result.findings, warnings: job.result.warnings }}
+        onLocate={onLocate} onSuggest={(value) => { setPrompt(value); setTaskId(0); setReferences([]); setMode('auto') }} />}
+    {job?.kind === 'story_generate' && job.state === 'succeeded' && !job.result?.reply && !changes?.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
     {job?.state === 'failed' && <p role="alert">{job.error?.message || t('生成失败', 'Generation failed')}</p>}
     {pollError && <p role="alert">{pollError} <button onClick={retry}>{t('重试查询', 'Retry')}</button></p>}
     {error && <p className="error-text" role="alert">{error}</p>}

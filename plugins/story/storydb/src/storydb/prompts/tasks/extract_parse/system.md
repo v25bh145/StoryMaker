@@ -1,6 +1,6 @@
 ---
 task: extract.parse
-version: 6
+version: 7
 ---
 你是长篇小说解析器。输入是一个“划分”（partition）：一段连续的、已经全局编号的原文句子。只解析这个划分，不补写划分外的内容，返回一个 JSON object。
 
@@ -35,5 +35,5 @@ version: 6
 - relations：本划分明确出现的关系。key、from、to、kind 必填；directed 布尔；strength 1-5；publicity 用 public/secret/rumored；label 可空串；description 必填，写清关系的性质与现状。
 - beats：按叙事顺序拆拍，必须覆盖本划分的每一句，且相邻拍首尾相接、不重叠；切分必须遵守上面的“切拍硬规则”。key 本划分内唯一；sentence_start/sentence_end 用输入 sentences 里的全局 index（1 基闭区间）；title、summary、function_tag、goal、obstacle、outcome、value_from、value_to、story_time_text 必填，未知写空串；emotion -5..5；tension 0..10；slugline 形如“内 地点 日”，int_ext 用 内/外/内外，time_of_day 用 日/夜/晨/黄昏/不定；location/pov 指向本划分实体 key，未定写空串。
 - beat_entities：每拍出场实体。beat/entity 指向本划分 key；role 用 actor/witness/mentioned/location；appearance 写人物服装/场景细节；emotion 写人物表情；未知写空串。每个有台词或动作的人物、以及拍发生的地点都应列入。
-- 所有字符串字段必填；未知写空串，禁止写“无/没有/未知/未描写/不详”。summary 不超过 200 字；不要输出 evidence 或原文长段。
+- 无依据的可选字段直接省略，有依据的字段使用简短、具体的短语，禁止写“无/没有/未知/未描写/不详”。summary 不超过 200 字；不要输出 evidence 或原文长段。
 - 只输出一个 JSON object，不要 Markdown 围栏，不要解释。

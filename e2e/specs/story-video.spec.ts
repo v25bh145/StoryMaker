@@ -96,6 +96,7 @@ test.describe('story 视频链路', () => {
         STORYMAKER_STORY_SKIP_IMPORT: '1',
         STORYDB_FAKE_VIDEO: '1',
         STORYMAKER_TEST_STORY_DB: dbPath,
+        STORYMAKER_TEST_OPEN_FILE: video,
         HOME: userDataDir,
       },
     })
@@ -128,14 +129,18 @@ test.describe('story 视频链路', () => {
       const phases = new Set(lines.filter((line) => line.type === 'phase').map((line) => line.stage))
       for (const phase of PHASES) expect(phases.has(phase), `缺少阶段 ${phase}`).toBe(true)
 
-      const added = (await sm.request('plugin:story', 'story.video.start', {
-        kind: 'video_add_episode',
-        dbPath,
-        source: path.join(work, 'ep2.mp4'),
-        draftId: 1,
-        args: { sleep: 0.01 },
-      })) as { job?: { id?: string } }
-      const addedJob = await waitJob(sm, String(added.job?.id))
+      const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: dbPath })
+      const graph = sm.frame(groupId)
+      await graph.getByRole('button', { name: '创作助手', exact: true }).click()
+      await graph.getByRole('textbox', { name: '创作提示' }).fill('#追加一集')
+      await graph.getByRole('button', { name: '追加一集 任务', exact: true }).click()
+      await graph.getByLabel('草稿').selectOption('1')
+      await graph.getByRole('button', { name: '提交任务', exact: true }).click()
+      await expect(graph.getByText('任务已完成')).toBeVisible()
+      const { jobs } = await sm.request<{ jobs: Array<{ id: string; kind: string }> }>('plugin:story', 'story.jobs.list')
+      const added = jobs.find((item) => item.kind === 'video_add_episode')
+      expect(added).toBeDefined()
+      const addedJob = await waitJob(sm, added!.id)
       expect(addedJob.state).toBe('succeeded')
       const applied = ((addedJob.result ?? {}) as { applied?: Record<string, number> }).applied ?? {}
       expect(applied.T3_2_scene).toBe(12)

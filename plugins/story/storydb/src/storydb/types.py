@@ -111,6 +111,7 @@ class PassOptions(_ResultMixin):
 
 @dataclass(frozen=True)
 class BuildOptions(PassOptions):
+    max_workers: int = 80
     kind: str | None = None
     # 兼容旧调用；v19 流水线不再使用，保留字段避免破坏外部构造。
     max_chapter_chars: int = 12000
@@ -158,6 +159,7 @@ class RenderOptions(_ResultMixin):
     episode_nos: tuple[int, ...] | None = None
     #: 有 T3_4_shot 时，在正文后追加 Markdown 分镜表。
     include_storyboard: bool = True
+    resume_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,7 @@ class BuildResult(_ResultMixin):
 @dataclass(frozen=True)
 class VideoBuildOptions(PassOptions):
     """视频构建参数（与文本链路共用 PassOptions 的缓存/重跑语义）。"""
+    max_workers: int = 32
     #: 硬字幕 OCR 采样频率（帧/秒）。
     ocr_fps: float = 1.0
     skip_ocr: bool = False
@@ -206,8 +209,8 @@ class VideoBuildOptions(PassOptions):
     glm_api_key: str | None = None
     draft_title: str | None = None
     episode_no: int = 1
-    scene_batch: int = 20
-    beat_batch: int = 20
+    scene_batch: int = 12
+    beat_batch: int = 10
 
 
 @dataclass(frozen=True)

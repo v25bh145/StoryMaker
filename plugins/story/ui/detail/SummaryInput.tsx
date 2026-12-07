@@ -10,7 +10,7 @@ import './references.css'
 
 export interface SummaryReference { id: number; type: string; label: string }
 
-const referenceLabel = (type: string) => type === 'annotation' ? '批注' : nodeLabel(type)
+const referenceLabel = (type: string) => type === 'task' ? '任务' : type === 'annotation' ? '批注' : nodeLabel(type)
 
 const StoryReference = Node.create({
   name: 'storyReference',
@@ -22,7 +22,7 @@ const StoryReference = Node.create({
     return { id: { default: null }, type: { default: '' }, label: { default: '' } }
   },
   renderHTML({ node }) { return ['span', {}, node.attrs.label] },
-  renderText({ node }) { return node.attrs.type === 'annotation' ? '' : node.attrs.label },
+  renderText({ node }) { return ['annotation', 'task'].includes(node.attrs.type) ? '' : node.attrs.label },
   addNodeView() {
     return ({ node, editor, getPos }) => {
       const dom = document.createElement('span')
@@ -67,20 +67,21 @@ function plainText(editor: Editor) {
   return editor.getText({ blockSeparator: '\n' }).replaceAll('\u00a0', ' ')
 }
 
-function referenceQuery(editor: Editor) {
+function referenceQuery(editor: Editor, tasks: boolean) {
   const { empty, $from } = editor.state.selection
   if (!editor.isEditable || !empty || !$from.parent.isTextblock) return null
   const before = $from.parent.textBetween(0, $from.parentOffset, '\n', '\ufffc')
-  const match = /\/([^/\n\[\]\ufffc]{0,60})$/.exec(before)
-  return match ? { from: $from.pos - match[0].length, to: $from.pos, query: match[1] } : null
+  const match = (tasks ? /([/#])([^/#\n[\]\ufffc]{0,60})$/ : /(\/)([^/\n[\]\ufffc]{0,60})$/).exec(before)
+  return match ? { from: $from.pos - match[0].length, to: $from.pos, trigger: match[1], query: match[2] } : null
 }
 
-export function SummaryInput({ label, placeholder, value, document, nodes, onChange, disabled = false }: {
+export function SummaryInput({ label, placeholder, value, document, nodes, tasks, onChange, disabled = false }: {
   label: string
   placeholder: string
   value: string
   document?: JSONContent | null
   nodes?: GraphNode[]
+  tasks?: SummaryReference[]
   onChange: (value: string, references: SummaryReference[], document: JSONContent) => void
   disabled?: boolean
 }) {
@@ -111,10 +112,10 @@ export function SummaryInput({ label, placeholder, value, document, nodes, onCha
         references.set(`${reference.type}:${reference.id}`, reference)
       })
       update.current(plainText(editor), [...references.values()], editor.getJSON())
-      setMatch(referenceQuery(editor))
+      setMatch(referenceQuery(editor, Boolean(tasks)))
       setIndex(0)
     },
-    onSelectionUpdate: ({ editor }) => { setMatch(referenceQuery(editor)); setIndex(0) },
+    onSelectionUpdate: ({ editor }) => { setMatch(referenceQuery(editor, Boolean(tasks))); setIndex(0) },
   })
 
   useEffect(() => {
@@ -137,14 +138,26 @@ export function SummaryInput({ label, placeholder, value, document, nodes, onCha
   const notes = (annotations?.notes ?? []).map((note) => ({
     id: note.id, type: 'annotation', label: note.body.slice(0, 120), search: `${note.body} ${note.quote ?? ''}`,
   }))
-  const options = match ? [...records, ...notes].filter((node) => (!type || type === node.type) &&
+  const taskMenu = match?.trigger === '#'
+  const options = match ? (taskMenu ? tasks ?? [] : [...records, ...notes]).filter((node) => (taskMenu || !type || type === node.type) &&
     terms.every((term) => `${node.label} ${'search' in node ? node.search : ''} ${referenceLabel(node.type)} ${node.type}`.toLocaleLowerCase().includes(term))).slice(0, 12) : []
 
   const choose = (node: SummaryReference) => {
     if (!editor || !match || disabled) return
-    editor.chain().focus().insertContentAt({ from: match.from, to: match.to }, {
-      type: StoryReference.name, attrs: { id: node.id, type: node.type, label: node.label.replace(/\n/g, ' ') },
-    }).run()
+    const attrs = { id: node.id, type: node.type, label: node.label.replace(/\n/g, ' ') }
+    const chain = editor.chain().focus().insertContentAt({ from: match.from, to: match.to }, { type: StoryReference.name, attrs })
+    if (node.type === 'task') {
+      const old: number[] = []
+      chain.command(({ tr }) => {
+        tr.doc.descendants((item, position) => {
+          if (item.type.name === StoryReference.name && item.attrs.type === 'task'
+            && position !== match.from) old.push(position)
+        })
+        for (const position of old.reverse()) tr.delete(position, position + 1)
+        return true
+      })
+    }
+    chain.run()
     setMatch(null)
   }
 
@@ -167,8 +180,8 @@ export function SummaryInput({ label, placeholder, value, document, nodes, onCha
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMatch(null) }}>
     <span id={id} className="annotation-field-label">{label}</span>
     <EditorContent editor={editor} />
-    {match && <div className="summary-references" role="group" aria-label="引用故事节点或批注">
-      {Boolean(records.length || notes.length) && <select aria-label="引用的节点类型" value={type} onChange={(event) => { setType(event.target.value); setIndex(0) }}>
+    {match && <div className="summary-references" role="group" aria-label={taskMenu ? "选择创作任务" : "引用故事节点或批注"}>
+      {!taskMenu && Boolean(records.length || notes.length) && <select aria-label="引用的节点类型" value={type} onChange={(event) => { setType(event.target.value); setIndex(0) }}>
         <option value="">所有类型</option>
         {notes.length > 0 && <option value="annotation">批注</option>}
         {[...new Set(nodes?.map((node) => node.type))].map((key) => <option key={key} value={key}>{nodeLabel(key)}</option>)}
@@ -176,7 +189,7 @@ export function SummaryInput({ label, placeholder, value, document, nodes, onCha
       {options.length ? options.map((node, option) => <button key={`${node.type}:${node.id}`} type="button" data-active={option === index}
         onPointerDown={(event) => event.preventDefault()} onClick={() => choose(node)}>
         <strong>{node.label}</strong><small>{referenceLabel(node.type)}</small>
-      </button>) : <p className="muted">{!nodes ? '正在读取节点…' : nodes.length ? '没有匹配的节点' : '没有可引用的节点'}</p>}
+      </button>) : <p className="muted">{taskMenu ? '没有匹配的任务' : !nodes ? '正在读取节点…' : nodes.length ? '没有匹配的节点' : '没有可引用的节点'}</p>}
     </div>}
   </div>
 }

@@ -66,6 +66,7 @@ module.exports = {
 
     const callProvider = async (providerId, topic, payload) => {
       const knownProvider = providers.find((provider) => provider.id === providerId)
+        ?? (await discover()).find((provider) => provider.id === providerId)
       if (!knownProvider) throw Object.assign(new Error(`未知任务来源：${providerId}`), { code: 'E_INVALID' })
       return ctx.bus.request(`plugin:${providerId}`, topic, payload, { timeoutMs: PROVIDER_TIMEOUT_MS })
     }
@@ -167,6 +168,14 @@ module.exports = {
       send('tasks.changed', { reason: 'cancel' })
       return result
     })
+    for (const action of ['pause', 'resume']) {
+      ctx.bus.onRequest(`tasks.${action}`, async (payload = {}) => {
+        if (!payload.provider || !payload.id) throw Object.assign(new Error('缺少 provider/id'), { code: 'E_INVALID' })
+        const result = await callProvider(payload.provider, `tasks.${action}`, { id: payload.id })
+        send('tasks.changed', { reason: action })
+        return result
+      })
+    }
     ctx.bus.onRequest('tasks.open', (payload) => openWindow(payload || {}))
     ctx.bus.onRequest('command.execute', async (payload = {}) => {
       if (payload.commandId === 'tasks.open') return openWindow()

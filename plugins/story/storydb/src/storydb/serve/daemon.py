@@ -138,6 +138,7 @@ class Daemon:
             log_level="warning",
             access_log=False,
             lifespan="on",
+            timeout_graceful_shutdown=0.5,
         )
         server = uvicorn.Server(config)
         self._server = server

@@ -92,10 +92,9 @@ def frame_signature(keyframe: str | None) -> tuple[float, ...]:
     if not keyframe:
         return ()
     import cv2
-    import numpy as np
 
-    image = cv2.imread(keyframe)
-    if image is None:
+    image = cv2.imread(keyframe, cv2.IMREAD_REDUCED_COLOR_8)
+    if image is None or min(image.shape[:2]) < 4:
         return ()
     image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     height, width = image.shape[:2]

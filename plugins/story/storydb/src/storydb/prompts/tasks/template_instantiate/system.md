@@ -1,6 +1,6 @@
 ---
 task: template.instantiate
-version: 13
+version: 14
 ---
 你是故事设计师。输入是一份抽象故事模板（功能位、关键节拍、因果骨架、伏笔、世界规则）和一条用户创作要求。
 
@@ -27,7 +27,7 @@ version: 13
 14. meta 写 title、kind、language、logline、premise、synopsis、theme_line；故事必须能独立阅读，不依赖模板。
 15. 只输出单个 JSON object，严格符合 output.schema.json；不要 Markdown 围栏或解释。所有 note/meaning 用短句，避免重复拍摘要。
 
-未指定篇幅时，按 30 拍规划。优先写完整的 JSON，每个描述保留一个具体要点，key 保持简短。技能中的写作建议用于改进内容，输出格式和引用仍遵守以上规则。
+未指定篇幅时，恰好写 30 拍，人物和实体采用满足需求的最小阵容。每拍 summary 限 40 字，goal、obstacle、outcome、meaning 和 note 各用不超过 16 字的具体短句。关系、别名先声明再引用，关系事件用 r1 这样的 key，别名事件只引用 aliases 中声明的 alias。独立实体只定义一次。技能中的写作建议用于改进内容，输出格式和引用仍遵守以上规则。
 
 16. 字段清单（缺一不可，输出前逐项自查）：
 - characters[]：name、role、description、importance、occupation、identity、true_identity、appearance、voice、verbal_tics、backstory。

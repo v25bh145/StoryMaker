@@ -12,7 +12,7 @@ from ..errors import (
     TemplateLeakageError,
     TemplateValidationError,
 )
-from ..extract.runner import TaskRunner
+from ..extract.runner import TaskRunner, is_batch_error, parallel_map
 from ..llm import LLM, require_llm
 from ..prompts import PromptRegistry
 from ..serve import observe
@@ -74,6 +74,64 @@ def _issues(exc: Exception) -> str:
     return "\n".join(f"- {line}" for line in lines)
 
 
+def _abstract_digest(runner: TaskRunner, digest: dict[str, Any]) -> dict[str, Any]:
+    beats = digest["beats"]
+    if len(beats) <= 160:
+        return digest
+
+    # Summarize consecutive sections before building one work-wide template.
+    # Every beat reaches a section request, and selected beats keep their references.
+    size = max(80, (len(beats) + 31) // 32)
+    sections = [beats[start:start + size] for start in range(0, len(beats), size)]
+
+    def summarize(section):
+        allowed = {beat["ordinal"] for beat in section}
+
+        def validate(result):
+            if not set(result["ordinals"]) <= allowed:
+                raise ValueError("关键拍编号必须在当前区段内")
+
+        try:
+            return runner.run(
+                "story.digest",
+                {"beats": [{key: beat[key] for key in ("ordinal", "title", "summary", "goal", "outcome")}
+                           for beat in section]},
+                scope=f"beats={section[0]['ordinal']}-{section[-1]['ordinal']}",
+                max_tokens=600, validate=validate, continue_truncated=False,
+            )
+        except LLMError as exc:
+            if not is_batch_error(exc):
+                raise
+            positions = sorted({0, len(section) // 2, len(section) - 1})
+            selected = [section[index] for index in positions]
+            return {
+                "ordinals": [beat["ordinal"] for beat in selected],
+                "overview": "，".join(beat["summary"] or beat["title"] for beat in selected)[:140],
+            }
+
+    summaries = parallel_map(
+        summarize, sections, workers=16,
+        progress=lambda done, total: observe.emit_phase("梳理原作各段转折", done=done, total=total),
+    )
+    chosen = {ordinal for section in summaries for ordinal in section["ordinals"]}
+    chosen.update((beats[0]["ordinal"], beats[-1]["ordinal"]))
+    selected = [beat for beat in beats if beat["ordinal"] in chosen]
+    names = {item["name"] for beat in selected for item in beat["entities"]}
+    entities = sorted(digest["entities"], key=lambda row: row["name"] in names, reverse=True)[:36]
+    characters = sorted(digest["characters"], key=lambda row: row["name"] in names, reverse=True)[:36]
+    names.update(item["name"] for item in characters + entities)
+    plotlines = {name for beat in selected for name in beat["plotlines"]}
+    return {
+        **digest, "sections": summaries, "beats": selected, "characters": characters, "entities": entities,
+        "relations": [row for row in digest["relations"] if row["from"] in names and row["to"] in names][:100],
+        "edges": [row for row in digest["edges"] if row["from"] in chosen and row["to"] in chosen],
+        "plotlines": [row for row in digest["plotlines"] if row["name"] in plotlines][:48],
+        "foreshadows": sorted(digest["foreshadows"], key=lambda row: row["importance"], reverse=True)[:48],
+        "world_rules": digest["world_rules"][:24],
+        "themes": digest["themes"][:24],
+    }
+
+
 def _abstract_prototype(runner, digest, opts, lexicon, history=None):
     """调模型 → 落成原型 → 形状校验；失败时把错误附回去重试（§10.3-7）。"""
     attempts = max(0, opts.max_repair_attempts) + 1
@@ -132,7 +190,7 @@ def abstract_template_db(
     lexicon = load_lexicon(source)
     runner = _runner(llm, prompts, opts)
     observe.emit_phase("提炼故事模板", done=1, total=3)
-    prototype, check = _abstract_prototype(runner, digest, opts, lexicon)
+    prototype, check = _abstract_prototype(runner, _abstract_digest(runner, digest), opts, lexicon)
     observe.emit_phase("保存模板", done=2, total=3)
     persisted = persist(prototype, None, target, story=False, overwrite=opts.overwrite)
     _ = persisted
@@ -158,6 +216,20 @@ def _normalize_instance(data: Any) -> Any:
             if entity.get("kind") in ("vehicle", "weapon", "tool"):
                 entity["kind"] = "item"
             entity.setdefault("importance", 3)
+    # Collapse duplicate declarations only when the identity and kind agree.
+    if isinstance(entities, list):
+        seen = {}
+        unique = []
+        for entity in entities:
+            if isinstance(entity, dict) and entity.get("key") and entity.get("name"):
+                identity = (str(entity["key"]), str(entity["name"]), str(entity.get("kind")))
+                if identity in seen:
+                    prior = seen[identity]
+                    prior.update({key: value for key, value in entity.items() if value and not prior.get(key)})
+                    continue
+                seen[identity] = entity
+            unique.append(entity)
+        data["entities"] = unique
     statuses = {"start": "planted", "setup": "planted", "hint": "emphasized",
                 "payoff": "paid", "resolved": "paid", "subvert": "subverted"}
     events = data.get("foreshadow_beats")

@@ -34,7 +34,7 @@ logger = logging.getLogger("storydb.serve.jobs")
 JOBS_DIR = "jobs"
 CANCEL_GRACE_SECONDS = 1.5
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
-ACTIVE_STATES = frozenset({"queued", "running"})
+ACTIVE_STATES = frozenset({"queued", "running", "pausing"})
 
 
 class JobError(StoryDBError):
@@ -92,6 +92,9 @@ class Job:
     finished_at: str | None = None
     cancel_requested: bool = False
     interrupted: bool = False
+    resumable: bool = True
+    auto_resume: bool = False
+    attempts: int = 0
     pid: int | None = None
     history_id: str | None = None
     history_session: str | None = None
@@ -127,6 +130,9 @@ class Job:
             "startedAt": self.started_at,
             "finishedAt": self.finished_at,
             "interrupted": self.interrupted,
+            "resumable": self.resumable,
+            "autoResume": self.auto_resume,
+            "attempts": self.attempts,
             "pid": self.pid,
         }
 
@@ -155,6 +161,9 @@ class Job:
         job.cancel_requested = bool(raw.get("cancelRequested", False))
         job.interrupted = bool(raw.get("interrupted", False))
         job.pid = raw.get("pid")
+        job.resumable = bool(raw.get("resumable", False))
+        job.auto_resume = bool(raw.get("autoResume", False))
+        job.attempts = int(raw.get("attempts", 0))
         return job
 
 
@@ -185,6 +194,7 @@ class JobManager:
         self._on_finish = on_finish
         self._on_progress = on_progress
         self._procs: dict[str, subprocess.Popen] = {}
+        self._drainers: set[threading.Thread] = set()
         self._stopping = False
 
     # ---------------------------------------------------------------- 路径
@@ -292,8 +302,9 @@ class JobManager:
                 return job
             job.cancel_requested = True
             self._append(job, {"type": "cancel-requested"})
+            self._write_record(job)
             self.cancel_path(job.id).touch()
-            queued = job.state == "queued"
+            queued = job.state in {"queued", "paused"}
             proc = self._procs.get(job.id)
         if queued:
             self._finalize(job, 0, forced="cancelled")
@@ -301,6 +312,54 @@ class JobManager:
         if proc is not None:
             threading.Thread(target=self._escalate, args=(job, proc), daemon=True).start()
         return job
+
+    def pause(self, job_id: str, *, auto_resume: bool = False) -> Job:
+        with self._lock:
+            job = self.get(job_id)
+            if job.state not in {"queued", "running"} or job.cancel_requested:
+                return job
+            job.auto_resume = auto_resume
+            job.state = "pausing" if job.state == "running" else "paused"
+            self._append(job, {"type": job.state})
+            self._write_record(job)
+            if job.state == "pausing":
+                self.cancel_path(job.id).touch()
+            return job
+
+    def resume(self, job_id: str, *, env_extra: dict[str, str] | None = None) -> Job:
+        with self._lock:
+            job = self.get(job_id)
+            if job.state != "paused" or self._stopping:
+                return job
+            if env_extra is not None:
+                self._env_extra[job.id] = dict(env_extra)
+            self.cancel_path(job.id).unlink(missing_ok=True)
+            job.state = "queued"
+            job.auto_resume = False
+            job.cancel_requested = False
+            job.error = None
+            job.finished_at = None
+            self._append(job, {"type": "queued"})
+            self._write_record(job)
+            self._pump()
+            return job
+
+    def set_workers(self, count: int) -> None:
+        if type(count) is not int or not 1 <= count <= 8:
+            raise JobError("并发任务数必须为 1 到 8")
+        with self._lock:
+            self.max_workers = count
+            self._pump()
+
+    def _result_path(self, job: Job) -> Path:
+        return self.dir / f"{job.id}.result"
+
+    def _saved_result(self, job: Job) -> dict | None:
+        try:
+            result = json.loads(self._result_path(job).read_text(encoding="utf-8"))
+            return result if isinstance(result, dict) else None
+        except (OSError, ValueError):
+            return None
 
     # ---------------------------------------------------------------- 外部写者
     @contextmanager
@@ -346,7 +405,7 @@ class JobManager:
         with self._lock:
             if self._stopping:
                 return
-            running = sum(1 for job in self._jobs.values() if job.state == "running")
+            running = len(self._procs)
             for job in sorted(self._jobs.values(), key=lambda item: item.created_at):
                 if running >= self.max_workers:
                     return
@@ -357,13 +416,14 @@ class JobManager:
 
     def _start(self, job: Job) -> None:
         job.state = "running"
-        job.started_at = _now()
+        job.attempts += 1
+        job.started_at = job.started_at or _now()
         cleanup_module.sweep_project_dir(job.db_path)
         cleanup_module.sweep_work_dir(_work_dir(job))
         record = self.record_path(job.id)
         self._write_record(job)
         self._append(job, {"type": "started"})
-        log = self.log_path(job.id).open("w", encoding="utf-8")
+        log = self.log_path(job.id).open("a", encoding="utf-8")
         env = self._worker_env(job)
         env["PYTHONUNBUFFERED"] = "1"
         source = str(Path(__file__).resolve().parents[2])
@@ -379,12 +439,13 @@ class JobManager:
             env=env,
             cwd=str(self.state_dir),
         )
-        self._env_extra.pop(job.id, None)
         job.pid = proc.pid
         self._procs[job.id] = proc
         self._append(job, {"type": "worker", "pid": proc.pid})
         self._write_record(job)
-        threading.Thread(target=self._drain, args=(job, proc, log), daemon=True).start()
+        drainer = threading.Thread(target=self._drain, args=(job, proc, log), daemon=True)
+        self._drainers.add(drainer)
+        drainer.start()
 
     def _worker_env(self, job: Job) -> dict[str, str]:
         """Pass per-request secrets to the worker without writing them to the job record."""
@@ -422,7 +483,11 @@ class JobManager:
                 log.close()
             except Exception:
                 pass
-        self._finalize(job, proc.returncode if proc.returncode is not None else 1)
+        try:
+            self._finalize(job, proc.returncode if proc.returncode is not None else 1)
+        finally:
+            with self._lock:
+                self._drainers.discard(threading.current_thread())
 
     def _ingest(self, job: Job, payload: dict[str, Any]) -> None:
         kind = payload.get("type")
@@ -454,6 +519,21 @@ class JobManager:
         with self._lock:
             if job.terminal:
                 return
+            saved = self._saved_result(job)
+            if job.state == "pausing" and not job.cancel_requested and returncode != 0 and saved is None:
+                job.state = "paused"
+                job.pid = None
+                job.error = None
+                self._procs.pop(job.id, None)
+                self.cancel_path(job.id).unlink(missing_ok=True)
+                self._append(job, {"type": "paused"})
+                self._write_record(job)
+                self._pump()
+                return
+            if saved is not None and not job.cancel_requested:
+                job.result = saved
+                job.error = None
+                returncode = 0
             if forced == "cancelled" or job.cancel_requested or returncode == 3:
                 job.state = "cancelled"
             elif job.error is not None or returncode != 0:
@@ -469,6 +549,7 @@ class JobManager:
             if job.state == "succeeded":
                 job.progress = {**job.progress, "percent": 100}
             job.pid = None
+            job.auto_resume = False
             capture = self._history_jobs.pop(job.id, None)
             if capture:
                 session, target, before = capture
@@ -526,7 +607,7 @@ class JobManager:
             job.seq += 1
             event = {"jobId": job.id, "seq": job.seq, "ts": _now()}
             event.update(payload)
-            update = payload.get("type") in {"queued", "started", "phase", "cancel-requested", "finished", "cancelled"}
+            update = payload.get("type") in {"queued", "started", "phase", "pausing", "paused", "cancel-requested", "finished", "cancelled"}
             if update:
                 event.update(job.progress_update())
                 event.setdefault("kind", job.kind)
@@ -566,6 +647,8 @@ class JobManager:
         payload = job.as_dict()
         payload["stateDir"] = str(self.state_dir)
         payload["cancelFile"] = str(self.cancel_path(job.id))
+        payload["resultFile"] = str(self._result_path(job))
+        payload["checkpointDir"] = str(self.dir / job.id)
         return payload
 
     def _write_record(self, job: Job) -> None:
@@ -579,7 +662,7 @@ class JobManager:
 
     # ---------------------------------------------------------------- 恢复
     def recover(self) -> list[Job]:
-        """守护进程重启：内存里没有的作业从记录里捞回来，残留 running 标 interrupted。"""
+        """恢复可续跑作业，兼容没有续跑检查点的旧记录。"""
         recovered: list[Job] = []
         for path in sorted(self.dir.glob("*.json")):
             if path.name.endswith(".json.tmp"):
@@ -591,7 +674,36 @@ class JobManager:
                 continue
             with self._lock:
                 self._jobs.setdefault(job.id, job)
-                if job.state in ACTIVE_STATES:
+                if not job.terminal:
+                    for event in self.read_events(job.id, after_seq=job.seq):
+                        job.seq = max(job.seq, int(event["seq"]))
+                spec = KINDS.get(job.kind)
+                if spec and job.resumable and job.state in ACTIVE_STATES | {"paused"}:
+                    if job.cancel_requested:
+                        self._finalize(job, 3, forced="cancelled")
+                        recovered.append(job)
+                        continue
+                    saved = self._saved_result(job)
+                    if saved is not None:
+                        job.result = saved
+                        self._finalize(job, 0)
+                        recovered.append(job)
+                        continue
+                    job.auto_resume = job.auto_resume or job.state in {"queued", "running"}
+                    job.state = "paused"
+                    job.pid = None
+                    job.error = None
+                    if spec.writes:
+                        target = resolve_db(job.args["out_db"]) if job.kind == "template" and job.args.get("out_db") else job.db_path
+                        for destination in {job.db_path, target}:
+                            self._owners[destination] = job.id
+                    cleanup_module.sweep_project_dir(job.db_path)
+                    cleanup_module.sweep_work_dir(_work_dir(job))
+                    self._append(job, {"type": "paused"})
+                    self._write_record(job)
+                    self.cancel_path(job.id).unlink(missing_ok=True)
+                    recovered.append(job)
+                elif job.state in ACTIVE_STATES:
                     job.state = "failed"
                     job.interrupted = True
                     job.error = {
@@ -614,25 +726,33 @@ class JobManager:
     def shutdown(self) -> None:
         with self._lock:
             self._stopping = True
-            active = [job for job in self._jobs.values() if job.state in ACTIVE_STATES]
-            procs = dict(self._procs)
-        for job in active:
-            self.cancel_path(job.id).touch()
-        for job, proc in ((job, procs.get(job.id)) for job in active):
-            if proc is not None:
-                try:
-                    proc.terminate()
-                except ProcessLookupError:  # pragma: no cover
-                    pass
-        deadline = time.monotonic() + 2.0
-        for job in active:
-            proc = procs.get(job.id)
-            while proc is not None and proc.poll() is None and time.monotonic() < deadline:
+            for job in self._jobs.values():
+                if job.resumable:
+                    self.pause(job.id, auto_resume=True)
+            procs = tuple(self._procs.values())
+            drainers = tuple(self._drainers)
+        # Give active checkpoints time to close the worker before stopping it.
+        deadline = time.monotonic() + 1.0
+        for proc in procs:
+            while proc.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.02)
-            if proc is not None and proc.poll() is None:
+        waiting = [proc for proc in procs if proc.poll() is None]
+        for proc in waiting:
+            try:
+                proc.terminate()
+            except ProcessLookupError:
+                pass
+        deadline = time.monotonic() + 0.3
+        for proc in waiting:
+            if proc.poll() is None:
                 try:
+                    proc.wait(timeout=max(0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
                     proc.kill()
-                except ProcessLookupError:  # pragma: no cover
+                    proc.wait()
+                except ProcessLookupError:
                     pass
-            with self._lock:
-                self._finalize(job, 3, forced="cancelled")
+        # The drainers persist each final state after handling the worker's output.
+        for drainer in drainers:
+            if drainer is not threading.current_thread():
+                drainer.join()

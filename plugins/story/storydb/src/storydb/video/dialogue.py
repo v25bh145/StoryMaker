@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -131,7 +132,8 @@ def ocr_cues(
     capture = cv2.VideoCapture(str(video))
     if not capture.isOpened():
         raise DialogueError("OpenCV 打不开视频", details={"path": str(video)})
-    engine = RapidOCR()
+    # Detect on a reduced band. Recognition still reads the original glyphs.
+    engine = RapidOCR(det_limit_side_len=480, det_limit_type="max", det_model_path=None)
     step = max(0.2, 1.0 / sample_fps)
     moments = []
     t = 0.0
@@ -250,7 +252,7 @@ def collect_cues(video: str | Path, probe: Probe, *, ocr_fps: float = 1.0, allow
     return [], "none"
 
 
-def cues_in_range(cues: list[Cue], start_ms: int, end_ms: int) -> list[Cue]:
+def cues_in_range(cues: Sequence[Cue], start_ms: int, end_ms: int) -> list[Cue]:
     return [cue for cue in cues if cue.start_ms < end_ms and cue.end_ms > start_ms]
 
 

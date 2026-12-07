@@ -132,7 +132,7 @@ function createAggregator(options = {}) {
     if (Array.isArray(event.warnings) && event.warnings.length > 0) current.warnings = event.warnings
     if (event.error) current.error = event.error
 
-    if (type === 'queued') current.state = 'queued'
+    if (['queued', 'pausing', 'paused'].includes(type)) current.state = type
     else if (type === 'started') {
       current.state = 'running'
       current.startedAt = current.startedAt ?? updatedAt

@@ -6,8 +6,8 @@
   "properties": {
     "openings": {
       "type": "array",
-      "minItems": 3,
-      "maxItems": 3,
+      "minItems": 1,
+      "maxItems": 6,
       "items": {
         "$ref": "#/$defs/opening"
       }

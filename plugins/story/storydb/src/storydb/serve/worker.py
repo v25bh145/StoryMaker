@@ -23,6 +23,7 @@ from typing import Any, Sequence
 
 from . import observe
 from ..errors import StoryDBError
+from ..fsutil import atomic_write_text
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -33,6 +34,8 @@ def emit(payload: dict[str, Any]) -> None:
     """写一行协议事件。调用方负责保证 payload 可 JSON 序列化。"""
     line = json.dumps(payload, ensure_ascii=False, default=str)
     with _protocol_lock:
+        if _RESULT_PATH and payload.get("type") == "result":
+            atomic_write_text(_RESULT_PATH, json.dumps(payload.get("result"), ensure_ascii=False, default=str))
         _PROTOCOL.write(line + "\n")
         _PROTOCOL.flush()
 
@@ -44,8 +47,11 @@ class _Sink:
         self.cancel_file = cancel_file
 
     def __call__(self, event: dict[str, Any]) -> bool:
-        emit(event)
-        return not (self.cancel_file is not None and self.cancel_file.exists())
+        try:
+            emit(event)
+        except BrokenPipeError:
+            return False
+        return not (event["type"] in {"phase", "call"} and self.cancel_file is not None and self.cancel_file.exists())
 
 
 def run_fake(job: dict[str, Any]) -> None:
@@ -149,12 +155,17 @@ def _read_record(path: Path) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    global _PROTOCOL
+    global _PROTOCOL, _RESULT_PATH
     parser = argparse.ArgumentParser(prog="storydb.serve.worker")
     parser.add_argument("--job-file", required=True, help="作业记录 json 的路径")
     args = parser.parse_args(argv)
 
     record = _read_record(Path(args.job_file))
+    _RESULT_PATH = Path(record["resultFile"]) if record.get("resultFile") else None
+    if checkpoint := record.get("checkpointDir"):
+        os.environ["STORYDB_JOB_CHECKPOINT"] = checkpoint
+        if record["kind"] == "build_text":
+            record["args"].setdefault("work_dir", str(Path(checkpoint) / "work"))
     # 先把原始 fd 1 存起来做协议，再把 fd 1 换成 stderr。
     _PROTOCOL = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
     os.dup2(2, 1)
@@ -194,6 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 _PROTOCOL: Any = None
+_RESULT_PATH: Path | None = None
 _protocol_lock = threading.Lock()
 
 if __name__ == "__main__":  # pragma: no cover

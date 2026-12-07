@@ -35,6 +35,7 @@ class GLMLLM:
             max_tokens=request.max_tokens or self.max_tokens_for(request.task),
             temperature=request.temperature if request.temperature is not None else 0.2,
             **({"structured_retry": True} if request.structured_retry else {}),
+            **({"json_mode": True} if request.task == "video.shot_batch" and request.json_mode else {}),
             **({"retry_rate_limits": False} if not self.retry_rate_limits else {}),
         )
         raw = self.client.last_usage

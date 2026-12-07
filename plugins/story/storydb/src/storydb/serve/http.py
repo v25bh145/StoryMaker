@@ -170,6 +170,35 @@ def build_routes(
             return JSONResponse(error_payload(exc), status_code=404)
         return JSONResponse({"ok": True, "job": job.as_dict()}, status_code=202)
 
+    async def job_control(request: Request) -> JSONResponse:
+        if jobs is None:
+            return JSONResponse(error_payload(JobError("未启用作业表")), status_code=503)
+        body = await _body(request)
+        job_id = request.path_params["jobId"]
+        try:
+            if request.url.path.endswith("/pause"):
+                job = jobs.pause(job_id)
+            else:
+                current = jobs.get(job_id)
+                models = checked_models(body.get("models")) if "models" in body else None
+                if current.kind in preflight.VIDEO_KINDS and models is not None:
+                    preflight.check_video(current.args, models)
+                job = jobs.resume(job_id, env_extra=worker_model_env(models) if models is not None else None)
+        except JobNotFound as exc:
+            return JSONResponse(error_payload(exc), status_code=404)
+        except StoryDBError as exc:
+            return JSONResponse(error_payload(exc), status_code=400)
+        return JSONResponse({"ok": True, "job": job.as_dict()}, status_code=202)
+
+    async def job_workers(request: Request) -> JSONResponse:
+        if jobs is None:
+            return JSONResponse(error_payload(JobError("未启用作业表")), status_code=503)
+        try:
+            jobs.set_workers((await _body(request)).get("maxWorkers"))
+        except JobError as exc:
+            return JSONResponse(error_payload(exc), status_code=400)
+        return JSONResponse({"ok": True, "maxWorkers": jobs.max_workers})
+
     async def job_events(request: Request) -> JSONResponse:
         """事件分页读：给宿主的快照补齐用，SSE 才是常规通道。"""
         if jobs is None:
@@ -192,8 +221,11 @@ def build_routes(
         Route("/api/events", events_endpoint, methods=["GET"]),
         Route("/api/jobs", jobs_create, methods=["POST"]),
         Route("/api/jobs", jobs_index, methods=["GET"]),
+        Route("/api/jobs/concurrency", job_workers, methods=["POST"]),
         Route("/api/jobs/{jobId}", job_detail, methods=["GET"]),
         Route("/api/jobs/{jobId}/logs", job_logs, methods=["GET"]),
         Route("/api/jobs/{jobId}/cancel", job_cancel, methods=["POST"]),
+        Route("/api/jobs/{jobId}/pause", job_control, methods=["POST"]),
+        Route("/api/jobs/{jobId}/resume", job_control, methods=["POST"]),
         Route("/api/jobs/{jobId}/events", job_events, methods=["GET"]),
     ]

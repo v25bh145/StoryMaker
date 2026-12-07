@@ -26,14 +26,14 @@ export function TaskProgress({ id, job, cancelling = false, summary, label }: {
   const locale = useSyncExternalStore(sdk.onLocaleChanged, sdk.getLocale)
   if (!id) return null
   const state = job?.state ?? 'queued'
-  const stopping = (cancelling || job?.cancelRequested) && (state === 'queued' || state === 'running')
+  const stopping = (cancelling || job?.cancelRequested) && ['queued', 'running', 'pausing', 'paused'].includes(state)
   const activity = state === 'running' ? taskActivity(job, locale) ||
     (locale === 'en' ? 'Starting the task' : '正在准备任务') : ''
   const steps = state === 'queued' ? { value: 0, max: 100 } : jobSteps(job)
   const progressLabel = label ?? (locale === 'en' ? 'Task progress' : '任务进度')
   const stateLabel = state === 'succeeded' && locale === 'zh-CN' ? '任务已完成' : taskState(stopping ? 'cancel_requested' : state, locale)
   return <div className="story-task-progress">
-    <div role={summary || state === 'running' || state === 'queued' ? 'status' : undefined}>
+    <div role="status">
       <strong>{summary || stateLabel}</strong>
       {activity && <span> · {activity}</span>}
       {!summary && steps.value !== undefined && <span> · {Math.round(100 * steps.value / steps.max)}%</span>}

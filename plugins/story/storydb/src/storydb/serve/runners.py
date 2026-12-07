@@ -190,7 +190,7 @@ def run_render(job: Mapping[str, Any]) -> dict[str, Any]:
         str(args["prompt"]),
         Path(args["out_dir"]),
         llm=text_model(job.get("models", {})),
-        options=RenderOptions(include_heading=bool(args.get("include_heading", True))),
+        options=RenderOptions(include_heading=bool(args.get("include_heading", True)), resume_id=job.get("id")),
     )
     if result.drafts and all(draft.status == "failed" for draft in result.drafts):
         raise RenderError(result.drafts[0].error or "没有生成可用的渲染结果")

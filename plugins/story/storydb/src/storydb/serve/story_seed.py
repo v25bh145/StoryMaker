@@ -21,9 +21,17 @@ def analyze(job: dict, *, llm=None) -> dict:
     prompt, form = args.get("prompt"), args.get("kind")
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 12000 or form not in FORMS:
         raise read.InvalidError("请输入一句创作设想并选择体裁")
-    observe.emit_phase("构思三个开场")
+    count = args.get("opening_count", 3)
+    if type(count) is not int or not 1 <= count <= 6:
+        raise read.InvalidError("开场数量必须为 1 到 6")
+    observe.emit_phase("构思开场方案")
+
+    def validate(result):
+        if len(result["openings"]) != count:
+            raise ValueError(f"请提供恰好 {count} 个开场方案")
+        _check_openings(result)
     runner = TaskRunner(require_llm(llm), PromptRegistry(), BuildOptions())
-    result = runner.run("story.seed", {"创作设想": prompt, "体裁": form}, validate=_check_openings, include_schema_requirements=True)
+    result = runner.run("story.seed", {"创作设想": prompt, "体裁": form, "开场数量": count}, validate=validate, include_schema_requirements=True)
     return {**result, "form": form}
 
 
@@ -33,7 +41,7 @@ def _check_openings(result):
         if len(names) != len(set(names)):
             raise ValueError("同一开场的角色名必须唯一")
     if len(result["openings"]) > 1 and len({item["summary"].strip() for item in result["openings"]}) != len(result["openings"]):
-        raise ValueError("请提供三种不同的开场")
+        raise ValueError("开场方案的摘要必须互不相同")
 
 
 def apply(path: str, job, index, opening, *, jobs) -> dict:

@@ -6,6 +6,7 @@
     "episodes"
   ],
   "properties": {
+    "unassigned_reason": {"type": "string", "minLength": 1},
     "draft": {
       "type": "object",
       "required": [

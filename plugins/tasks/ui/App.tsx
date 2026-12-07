@@ -5,7 +5,7 @@ import { taskActivity, taskKind, taskState } from '../../../packages/plugin-sdk/
 const sdk = bridge()
 const PAGE_SIZE = 20
 
-type JobState = 'queued' | 'running' | 'cancel_requested' | 'succeeded' | 'failed' | 'cancelled'
+type JobState = 'queued' | 'running' | 'paused' | 'pausing' | 'cancel_requested' | 'succeeded' | 'failed' | 'cancelled'
 
 interface Job {
   id: string
@@ -62,7 +62,7 @@ interface LogsResult {
   lines: number
 }
 
-const jobStates: JobState[] = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'cancel_requested']
+const jobStates: JobState[] = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'paused', 'pausing', 'cancel_requested']
 
 function timeText(value: string | undefined, locale: AppLocale): string {
   if (!value) return '—'
@@ -79,7 +79,7 @@ function progressOf(job: Job): number | null {
 }
 
 function stateOf(job: Job): JobState {
-  return job.cancelRequested && (job.state === 'queued' || job.state === 'running') ? 'cancel_requested' : job.state
+  return job.cancelRequested && ['queued', 'running', 'pausing', 'paused'].includes(job.state) ? 'cancel_requested' : job.state
 }
 
 function errorText(error: NonNullable<Job['error']>): string {
@@ -194,7 +194,7 @@ function TasksApp(): React.ReactElement {
   useEffect(() => {
     if (!selected) return
     void loadDetail(selected.provider, selected.id)
-    if (!currentState || !['queued', 'running', 'cancel_requested'].includes(currentState)) return
+    if (!currentState || !['queued', 'running', 'pausing', 'cancel_requested'].includes(currentState)) return
     const timer = window.setInterval(() => void loadDetail(selected.provider, selected.id), 3000)
     return () => window.clearInterval(timer)
   }, [selected, currentState, loadDetail])
@@ -223,6 +223,8 @@ function TasksApp(): React.ReactElement {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const running = useMemo(() => jobs.filter((job) => job.state === 'running' || job.state === 'queued').length, [jobs])
 
+  const openConcurrency = () => void sdk.request('main', 'settings.open', { section: 'story-settings' }).catch((cause) => flash(String(cause)))
+
   const cancel = async (job: Job) => {
     const choice = await sdk.confirm({
       title: '取消任务',
@@ -240,6 +242,19 @@ function TasksApp(): React.ReactElement {
       await load()
     } catch (cause) {
       flash(`取消失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const control = async (job: Job, action: 'pause' | 'resume') => {
+    setBusy(true)
+    try {
+      await sdk.request('plugin:tasks', `tasks.${action}`, { provider: job.provider, id: job.id })
+      await load()
+      await loadDetail(job.provider, job.id)
+    } catch (cause) {
+      flash(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
@@ -271,6 +286,7 @@ function TasksApp(): React.ReactElement {
           <p>{running > 0 ? t(`${running} 个任务进行中`, `${running} active`) : t('后台任务会在这里汇总', 'Background tasks appear here')}</p>
         </div>
         <div className="detail-actions">
+          <button onClick={openConcurrency}>{t('并发设置', 'Concurrency Settings')}</button>
           <button onClick={() => void generate()}>{t('由提示词生成…', 'Generate from Prompt…')}</button>
           <button onClick={() => void sdk.request('main', 'settings.open', { section: 'tasks-settings' }).catch((cause) => flash(cause.message))}>{t('设置', 'Settings')}</button>
         </div>
@@ -363,9 +379,13 @@ function TasksApp(): React.ReactElement {
               </div>
               <div className="detail-actions">
                 {current.kind === 'story_generate' && current.state === 'succeeded' && <button onClick={() => void generate(current)}>{t('审阅生成内容', 'Review Generated Changes')}</button>}
+                {current.provider === 'story' && ['queued', 'running'].includes(stateOf(current)) &&
+                  <button disabled={busy} onClick={() => void control(current, 'pause')}>{t('暂停任务', 'Pause Task')}</button>}
+                {current.provider === 'story' && current.state === 'paused' &&
+                  <button disabled={busy} onClick={() => void control(current, 'resume')}>{t('继续任务', 'Resume Task')}</button>}
                 <button
                   className="danger"
-                  disabled={busy || !['queued', 'running'].includes(stateOf(current))}
+                  disabled={busy || !['queued', 'running', 'pausing', 'paused'].includes(stateOf(current))}
                   onClick={() => void cancel(current)}
                 >
                   {t('取消任务', 'Cancel Task')}

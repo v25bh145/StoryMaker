@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import logging
 import math
+import tempfile
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
@@ -25,6 +27,7 @@ from ..prompts import PromptRegistry
 from ..source.matter import is_back_matter_heading, is_matter_heading, is_promo_line
 from ..types import BuildOptions, VideoBuildOptions, VideoBuildResult, Warning
 from .dialogue import collect_cues, cues_in_range, find_external_subtitle
+from .media import scan_video
 from .models import BeatSpan, CharacterMention, Cue, Probe, SceneSpan, Shot, ShotEvidence
 from .probe import probe_video
 from .segment import Span, boundary_strength, describe_shot, dp_cut, llm_merge, merge_ranges
@@ -39,6 +42,7 @@ from .semantics import (
     format_character,
     format_location,
     scene_attributes,
+    shot_batch_evidence,
     shot_evidence,
 )
 from .shots import detect_shots, extract_keyframes, frame_signature
@@ -48,6 +52,7 @@ from .write import build_scene_spans, write_scene_beats, write_shots
 logger = logging.getLogger("storydb.video")
 
 _LOCATION_ALIASES = {"未知地点": "", "未知": "", "": ""}
+_VISION_BATCH_SIZE = 16
 
 
 def run_video_pipeline(
@@ -66,13 +71,42 @@ def run_video_pipeline(
     if not video_path.is_file():
         raise FileNotFoundError(f"视频不存在：{video_path}")
     db_target = Path(db_path).expanduser().resolve()
+    if db_target.exists() and not options.overwrite:
+        raise PersistenceError("目标库已存在")
     work = Path(options.work_dir).expanduser() if options.work_dir else db_target.parent / "work" / video_path.stem
     work.mkdir(parents=True, exist_ok=True)
 
     observe.emit_phase("读取视频", done=0, total=8)
     probe = _probe_stage(video_path, work, options)
     observe.emit_phase("提取台词", done=1, total=8)
-    cues, cue_source = _dialogue_stage(video_path, probe, work, options)
+    registry = prompts if prompts is not None else PromptRegistry()
+    media = None
+    early_evidences: dict[int, ShotEvidence] = {}
+    if (not (work / "shots.meta.json").exists() or not options.reuse_cache) and not options.retest_task:
+        # Preserve priority for external and embedded subtitle streams.
+        use_ocr = not (options.skip_ocr or find_external_subtitle(video_path) or probe.subtitle_streams)
+        early_vision = (
+            probe.duration_sec >= 300 and not options.skip_vlm and isinstance(vlm, GLMClient)
+            and vlm.model.lower().startswith("glm-4.6v")
+            and (use_ocr or options.skip_ocr)
+        )
+        if early_vision:
+            media, early_evidences = _scan_with_vision(probe, work, options, vlm, registry, use_ocr=use_ocr)
+        else:
+            media = scan_video(probe, work, ocr_fps=options.ocr_fps if use_ocr else None)
+    if media is None:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            shot_future = pool.submit(_shots_stage, video_path, probe, work, options)
+            cues, cue_source = _dialogue_stage(video_path, probe, work, options)
+            shots = shot_future.result()
+    else:
+        shots, ocr_cues = media
+        _cache_shots(video_path, work, shots)
+        if use_ocr:
+            cues, cue_source = ocr_cues, "ocr" if ocr_cues else "none"
+            _cache_dialogue(video_path, work, options, cues, cue_source)
+        else:
+            cues, cue_source = _dialogue_stage(video_path, probe, work, options)
     observe.emit_phase("筛选非剧情字幕", done=2, total=8)
     credits_start = next((
         cue.start_ms for cue in cues
@@ -98,11 +132,12 @@ def run_video_pipeline(
     logger.info("台词 %d 条（%s）", len(cues), cue_source)
 
     observe.emit_phase("识别镜头", done=2, total=8)
-    shots = _shots_stage(video_path, probe, work, options)
     logger.info("镜头 %d 个", len(shots))
 
-    registry = prompts if prompts is not None else PromptRegistry()
-    model_inputs = [observe.job_skills(), _file_identity(video_path), [asdict(cue) for cue in cues]]
+    model_inputs = [
+        observe.job_skills(), _file_identity(video_path), registry.versions(),
+        [(shot.start_ms, shot.end_ms) for shot in shots], [asdict(cue) for cue in cues],
+    ]
     if llm is not None and options.use_llm:
         cache_key = getattr(llm, "cache_key", None)
         model_inputs.append(cache_key("video.beats") if callable(cache_key) else type(llm).__qualname__)
@@ -116,7 +151,7 @@ def run_video_pipeline(
     model_work = work / "models" / fingerprint
     model_work.mkdir(parents=True, exist_ok=True)
     observe.emit_phase("分析画面内容", done=3, total=8)
-    evidences = _vision_stage(model_work, shots, cues, options, client=vlm, registry=registry)
+    evidences = _vision_stage(model_work, shots, cues, options, client=vlm, registry=registry, initial=early_evidences)
     logger.info("视觉证据 %d 条", sum(1 for item in evidences.values() if item.description))
 
     # Vision can resume with more evidence. Keep downstream caches tied to what the passes actually saw.
@@ -275,9 +310,14 @@ def _dialogue_stage(video: Path, probe: Probe, work: Path, options: VideoBuildOp
         except (OSError, KeyError, ValueError, TypeError):
             logger.warning("字幕缓存无法读取，重新提取")
     cues, source = collect_cues(video, probe, ocr_fps=options.ocr_fps, allow_ocr=not options.skip_ocr)
-    atomic_write_text(path, "\n".join(json.dumps(asdict(cue), ensure_ascii=False) for cue in cues))
-    atomic_write_text(meta, json.dumps({"source": source, "identity": identity}, ensure_ascii=False))
+    _cache_dialogue(video, work, options, cues, source)
     return cues, source
+
+
+def _cache_dialogue(video, work, options, cues, source):
+    identity = [_file_identity(video), _file_identity(find_external_subtitle(video)), options.skip_ocr, options.ocr_fps]
+    atomic_write_text(work / "cues.jsonl", "\n".join(json.dumps(asdict(cue), ensure_ascii=False) for cue in cues))
+    atomic_write_text(work / "cues.meta.json", json.dumps({"source": source, "identity": identity}, ensure_ascii=False))
 
 
 def _shots_stage(video: Path, probe: Probe, work: Path, options: VideoBuildOptions) -> list[Shot]:
@@ -293,9 +333,60 @@ def _shots_stage(video: Path, probe: Probe, work: Path, options: VideoBuildOptio
             logger.warning("镜头缓存无法读取，重新识别")
     shots = detect_shots(video, probe)
     shots = extract_keyframes(video, shots, work / "keyframes")
-    atomic_write_text(path, json.dumps([asdict(shot) for shot in shots], ensure_ascii=False, indent=2))
-    atomic_write_text(work / "shots.meta.json", json.dumps(identity))
+    _cache_shots(video, work, shots)
     return shots
+
+
+def _cache_shots(video, work, shots):
+    atomic_write_text(work / "shots.json", json.dumps([asdict(shot) for shot in shots], ensure_ascii=False))
+    atomic_write_text(work / "shots.meta.json", json.dumps(_file_identity(video)))
+
+
+def _scan_with_vision(
+    probe: Probe, work: Path, options: VideoBuildOptions, client: GLMClient, registry: PromptRegistry,
+    *, use_ocr: bool,
+) -> tuple[tuple[list[Shot], list[Cue]] | None, dict[int, ShotEvidence]]:
+    # Decode independently while the previous chunks use the network.
+    parallel_chunks = min(4, max(1, options.max_workers // 3))
+    vision_options = replace(options, max_workers=max(1, min(3, options.max_workers // parallel_chunks)))
+    with tempfile.TemporaryDirectory(dir=work, prefix="early-vision-") as scratch:
+        with ThreadPoolExecutor(max_workers=parallel_chunks) as pool:
+            futures = []
+            pending: list[Shot] = []
+            latest_cues: list[Cue] = []
+            group_size = _VISION_BATCH_SIZE * vision_options.max_workers
+
+            def submit(shots: list[Shot]) -> None:
+                story_cues = [
+                    cue for cue in latest_cues
+                    if not (is_promo_line(cue.text) or is_matter_heading(cue.text)
+                            or (cue.speaker and is_matter_heading(cue.speaker)))
+                ]
+                futures.append(pool.submit(
+                    _vision_stage, Path(scratch) / str(shots[0].index), shots, story_cues,
+                    vision_options, client=client, registry=registry,
+                ))
+
+            def enqueue(shots: list[Shot], cues: list[Cue]) -> None:
+                nonlocal latest_cues
+                latest_cues = cues
+                pending.extend(shots)
+                while len(pending) >= group_size:
+                    submit(pending[:group_size])
+                    del pending[:group_size]
+
+            media = scan_video(probe, work, ocr_fps=options.ocr_fps if use_ocr else None, on_shots=enqueue)
+            if media is not None and pending:
+                submit(pending)
+            evidence = {}
+            for future in futures:
+                try:
+                    result = future.result()
+                except VLMError:
+                    # The regular stage retries any missing shots with the full context.
+                    continue
+                evidence.update((index, row) for index, row in result.items() if row != ShotEvidence())
+    return media, evidence if media is not None else {}
 
 
 def _vision_stage(
@@ -306,6 +397,7 @@ def _vision_stage(
     *,
     client: Any | None = None,
     registry: PromptRegistry | None = None,
+    initial: Mapping[int, ShotEvidence] | None = None,
 ) -> dict[int, ShotEvidence]:
     directory = work / "shot-evidence"
     directory.mkdir(parents=True, exist_ok=True)
@@ -322,7 +414,12 @@ def _vision_stage(
                 continue
             except (AttributeError, OSError, TypeError, ValueError):
                 logger.warning("镜头 %d 的缓存无法读取，将重新分析", shot.index + 1)
-        pending.append(shot)
+        if initial is not None and shot.index in initial:
+            evidence = initial[shot.index]
+            evidences[shot.index] = evidence
+            atomic_write_text(path, json.dumps(asdict(evidence), ensure_ascii=False, default=_json_default))
+        else:
+            pending.append(shot)
     if not pending:
         return evidences
     if options.skip_vlm:
@@ -336,8 +433,14 @@ def _vision_stage(
     native = not isinstance(client, GLMClient)
     vlm_runner = TaskRunner(GLMLLM(client, retry_rate_limits=False), registry or PromptRegistry(), options)
 
+    def save(shot: Shot, evidence: ShotEvidence) -> None:
+        atomic_write_text(
+            directory / f"shot-{shot.index + 1:04d}.json",
+            json.dumps(asdict(evidence), ensure_ascii=False, default=_json_default),
+        )
+
     def work_one(shot: Shot) -> ShotEvidence:
-        dialogue = " / ".join(cue.text for cue in cues_in_range(list(cues), shot.start_ms, shot.end_ms))
+        dialogue = " / ".join(cue.text for cue in cues_in_range(cues, shot.start_ms, shot.end_ms))
         if native:
             evidence = client.shot_evidence(shot.keyframe or "", duration_ms=shot.duration_ms, dialogue=dialogue)
         else:
@@ -347,10 +450,7 @@ def _vision_stage(
                 duration_ms=shot.duration_ms,
                 dialogue=dialogue,
             )
-        atomic_write_text(
-            directory / f"shot-{shot.index + 1:04d}.json",
-            json.dumps(asdict(evidence), ensure_ascii=False, indent=2, default=_json_default),
-        )
+        save(shot, evidence)
         return evidence
 
     def inspect(shot: Shot) -> tuple[Shot, ShotEvidence | Exception]:
@@ -361,17 +461,47 @@ def _vision_stage(
         except Exception as exc:
             return shot, exc
 
+    def inspect_batch(group: Sequence[Shot]) -> list[tuple[Shot, ShotEvidence | Exception | None]]:
+        if len(group) == 1:
+            return [inspect(group[0])]
+        try:
+            rows = shot_batch_evidence(vlm_runner, group, cues)
+        except observe.Cancelled:
+            raise
+        except LLMError as exc:
+            if not is_batch_error(exc):
+                return [(shot, exc) for shot in group]
+            middle = len(group) // 2
+            return inspect_batch(group[:middle]) + inspect_batch(group[middle:])
+        except (OSError, ValueError):
+            return [inspect(shot) for shot in group]
+        complete = []
+        for shot in group:
+            row = rows.get(shot.index)
+            if row is not None:
+                save(shot, row)
+            complete.append((shot, row))
+        return complete
+
+    group_size = _VISION_BATCH_SIZE if not native and client.model.lower().startswith("glm-4.6v") else 1
     remaining = deque(pending)
     failures: list[tuple[Shot, Exception]] = []
-    max_workers = max(1, min(options.max_workers, 4))
-    workers = 1
-    serial = False
+    max_workers = max(1, min(options.max_workers, 4 if native else 12))
+    workers = 1 if group_size == 1 else max_workers
+    worker_limit = max_workers
     rate_retries = 0
     while remaining:
-        batch = [remaining.popleft() for _ in range(min(workers, len(remaining)))]
+        # Keep slots occupied across uneven batch latencies. Single-shot clients
+        # retain the gradual ramp-up and serial retry behavior.
+        count = min(workers, len(remaining)) if group_size == 1 else len(remaining)
+        batch = [remaining.popleft() for _ in range(count)]
         rate_limited: list[tuple[Shot, Exception]] = []
-        for shot, result in parallel_map(inspect, batch, workers=workers):
-            if isinstance(result, ShotEvidence):
+        groups = [batch[i:i + group_size] for i in range(0, len(batch), group_size)]
+        results = parallel_map(inspect_batch, groups, workers=workers)
+        for shot, result in (item for group in results for item in group):
+            if result is None:
+                remaining.append(shot)
+            elif isinstance(result, ShotEvidence):
                 evidences[shot.index] = result
             elif isinstance(result, LLMError) and result.details.get("status") == 429:
                 rate_limited.append((shot, result))
@@ -379,13 +509,17 @@ def _vision_stage(
                 raise VLMError("视觉模型认证失败，请检查模型设置中的密钥和访问权限", details=result.details) from result
             else:
                 failures.append((shot, result))
-                if not evidences and len(failures) >= 3:
-                    raise VLMError("连续三个镜头未取得视觉结果，请检查视觉模型设置", details={"failed": len(failures)}) from result
+        if not evidences and not rate_limited and len(failures) >= 3:
+            raise VLMError(
+                "视觉模型未返回可用的镜头证据，请检查模型设置",
+                details={"failed": len(failures)},
+            ) from failures[0][1]
 
         if rate_limited:
-            serial = True
-            workers = 1
-            rate_retries += 1
+            if native or len(rate_limited) == len(batch):
+                worker_limit = 1 if native else max(1, workers // 2)
+            workers = worker_limit
+            rate_retries = rate_retries + 1 if len(rate_limited) == len(batch) or native else 1
             remaining.extendleft(shot for shot, _ in reversed(rate_limited))
             cause = rate_limited[0][1]
             details = dict(getattr(cause, "details", {}))
@@ -397,12 +531,15 @@ def _vision_stage(
                     details={**details, "cached_shots": len(evidences), "total_shots": len(shots)},
                 ) from cause
             delay = max(retry_after, 2 ** rate_retries)
+            retry_mode = "串行重试" if workers == 1 or len(remaining) <= group_size else "重试"
             observe.emit_phase("分析画面内容", done=3, total=8,
-                               note=f"已完成 {len(evidences)}/{len(shots)} 镜，视觉模型限流，{delay} 秒后串行重试")
+                               note=f"已完成 {len(evidences)}/{len(shots)} 镜，视觉模型限流，{delay} 秒后{retry_mode}")
             time.sleep(delay)
         else:
             rate_retries = 0
-            workers = 1 if serial or not evidences else max_workers
+            workers = worker_limit if evidences else 1
+            if remaining:
+                observe.emit_phase("分析画面内容", done=3, total=8, note=f"已分析 {len(evidences)}/{len(shots)} 镜")
 
     if not evidences and failures:
         raise VLMError("视觉模型未返回可用的镜头证据，请检查模型设置后重试", details={"failed": len(failures)}) from failures[0][1]
@@ -449,9 +586,8 @@ def _scene_stage(
     if len(shots) == 1:
         spans = [Span(0, 0)]
     else:
-        boundaries = []
-        for index in range(len(shots) - 1):
-            boundaries.append(_shot_boundary(shots, evidences, cues, index))
+        signatures = [frame_signature(shot.keyframe) for shot in shots]
+        boundaries = [_shot_boundary(shots, evidences, cues, index, signatures) for index in range(len(shots) - 1)]
         spans = dp_cut(len(shots), boundaries, threshold=options.scene_threshold, penalty=options.scene_penalty)
         sparse = _sparse_vision(shots, evidences)
         times = [(shot.start_ms, shot.end_ms) for shot in shots]
@@ -653,7 +789,7 @@ def _entity_payload(
                     if isinstance(location, Mapping):
                         item["attributes"].update({str(k): v for k, v in location.items() if v})
                     item["mentions"] = int(item["mentions"]) + 1
-                for cue in cues_in_range(list(cues), shots[shot_index].start_ms, shots[shot_index].end_ms):
+                for cue in cues_in_range(cues, shots[shot_index].start_ms, shots[shot_index].end_ms):
                     if cue.text:
                         dialogue.append(cue.text)
         if beat.location_name:
@@ -1099,14 +1235,14 @@ def _fallback_entities(evidences: Mapping[int, ShotEvidence]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- helpers
-def _shot_boundary(shots: Sequence[Shot], evidences: Mapping[int, ShotEvidence], cues: Sequence[Cue], index: int):
+def _shot_boundary(shots: Sequence[Shot], evidences: Mapping[int, ShotEvidence], cues: Sequence[Cue], index: int, signatures):
     left, right = evidences.get(index) or ShotEvidence(), evidences.get(index + 1) or ShotEvidence()
     left_cast = {mention.name for mention in left.characters if mention.name}
     right_cast = {mention.name for mention in right.characters if mention.name}
     left_time = _evidence_time(left)
     right_time = _evidence_time(right)
-    left_sig = frame_signature(shots[index].keyframe)
-    right_sig = frame_signature(shots[index + 1].keyframe)
+    left_sig = signatures[index]
+    right_sig = signatures[index + 1]
     visual = 0.0
     if left_sig and right_sig:
         visual = sum(abs(a - b) for a, b in zip(left_sig, right_sig)) / len(left_sig) * 3.0
@@ -1146,7 +1282,7 @@ def _fill_scene_attrs(
                     "location": evidence.location_name,
                 }
             )
-            for cue in cues_in_range(list(cues), shots[shot_index].start_ms, shots[shot_index].end_ms):
+            for cue in cues_in_range(cues, shots[shot_index].start_ms, shots[shot_index].end_ms):
                 texts.append(cue.text)
         payload.append({"index": index, "shots": shot_items, "dialogue": " / ".join(texts)[:800]})
     attrs: list[dict[str, Any]] = []
@@ -1493,7 +1629,7 @@ def _span_description(shots: Sequence[Shot], evidences: Mapping[int, ShotEvidenc
     end = shots[span.end].end_ms / 1000
     evidence = evidences.get(span.start) or ShotEvidence()
     dialogue = " / ".join(
-        cue.text for cue in cues_in_range(list(cues), shots[span.start].start_ms, shots[span.end].end_ms)
+        cue.text for cue in cues_in_range(cues, shots[span.start].start_ms, shots[span.end].end_ms)
     )[:480]
     return describe_shot(evidence.raw, dialogue, start, end)
 
