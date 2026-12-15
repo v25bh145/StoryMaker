@@ -24,7 +24,15 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
       }
     }
     return {
+      placement: [1, 2, 3].map((paragraph) => ({ paragraph, owner: '@opening' })),
       operations: [
+        {
+          op: 'insert',
+          table: 'T3_2_scene',
+          ref: 'opening',
+          values: { episode_id: 1, ordinal: 1, slugline: '登船' },
+          reason: '开场地点',
+        },
         { op: 'insert', table: 'T1_2_entity', values: { name: '程青', kind: 'character' }, reason: '主角登船' },
       ],
     }
@@ -42,11 +50,34 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     const editor = frame.locator('.writing-editor')
     await expect(editor).toBeVisible()
     await editor.click()
-    await sm.page.keyboard.insertText('程青登船。')
+    await sm.page.keyboard.insertText('程青上船。')
+    await sm.page.keyboard.press('Control+h')
+    await frame.getByPlaceholder('查找', { exact: true }).fill('上船')
+    await frame.getByPlaceholder('替换', { exact: true }).fill('登船')
+    await frame.getByRole('button', { name: '全部替换', exact: true }).click()
+    await expect(editor).toContainText('程青登船。')
+    await frame.locator('.chapter-find [title^="关闭"]').click()
+    await editor.click()
+    await sm.page.keyboard.press('End')
     await sm.page.keyboard.press('Enter')
     await sm.page.keyboard.insertText('船开了。')
     await sm.page.keyboard.press('Enter')
     await sm.page.keyboard.insertText('终于。')
+    await sm.page.keyboard.press('Control+f')
+    const query = frame.getByPlaceholder('查找', { exact: true })
+    await query.fill('船')
+    await expect(frame.locator('.chapter-find small')).toHaveText('1 / 2')
+    await query.press('Enter')
+    await expect(frame.locator('.chapter-find small')).toHaveText('2 / 2')
+    await query.fill('登船。\n船开')
+    await expect(frame.locator('.chapter-find small')).toHaveText('1 / 1')
+    await query.press('Control+h')
+    await frame.getByPlaceholder('替换', { exact: true }).fill('登船。\n船出发')
+    await frame.getByRole('button', { name: '替换', exact: true }).click()
+    await expect(editor.locator('p')).toHaveText(['程青登船。', '船出发了。', '终于。'])
+    await query.press('Escape')
+    await sm.command('app.undo')
+    await expect(editor.locator('p')).toHaveText(['程青登船。', '船开了。', '终于。'])
     await editor.evaluate((el) => {
       const paragraphs = el.querySelectorAll('p')
       window.getSelection()!.setBaseAndExtent(paragraphs[0].firstChild!, 1, paragraphs[1].firstChild!, 2)
@@ -83,16 +114,20 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     await expect(frame.locator('.writing-bar [aria-label=整理入库]')).toBeDisabled()
     await frame.getByRole('button', { name: '解除锁定' }).click()
     await frame.locator('.writing-bar [aria-label=整理入库]').click()
-    await frame.getByText('分析增量与引用').click()
+    await expect(frame.getByText('确认并写入')).toHaveCount(0)
+    await expect(frame.getByText('不分析直接写入')).toBeVisible()
+    await frame.getByText('分析入库内容').click()
     await expect(frame.getByText(/主角登船/)).toBeVisible({ timeout: 12000 })
     await frame.getByText('确认并写入').click()
-    await expect(frame.locator('.writing-boundary')).toContainText('场 1')
+    await expect(frame.locator('.review-body')).toHaveCount(0)
+    await expect(frame.locator('.writing-boundary')).toHaveCount(0)
     await expect(editor.locator('.note-mark')).toHaveCount(2)
-    const library = await sm.request<{ scenes: { body_md: string }[]; notes: unknown[] }>(
+    const library = await sm.request<{ scenes: { body_md: string; slugline: string }[]; notes: unknown[] }>(
       'plugin:story',
       'story.library',
       { path: db }
     )
+    expect(library.scenes[0].slugline).toBe('登船')
     expect(library.scenes[0].body_md).toBe('程青登船。\n\n船开了。\n\n终于到了。')
     expect(library.notes).toHaveLength(1)
     const record = await sm.request<{ fields: { name: string } }>('plugin:story', 'story.record', {
@@ -123,6 +158,70 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
       .toContain('青登船')
   } finally {
     model.close()
+    await sm.dispose()
+  }
+})
+
+test('升级稿件保留拼音组合输入，直接写入后可从场定位原文', async ({ tmpDir }) => {
+  test.skip(!hasStoryTestPython)
+  const db = path.join(tmpDir, 'old.db')
+  execFileSync(python, [
+    '-c',
+    `
+from storydb.db import create_db
+import sys
+with create_db(sys.argv[1]) as db:
+ db.executescript("""
+ INSERT INTO T0_1_meta(title) VALUES ('旧稿');
+ INSERT INTO T3_5_manuscript(id,title,form) VALUES(1,'迁移稿','novel');
+ INSERT INTO T3_1_episode(id,no,manuscript_id,title) VALUES(1,1,1,'起航');
+ INSERT INTO T3_2_scene(id,episode_id,ordinal) VALUES(1,1,1);
+ DROP TRIGGER body_scene_guard;
+ DROP TRIGGER body_first_shot;
+ DROP TRIGGER body_last_shot;
+ DROP TRIGGER body_move_shot;
+ DROP TABLE _story_body_note;
+ ALTER TABLE T3_2_scene DROP COLUMN body_md;
+ ALTER TABLE T3_4_shot DROP COLUMN body_md;
+ ALTER TABLE T3_1_episode RENAME COLUMN manuscript_id TO draft_id;
+ ALTER TABLE T3_5_manuscript RENAME COLUMN parent_manuscript_id TO parent_draft_id;
+ ALTER TABLE T3_5_manuscript RENAME TO T3_5_draft;
+ PRAGMA user_version=25;
+ """)
+`,
+    db,
+  ])
+  const sm = await StoryMakerApp.launch({
+    userDataDir: tmpDir,
+    env: { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '1' },
+  })
+  try {
+    await sm.request('plugin:story', 'story.migrate', { path: db })
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    const editor = frame.locator('.writing-editor')
+    await editor.click()
+    const cdp = await sm.page.context().newCDPSession(sm.page)
+    for (const text of ['w', 'wo']) {
+      await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+      await expect(editor).toHaveText(text)
+    }
+    await cdp.send('Input.insertText', { text: '我' })
+    await expect(editor).toHaveText('我')
+    await frame.getByLabel('切换章节').click()
+    await expect(frame.locator('.crumb-drop')).toBeVisible()
+    await editor.click()
+    await frame.locator('.writing-bar [aria-label=整理入库]').click()
+    await frame.locator('.writing-shade').click({ position: { x: 15, y: 18 } })
+    await expect(frame.locator('.review-body')).toHaveCount(0)
+    await frame.locator('.writing-bar [aria-label=整理入库]').click()
+    await frame.getByText('不分析直接写入').click()
+    await expect(frame.locator('.review-body')).toHaveCount(0)
+    await frame.getByRole('button', { name: '图谱', exact: true }).click()
+    await sm.request('plugin:story', 'story.openGraph', { path: db, focus: { type: 'scene', id: 1, writing: true } })
+    await expect(editor).toBeVisible()
+    await expect.poll(() => editor.evaluate((el) => el.ownerDocument.getSelection()?.toString())).toBe('我')
+  } finally {
     await sm.dispose()
   }
 })

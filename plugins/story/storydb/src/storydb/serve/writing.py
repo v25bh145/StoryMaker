@@ -37,7 +37,7 @@ def _create(db, body):
     return {"book": book, "episode": chapter}
 
 
-def _write_chapter(db, body):
+def _write_chapter(db, body, placements=None):
     if not isinstance(body.get("blocks"), list) or not body["blocks"] or not isinstance(body.get("notes"), list):
         raise read.InvalidError("正文和批注数据不完整")
     episode = body["episode"]
@@ -52,7 +52,7 @@ def _write_chapter(db, body):
         scenes[scene] = row["ordinal"]
         targets[f"shot:{shot}" if shot else f"scene:{scene}"] = (scene, shot)
     ordinal = max(scenes.values(), default=0)
-    for item in body.get("newScenes", []):
+    for item in body.get("newScenes", []) if placements is None else []:
         key = item["key"]
         if not key.startswith("new:") or key in targets:
             raise read.InvalidError("新场标识重复或无效")
@@ -60,11 +60,21 @@ def _write_chapter(db, body):
         scene = db.execute("INSERT INTO T3_2_scene(episode_id,ordinal,slugline) VALUES (?,?,?)",
                            (episode, ordinal, _title(item["title"]))).lastrowid
         targets[key] = (scene, None)
+    if not targets and placements is not None:
+        scene = db.execute("INSERT INTO T3_2_scene(episode_id,ordinal,slugline) VALUES (?,1,'场 1')", (episode,)).lastrowid
+        targets["new:1"] = (scene, None)
     parts = defaultdict(list)
     ranks = {key: i for i, key in enumerate(targets)}
     last = -1
-    for block in body["blocks"]:
+    order = list(targets)
+    for i, block in enumerate(body["blocks"], 1):
         key = block["owner"]
+        if placements is not None:
+            key = placements.get(i, key)
+            if key not in targets:
+                # A declined or deleted target must never discard the paragraph.
+                key = next((k for k, (scene, _) in targets.items() if key == f"scene:{scene}"),
+                           order[max(0, last)])
         if key not in targets or ranks[key] < last or not isinstance(block["md"], str):
             raise read.InvalidError("请按场镜顺序为每段正文指定归属")
         last = ranks[key]
@@ -102,7 +112,21 @@ def _apply_preview(db, path, body, jobs):
     selected = set(body["selected"])
     if not selected.issubset({item["key"] for item in result["changes"]}):
         raise read.InvalidError("请选择预览中的变更")
-    story_generate._execute(db, result["plan"], selected=selected)
+    refs = {}
+    plan = result["plan"]
+    story_generate._execute(db, plan, selected=selected, episode=body["episode"], refs=refs)
+    placements = {}
+    for item in plan.get("placement", []):
+        key = item["owner"]
+        if key.startswith("@"):
+            if key[1:] not in refs:
+                continue
+            table, node_id = refs[key[1:]]
+            if table not in ("T3_2_scene", "T3_4_shot"):
+                raise read.InvalidError("正文只能分配到场或镜")
+            key = ("scene:" if table == "T3_2_scene" else "shot:") + str(node_id)
+        placements[item["paragraph"]] = key
+    return placements
 
 
 def save(path, body, *, connections, jobs):
@@ -114,9 +138,8 @@ def save(path, body, *, connections, jobs):
             elif body.get("action") == "commit" and body.get("confirm") is True:
                 if data.revision(db) != body["revision"]:
                     raise records.StaleError("故事库已更改，请刷新后重新整理")
-                if body.get("jobId"):
-                    _apply_preview(db, path, body, jobs)
-                _write_chapter(db, body)
+                placements = _apply_preview(db, path, body, jobs) if body.get("jobId") else None
+                _write_chapter(db, body, placements)
                 result = {"episode": body["episode"]}
             else:
                 raise read.InvalidError("请确认正文变更")

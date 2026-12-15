@@ -4,6 +4,32 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { StoryMakerApp } from '../support/driver'
 
+test('正文快捷键可筛选、清除，全部恢复默认须确认', async () => {
+  const sm = await StoryMakerApp.launch()
+  try {
+    await sm.command('app.settings')
+    const [window] = await sm.windows({ typeId: 'settings' })
+    const settings = sm.frame(window.id)
+    await sm.page.getByRole('button', { name: '快捷键', exact: true }).click()
+    await settings.getByRole('searchbox').fill('查找')
+    const find = settings.getByLabel('查找', { exact: true })
+    await expect(settings.getByLabel('替换', { exact: true })).toHaveCount(0)
+    await find.press('Backspace')
+    await expect(find).toHaveValue('未绑定')
+    await find.press('Control+Shift+F')
+    await expect(find).toHaveValue('Mod+Shift+F')
+    const reset = settings.getByRole('button', { name: '全部恢复默认' })
+    await reset.click()
+    await settings.getByRole('button', { name: '取消' }).click()
+    await expect(find).toHaveValue('Mod+Shift+F')
+    await reset.click()
+    await settings.getByRole('button', { name: '确认恢复' }).click()
+    await expect(find).toHaveValue('Mod+F')
+  } finally {
+    await sm.dispose()
+  }
+})
+
 test('系统语言用于首次启动，切换后应用到设置和菜单并持久化', async () => {
   const sm = await StoryMakerApp.launch({ env: { STORYMAKER_TEST_LOCALE: 'en-GB' } })
   try {

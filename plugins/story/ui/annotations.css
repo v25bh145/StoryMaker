@@ -29,7 +29,8 @@
   border:1px solid light-dark(#dce7e2, #45615b); background:light-dark(#fff, #283a37);
   color:light-dark(#203631, #e1eee9); box-shadow:0 12px 32px #142e2940;
 }
-.annotation-menu button { background:transparent; color:inherit; border:0; border-radius:5px; text-align:left; padding:7px 10px; cursor:pointer; }
+.annotation-menu button { display:flex; align-items:center; gap:8px; background:transparent; color:inherit; border:0; border-radius:5px; text-align:left; padding:7px 10px; cursor:pointer; }
+.annotation-menu [data-symbol]::before { content:attr(data-symbol); display:block; width:16px; text-align:center; font:15px/1 system-ui; opacity:.78; }
 .annotation-menu button:is(:hover, :focus-visible) { background:light-dark(#e8f3ee, #3d5750); outline:0; }
 .annotation-menu button.danger { color:light-dark(#a83830, #f1aca7); }
 .annotation-manager {

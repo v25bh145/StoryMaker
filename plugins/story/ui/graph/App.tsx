@@ -287,7 +287,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
             onMenu={(event, node, edge) => {
               const noteId = node?.type === 'annotation' ? node.id : edge?.type === 'annotation_target' ? edge.target : undefined
               if (noteId) { setMenu(null); setNoteMenu({ id: noteId, point: annotationMenuPoint(event) }) }
-              else setMenu({ x: Math.min(event.clientX, window.innerWidth - 165), y: Math.min(event.clientY, window.innerHeight - 172), node, edge })
+              else setMenu({ x: Math.min(event.clientX, window.innerWidth - 165), y: Math.min(event.clientY, window.innerHeight - 236), node, edge })
             }}
           />
           {data && !searching && visible.nodes.length === 0 && <p className="graph-stage-message graph-empty">{layout.nodes.length ? t('没有匹配的节点', 'No matching records') : t('这个库里还没有可显示的节点', 'No records to display')}</p>}
@@ -307,14 +307,15 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
       <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} {t('节点', 'records')} · {visible.edges.length} {t('条连线', 'links')}</span><span>{notes?.length ? t('双击打开节点详情或修改批注', 'Double-click to open a record or edit an annotation.') : t('拖到节点上可关联或合并 · 双击打开详情', 'Drag to link or merge records. Double-click to open details.')}</span></footer>
       {menu && <div className="graph-menu" style={{ left: menu.x, top: menu.y }}>
         {menu.node && <>
-          {menu.node.id !== center && <button onClick={() => open(menu.node!)}>{t('打开详情', 'Open Details')}</button>}
-          {annotations && <button onClick={() => annotations.add(target(menu.node!))}>{t('新增批注', 'Add Annotation')}</button>}
-          <button onClick={() => locate(menu.node!.id)}>{t('居中查看', 'Center View')}</button>
-          <button onClick={() => void navigator.clipboard.writeText(menu.node!.label).catch(() => undefined)}>{t('复制标题', 'Copy Title')}</button>
-          {!center && <button className="danger" onClick={() => deleteNode(menu.node!)}>{t('删除节点', 'Delete Record')}</button>}
+          {['beat','scene','shot'].includes(menu.node.type) && <button onClick={()=>void call('story.openGraph',{path:dbPath,focus:{...target(menu.node!),writing:true}}).catch(e=>setError(messageOf(e)))}><span aria-hidden="true" data-symbol="↗" />跳转到正文</button>}
+          {menu.node.id !== center && <button onClick={() => open(menu.node!)}><span aria-hidden="true" data-symbol="▤" />{t('打开详情', 'Open Details')}</button>}
+          {annotations && <button onClick={() => annotations.add(target(menu.node!))}><span aria-hidden="true" data-symbol="✎" />{t('新增批注', 'Add Annotation')}</button>}
+          <button onClick={() => locate(menu.node!.id)}><span aria-hidden="true" data-symbol="◎" />{t('居中查看', 'Center View')}</button>
+          <button onClick={() => void navigator.clipboard.writeText(menu.node!.label).catch(() => undefined)}><span aria-hidden="true" data-symbol="⧉" />{t('复制标题', 'Copy Title')}</button>
+          {!center && <button className="danger" onClick={() => deleteNode(menu.node!)}><span aria-hidden="true" data-symbol="×" />{t('删除节点', 'Delete Record')}</button>}
         </>}
-        {!menu.node && menu.edge && <button onClick={() => actions.inspectEdge(menu.edge)}>{t('查看连线', 'View Link')}</button>}
-        {!menu.node && !menu.edge && <button onClick={() => { setTypes([]); setFilters({}); setQuery(''); setResults(null) }}>{t('清除筛选与搜索', 'Clear Filters and Search')}</button>}
+        {!menu.node && menu.edge && <button onClick={() => actions.inspectEdge(menu.edge)}><span aria-hidden="true" data-symbol="↔" />{t('查看连线', 'View Link')}</button>}
+        {!menu.node && !menu.edge && <button onClick={() => { setTypes([]); setFilters({}); setQuery(''); setResults(null) }}><span aria-hidden="true" data-symbol="↺" />{t('清除筛选与搜索', 'Clear Filters and Search')}</button>}
       </div>}
       {noteMenu && activeNote && <AnnotationMenu point={noteMenu.point} onClose={() => setNoteMenu(undefined)}
         actions={noteActions(activeNote)} />}

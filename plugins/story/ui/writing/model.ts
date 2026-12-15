@@ -173,9 +173,13 @@ export function delta(original: Block[], blocks: Block[]) {
   const before = new Map(original.map((b, i) => [b.id, { paragraph: i + 1, md: b.md }]))
   const current = new Set(blocks.map((b) => b.id))
   const removed = original.flatMap((b) => (current.has(b.id) ? [] : [before.get(b.id)!]))
+  // Compare surviving paragraphs in order so insertions and deletions don't flag the rest of the chapter.
+  const retained = original.filter((b) => current.has(b.id))
+  let index = 0
   const changed = blocks.flatMap((b, i) => {
     const old = before.get(b.id)
-    return old?.md === b.md && old.paragraph === i + 1 ? [] : [{ before: old, after: { paragraph: i + 1, md: b.md } }]
+    const unchanged = old && retained[index++].id === b.id && old.md === b.md
+    return unchanged ? [] : [{ before: old, after: { paragraph: i + 1, md: b.md } }]
   })
   return { removed, changed }
 }

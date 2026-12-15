@@ -105,6 +105,7 @@ function Settings() {
 createRoot(document.getElementById('root')!).render(<Settings />)
 
 function Shortcuts() {
+  const [confirmReset, setConfirmReset] = useState(false)
   const [keys, setKeys] = useState(defaults)
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
@@ -136,7 +137,34 @@ function Shortcuts() {
       <h1>快捷键 · 正文</h1>
       <p>Mod 在 Mac 上为 ⌘，在 Windows 上为 Ctrl。点击按键框后按下新组合。</p>
       <input type="search" placeholder="搜索操作或快捷键" value={query} onChange={(e) => setQuery(e.target.value)} />
-      <button onClick={() => void save(defaults)}>全部恢复默认</button>
+      <button onClick={() => setConfirmReset(true)}>全部恢复默认</button>
+      {confirmReset && (
+        <section
+          className="reset-overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmReset(false)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setConfirmReset(false)
+          }}
+        >
+          <section role="alertdialog" aria-label="恢复快捷键">
+            <strong>恢复全部默认快捷键？</strong>
+            <p>所有自定义的正文快捷键都将被覆盖。</p>
+            <button autoFocus onClick={() => setConfirmReset(false)}>
+              取消
+            </button>
+            <button
+              onClick={() => {
+                setConfirmReset(false)
+                void save(defaults)
+              }}
+            >
+              确认恢复
+            </button>
+          </section>
+        </section>
+      )}
       {error && <p role="alert">{error}</p>}
       {Object.keys(labels)
         .filter((k) => (labels[k] + keys[k] + defaults[k]).toLowerCase().includes(query.toLowerCase()))
@@ -153,7 +181,8 @@ function Shortcuts() {
                 if (e.key === 'Tab') return
                 e.preventDefault()
                 const value = combo(e.nativeEvent)
-                if (value) edit(k, value)
+                if (e.key === 'Backspace' || e.key === 'Delete') edit(k, '')
+                else if (value) edit(k, value)
               }}
             />
             <button onClick={() => edit(k, '')}>清除</button>

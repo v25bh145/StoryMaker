@@ -1,5 +1,7 @@
 export type Keys = Record<string, string>
 export const defaults: Keys = {
+  find: 'Mod+F',
+  replace: 'Mod+H',
   copy: 'Mod+C',
   cut: 'Mod+X',
   paste: 'Mod+V',
@@ -16,6 +18,8 @@ export const defaults: Keys = {
   lock: 'Mod+Shift+L',
 }
 export const labels: Keys = {
+  find: '查找',
+  replace: '替换',
   copy: '复制',
   cut: '剪切',
   paste: '粘贴',

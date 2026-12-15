@@ -25,6 +25,7 @@ interface Props {
   active: boolean
   annotationsPage: boolean
   onSources: (sources: Source[]) => void
+  writingTarget?: NodeTarget
   destination?: Source
   show: () => void
   open: (target: NodeTarget) => void
@@ -34,7 +35,18 @@ type Destination = { id: number; anchor?: Anchor; block?: string }
 const empty = (): Workspace => ({ work: {}, scroll: {}, recent: {} })
 const scope = (path: string, id: number) => JSON.stringify(['writing', path, id])
 
-export function Writing({ dbPath, data, active, annotationsPage, onSources, destination, show, open, reload }: Props) {
+export function Writing({
+  dbPath,
+  data,
+  active,
+  annotationsPage,
+  onSources,
+  writingTarget,
+  destination,
+  show,
+  open,
+  reload,
+}: Props) {
   const parser = useEditor({ extensions: markdownEngine(''), editable: false })
   const [lib, setLib] = useState<Library>()
   const [workspace, setWorkspace] = useState<Workspace>(empty)
@@ -44,6 +56,19 @@ export function Writing({ dbPath, data, active, annotationsPage, onSources, dest
   const [storageError, setStorageError] = useState('')
   const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<'book' | 'chapter' | 'newBook' | 'newChapter'>()
+  useEffect(() => {
+    if (!menu) return
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest('.crumbs'))
+        setMenu(undefined)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', close)
+    }
+  }, [menu])
   const [target, setTarget] = useState<Destination>()
   const [query, setQuery] = useState('')
   const [locked, setLocked] = useState<Set<number>>(new Set())
@@ -135,6 +160,32 @@ export function Writing({ dbPath, data, active, annotationsPage, onSources, dest
     if (destination) jump({ id: destination.episode, anchor: destination.link })
   }, [destination])
 
+  const handled = useRef<NodeTarget>()
+  useEffect(() => {
+    if (!writingTarget || !lib || handled.current === writingTarget) return
+    handled.current = writingTarget
+    const { type, id } = writingTarget
+    const scenes =
+      type === 'beat'
+        ? data.edges.filter((e) => e.type === 'scene_beat' && e.target === 'beat:' + id).map((e) => e.source)
+        : ['scene:' + id]
+    const owners = new Set(
+      type === 'shot'
+        ? ['shot:' + id]
+        : [...scenes, ...lib.shots.filter((s) => scenes.includes('scene:' + s.scene_id)).map((s) => 'shot:' + s.id)]
+    )
+    for (const ep of [...lib.episodes].sort(
+      (a, b) => Number(b.id === workspace.current) - Number(a.id === workspace.current)
+    )) {
+      const block = workspace.work[ep.id]?.value.blocks.find((b) => owners.has(b.owner))
+      if (block) {
+        setError('')
+        jump({ id: ep.id, block: block.id })
+        return
+      }
+    }
+    setError('该节点尚未关联正文')
+  }, [writingTarget, lib])
   const setWork = (key: number, entry: Work) => {
     const ws = current.current!
     update({ ...ws, work: { ...ws.work, [key]: entry } })
@@ -251,6 +302,17 @@ export function Writing({ dbPath, data, active, annotationsPage, onSources, dest
         void create(e.currentTarget, newBook)
       }}
     >
+      {menu && (
+        <button
+          className="writing-close"
+          type="button"
+          title="关闭 · Esc"
+          aria-label="关闭"
+          onClick={() => setMenu(undefined)}
+        >
+          ×
+        </button>
+      )}
       <h2>{newBook ? '新建稿件' : '新建章节'}</h2>
       {newBook && (
         <>
@@ -292,7 +354,7 @@ export function Writing({ dbPath, data, active, annotationsPage, onSources, dest
       </button>
       {menu && (
         <div
-          className="writing-shade"
+          className={menu === 'book' || menu === 'chapter' ? 'crumb-drop ' + menu : 'writing-shade'}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setMenu(undefined)
           }}

@@ -1,6 +1,12 @@
 import { evaluateWhen } from '@storymaker/framework'
 import type { AppLocale, NativeMenuItem, RegistrySnapshot } from '@storymaker/manifest'
 
+export const windowKeys = { close: 'CmdOrCtrl+W', maximize: 'CmdOrCtrl+Alt+M' }
+
+export function shortcutLabel(accelerator: string) {
+  return accelerator.replace('CmdOrCtrl', navigator.platform.includes('Mac') ? '⌘' : 'Ctrl')
+}
+
 /**
  * 顶部菜单完全由注册表合成。shell 只补三类东西：
  * 系统角色（复制/粘贴/退出）、框架自带的窗口命令、没有出现在菜单里的快捷键。
@@ -264,11 +270,11 @@ export function buildNativeMenu(
   if (instanceItems.length > 0) windowMenu.push(...instanceItems)
   if (typeItems.length > 0 || instanceItems.length > 0) windowMenu.push({ type: 'separator' })
   windowMenu.push(
-    builtin('app.closeFocusedWindow', '关闭窗口', 'CmdOrCtrl+W', focused),
+    builtin('app.closeFocusedWindow', '关闭窗口', windowKeys.close, focused),
     builtin(
       'app.maximizeFocusedWindow',
       maximized ? '还原窗口' : '最大化窗口',
-      'CmdOrCtrl+Alt+M',
+      windowKeys.maximize,
       focused,
     ),
   )

@@ -22,3 +22,15 @@ html[data-settings-panel] { overflow: hidden; }
 .shortcuts small { display:block; opacity:.68 }
 .shortcuts input,.shortcuts button { font:inherit; padding:5px; max-width:155px }
 .shortcuts > p[role=alert] { color:#bc4939 }
+.shortcuts { max-width:720px; margin:auto; padding:18px }
+.shortcuts > div { border-bottom:1px solid light-dark(#d9e0eb,#36455b); padding:10px 0; margin:0; flex-wrap:wrap }
+.shortcuts label { gap:2px; min-width:90px }
+.shortcuts button,.shortcuts input { color:inherit; background:light-dark(white,#242f40); border:1px solid light-dark(#ccd4df,#45556c); padding:7px 9px; border-radius:6px; box-sizing:border-box }
+.shortcuts input[readonly] { width:min(152px,32%); text-align:center; font:12px ui-monospace,monospace; cursor:pointer }
+.shortcuts input:focus { outline:2px solid #538eed }
+.shortcuts button { cursor:pointer; font-size:13px }
+.shortcuts button:hover { color:light-dark(#1651bc,#adcfff); border-color:#6096ec }
+.shortcuts > input[type=search] { max-width:none; width:calc(100% - 128px); margin:0 10px 14px 0 }
+.reset-overlay { position:fixed; inset:0; z-index:20; display:grid; place-items:center; background:#17233855 }
+.reset-overlay section { background:light-dark(white,#222d3c); padding:24px; border-radius:12px; box-shadow:0 10px 40px #0002 }
+.reset-overlay button+button { background:#225fc6; color:white; margin-left:10px }

@@ -3,7 +3,7 @@ import { useStore } from 'zustand'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import { sharesEdge, touchingEdges, type ResizeHandle } from '@storymaker/framework'
 import type { Rect } from '@storymaker/manifest'
-import { menuLabel } from './menu'
+import { menuLabel, shortcutLabel, windowKeys } from './menu'
 import { shellRuntime, shellStore, TITLEBAR_HEIGHT, type GroupView, type TabView } from './shell'
 
 const HANDLES: ResizeHandle[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
@@ -328,7 +328,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           <button
             type="button"
             className="window-control"
-            title={maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')}
+            title={(maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')) + ' · ' + shortcutLabel(windowKeys.maximize)}
             aria-label={maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
@@ -341,7 +341,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           <button
             type="button"
             className="window-control window-close"
-            title={t('关闭', 'Close')}
+            title={t('关闭', 'Close') + ' · ' + shortcutLabel(windowKeys.close)}
             aria-label={t('关闭', 'Close')}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {

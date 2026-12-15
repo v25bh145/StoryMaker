@@ -24,10 +24,10 @@ export type PreviewEdits = Record<string, Fields>
 const actions = { insert: '新增', update: '修改', delete: '删除' }
 
 export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, nodeTypes, disabled, showAll = false, deferClosed = false, selection }: {
-  changes: Change[]; edits: PreviewEdits; onEdits: (update: (current: PreviewEdits) => PreviewEdits) => void
+  changes: Change[]; edits: PreviewEdits; onEdits?: (update: (current: PreviewEdits) => PreviewEdits) => void
   nodes: GraphNode[]; tables: TableMeta[]; labels: Record<string, string>; nodeTypes: Record<string, { table: string }>
   disabled: boolean; showAll?: boolean; deferClosed?: boolean
-  selection?: { excluded: string[]; toggle: (key: string) => void }
+  selection?: { allowDelete?: boolean; excluded: string[]; toggle: (key: string) => void }
 }) {
   const t = useStoryLocale()
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
@@ -44,7 +44,7 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
     else groups.set(group, [change])
   }
   const choose = (change: Change, key: string, value: unknown) => {
-    onEdits((current) => ({ ...current, [change.key]: { ...current[change.key], [key]: value } }))
+    onEdits?.((current) => ({ ...current, [change.key]: { ...current[change.key], [key]: value } }))
   }
   const references = (column: Column | undefined, field: string, owner: Change) => {
     const table = field === 'reader_reveal_beat_id' ? nodeTypes.beat?.table : column?.foreignKey?.table
@@ -71,7 +71,7 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
         setExpanded((current) => current[change.key] === next ? current : { ...current, [change.key]: next })
       } : undefined}>
       <summary><b>{actions[change.action]}{RELATION_LABELS[change.type] ?? nodeLabel(change.type)}</b><span className="change-reason"><ResultMarkdown text={change.reason} inline /></span></summary>
-      {selection && change.action !== 'delete' && <label className="preview-selection">
+      {selection && (selection.allowDelete || change.action !== 'delete') && <label className="preview-selection">
         <input type="checkbox" checked={!excluded} disabled={disabled} onChange={() => selection.toggle(change.key)} />
         写入此项变更
       </label>}
@@ -87,7 +87,7 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
           ? options.find((option) => option.value === value)?.label ?? String(value)
           : String(value)
         const value = Object.hasOwn(edits[change.key] ?? {}, key) ? edits[change.key]?.[key] : (Object.hasOwn(change.raw ?? {}, key) ? change.raw?.[key] : change.after[key])
-        const editable = change.editable?.includes(key)
+        const editable = onEdits && change.editable?.includes(key)
         const choices = change.choices?.[key] ?? column?.enum
         const numeric = /INT|REAL|NUM/i.test(column?.type ?? '')
         const render = (entry: unknown) => !options && !choices && typeof entry === 'string'

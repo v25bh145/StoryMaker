@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useStoryLocale } from './locale'
 
 export type MenuPoint = { x: number; y: number }
-type MenuAction = { label: string; run: () => void; danger?: boolean }
+type MenuAction = { label: string; run: () => void; danger?: boolean; icon?: string }
 
 export function annotationMenuPoint(event: MouseEvent): MenuPoint {
   event.preventDefault()
@@ -54,7 +54,9 @@ export function AnnotationMenu({ point, actions, onClose }: { point: MenuPoint; 
         items[next]?.focus()
       }
     }}>
-    {actions.map(({ label, run, danger }) => <button key={label} role="menuitem" type="button" className={danger ? 'danger' : undefined}
-      onClick={() => { onClose(); run() }}>{label}</button>)}
+    {actions.map(({ label, run, danger, icon }) => <button key={label} role="menuitem" type="button" className={danger ? 'danger' : undefined}
+      onClick={() => { onClose(); run() }}>
+      <span aria-hidden="true" data-symbol={icon ?? (danger ? '×' : '✎')} />{label}
+    </button>)}
   </div>, document.body)
 }

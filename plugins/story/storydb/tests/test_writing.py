@@ -86,3 +86,43 @@ def test_raw_edits_cannot_duplicate_or_overwrite_a_scene_body(chapter):
                           VALUES (1,1,0,10,10,'覆盖')""")
         assert db.execute("SELECT body_md FROM T3_2_scene WHERE id=1").fetchone()[0] == "甲"
         assert db.execute("SELECT count(*) FROM T3_4_shot").fetchone()[0] == 1
+
+
+def test_organize_shots_and_scenes_keep_body_in_chapter(chapter):
+    commit(chapter)
+    with open_db(chapter) as db, db.transaction():
+        operations = [
+            dict(op="update", table="T3_2_scene", pk={"id": 1}, values={"slugline": "海湾"}, reason="标明场地"),
+            dict(op="insert", table="T3_4_shot", ref="arrival",
+                 values=dict(scene_id=1, ordinal=1, start_ms=0, end_ms=50), reason="靠岸"),
+            dict(op="delete", table="T3_4_shot", pk={"id": 1}, reason="移除旧镜头"),
+        ]
+        job = SimpleNamespace(kind="story_generate", state="succeeded",
+                              args={"writing": dict(episode=1, purpose="organize")},
+                              result=dict(path=str(chapter), revision="v1",
+                                          changes=[dict(key=f"operation:{i}") for i in range(3)],
+                                          plan=dict(operations=operations,
+                                                    placement=[dict(paragraph=1, owner="@arrival"),
+                                                               dict(paragraph=2, owner="scene:2")])))
+        body = dict(episode=1, revision="v1", jobId="job", selected=[f"operation:{i}" for i in range(3)],
+                    blocks=[dict(owner="scene:1", md="甲"), dict(owner="shot:1", md="乙")], notes=[])
+        placements = writing._apply_preview(db, chapter, body, SimpleNamespace(maybe_get=lambda key: job))
+        writing._write_chapter(db, body, placements)
+        result = writing.library(db)
+        assert result["scenes"][0]["slugline"] == "海湾"
+        assert [s["body_md"] for s in result["scenes"]] == ["", "乙"]
+        assert [s["body_md"] for s in result["shots"]] == ["甲"]
+
+
+def test_organize_cannot_touch_another_chapter_or_override_body(chapter):
+    with open_db(chapter) as db:
+        writing._create(db, {"book": 1, "chapter": "第二章"})
+        for operation in (
+            dict(op="delete", table="T3_4_shot", pk={"id": 1}),
+            dict(op="update", table="T3_2_scene", pk={"id": 1}, values={"slugline": "越界"}),
+            dict(op="insert", table="T3_2_scene", values={"episode_id": 1, "ordinal": 3}),
+            dict(op="delete", table="T3_1_episode", pk={"id": 1}),
+            dict(op="insert", table="T3_2_scene", values={"episode_id": 2, "ordinal": 1, "body_md": "覆盖"}),
+        ):
+            with pytest.raises(read.InvalidError):
+                writing.story_generate._execute(db, {"operations": [{**operation, "reason": "test"}]}, episode=2)

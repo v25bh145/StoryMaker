@@ -467,6 +467,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
             <button disabled={record?.neighbors?.next == null || loading || navigating || saving}
               onClick={() => void visit(record?.neighbors?.next)}>{t('下一个', 'Next')}</button>
           </div>}
+          {!state.draft && ['beat','scene','shot'].includes(state.type??'') && <button onClick={()=>void call('story.openGraph',{path:state.dbPath,focus:{type:state.type,id:state.id,writing:true}}).catch(e=>setError(messageOf(e)))}>跳转到正文</button>}
           {!embedded && <button disabled={!center} onClick={() => void call('story.openGraph', { path: state.dbPath, focus: { type: state.type, id: state.id } }).catch((cause) => setError(messageOf(cause)))}>{t('在全图中查看', 'View in Graph')}</button>}
           {state.draft && state.type === 'beat' && <button onClick={() => void call('story.openGraph', { path: state.dbPath, generation: true }).catch((cause) => setError(messageOf(cause)))}>{t('创作助手', 'Writing Assistant')}</button>}
           {annotationTarget && <AnnotationToggle targets={[annotationTarget]} shown={notesShown} onChange={setNotesShown} />}

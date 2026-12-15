@@ -78,9 +78,13 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
 
   useEffect(() => { updatePopup() }, [noteCards, updatePopup])
 
+  const pendingFit = useRef(false)
   const fit = useCallback(() => {
     const view = renderer.current
     if (!view) return
+    pendingFit.current = !canvas.current?.clientWidth || !canvas.current.clientHeight
+    if (pendingFit.current) return
+    view.resize()
     view.fit(layout.center)
     setZoom(Math.round(view.getViewport().k * 100))
     draw()
@@ -89,7 +93,7 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
   const locate = useCallback((id: string) => {
     const view = renderer.current
     const point = positions.current[id]
-    if (!view || !canvas.current || !point) {
+    if (!view || !canvas.current?.clientWidth || !canvas.current.clientHeight || !point) {
       pendingLocation.current = id
       return
     }
@@ -125,6 +129,10 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
       view.resize()
       view.setViewport({ x: x + (next.width - size.width) / 2, y: y + (next.height - size.height) / 2, k })
       size = next
+      if (pendingFit.current) {
+        fit()
+        if (pendingLocation.current) locate(pendingLocation.current)
+      }
       draw()
     })
     observer.observe(target)
@@ -304,10 +312,10 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
       {loading && <div className="graph-stage-message graph-loading">正在排列节点…</div>}
       {layoutError && <div className="graph-stage-message">布局失败，请重新布局。</div>}
       <div className="graph-zoom">
-        <button aria-label="缩小" onClick={() => scaleFromCenter(1 / 1.2)}>−</button>
+        <button title="缩小" aria-label="缩小" onClick={() => scaleFromCenter(1 / 1.2)}>−</button>
         <span>{zoom}%</span>
-        <button aria-label="放大" onClick={() => scaleFromCenter(1.2)}>+</button>
-        <button onClick={fit}>适应窗口</button>
+        <button title="放大" aria-label="放大" onClick={() => scaleFromCenter(1.2)}>+</button>
+        <button title="适应窗口 · F" onClick={fit}>适应窗口</button>
         <button disabled={loading || !nodes.length} onClick={relayoutVisible}>重新布局</button>
       </div>
     </div>

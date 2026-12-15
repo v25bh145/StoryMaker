@@ -81,10 +81,11 @@ function text(value: unknown): string {
 
 export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; focus?: NodeTarget; generation?: { jobId: string } }) {
   const t = useStoryLocale()
-  const [page, setPage] = useState<Page>(generation ? 'tasks' : focus ? 'graph' : 'writing')
+  const [page, setPage] = useState<Page>(generation ? 'tasks' : focus && !focus.writing ? 'graph' : 'writing')
   const [migration,setMigration] = useState(false)
   const [sidebar,setSidebar] = useState(true)
   const [sources,setSources] = useState<Source[]>([])
+  const [writingTarget,setWritingTarget] = useState<NodeTarget | undefined>(focus?.writing ? focus : undefined)
   const [destination,setDestination] = useState<Source>()
   const [trackHistory, setTrackHistory] = useState<{ episode: number }>()
   const [generationJobId, setGenerationJobId] = useState(generation?.jobId ?? '')
@@ -181,6 +182,11 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   }
   const locate = async (target: NodeTarget, noteId?: number) => {
     if (!await canLeave()) return
+    if (target.writing) {
+      setWritingTarget({...target})
+      setPage('writing')
+      return
+    }
     setPage('graph')
     setLocation(noteId === undefined ? targetLocation(target) : { id: `annotation:${noteId}` })
   }
@@ -286,7 +292,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   const navButton = (id: Page, label: string) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => void navigate(id)}>{label}</button>
   const listType = page.startsWith('records:') ? page.slice('records:'.length) : null
   return (
-    <AnnotationProvider dbPath={dbPath}><References.Provider value={{sources,jump: source=>{
+    <AnnotationProvider dbPath={dbPath}><References.Provider value={{sources,openBody: target=>void locate({...target,writing:true}),jump: source=>{
       void canLeave().then(ok=>{if(ok){setDestination({...source});setPage('writing')}})
     }}}><div className="story-window">
       <header className="story-file">
@@ -300,13 +306,13 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
             <div className="story-nav-group">
               {navButton('writing', t('正文','Writing'))}
               <hr/>
+              {navButton('overview', t('概览', 'Overview'))}
               {navButton('graph', t('图谱', 'Graph'))}{navButton('tracks', t('轨道', 'Tracks'))}{navButton('annotations', t('批注', 'Annotations'))}
             </div>
             <details open>
               <summary>{t('节点列表', 'Story records')}</summary>
               {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => type === 'arrange' ? navButton(type, t('编排', 'Arrangements')) : ['beat', 'world_rule'].includes(type) ? navButton(type as Page, recordLabel(type)) : navButton(`records:${type}`, recordLabel(type)))}</div>)}
             </details>
-            {navButton('overview', t('概览', 'Overview'))}
             <hr/>
             <details className="story-data-nav" open={rawExpanded}>
               <summary onClick={(event) => {
@@ -335,7 +341,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
           </div>}
           {(error || pageError) && <div className="banner error">{error || pageError}</div>}
           {pageLoading && page !== 'overview' && <p className={page === 'tracks' || page === 'tasks' ? 'page-loading page-loading-float' : 'page-loading'} role="status">{t('正在读取记录…', 'Loading records…')}</p>}
-          {data && <Writing dbPath={dbPath} data={data} active={page==='writing'} annotationsPage={page==='annotations'}
+          {data && <Writing writingTarget={writingTarget} dbPath={dbPath} data={data} active={page==='writing'} annotationsPage={page==='annotations'}
             onSources={setSources} destination={destination} show={()=>setPage('writing')} open={open} reload={load}/>}
           {page === 'annotations' && <AnnotationManager nodes={data?.nodes ?? []} locate={locate} open={open} />}
           {page === 'overview' && !pageError && <Overview stats={stats} onJump={navigate} />}

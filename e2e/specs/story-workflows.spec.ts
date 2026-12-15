@@ -257,6 +257,7 @@ test('设置聚合插件页面并保存主题，开发者工具以独立窗口�
     await frame.getByLabel('锁定编辑').press('Control+Shift+U')
     await expect(frame.getByLabel('锁定编辑')).toHaveValue('Mod+Shift+U')
     await frame.getByText('全部恢复默认').click()
+    await frame.getByText('确认恢复').click()
     await expect(frame.getByLabel('锁定编辑')).toHaveValue('Mod+Shift+L')
     await sidebar.getByRole('button', { name: '外观' }).click()
     const dark = frame.getByRole('radio', { name: '暗色' })

@@ -3191,6 +3191,9 @@ export class ShellRuntime {
         kind: 'item',
         command: command.id,
         label: item.label ?? command.title,
+        accelerator: this.registry.keybindings.find(
+          (binding) => binding.command === command.id && evaluateWhen(binding.when, facts),
+        )?.accelerator,
         enabled: evaluateWhen(command.when, facts),
       })
     }

@@ -1,3 +1,4 @@
+import { Find } from './Find'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
@@ -12,7 +13,6 @@ import { nodeLabel } from '../copy'
 import { Backlinks } from './Backlinks'
 import {
   uid,
-  units,
   edited,
   chapterName,
   documentFor,
@@ -56,6 +56,22 @@ const symbols = {
   review: 'M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0M4 6v12c0 3 7 3 8 3M20 6v6M4 12q2 3 9 3m2 3 2 2 5-6',
 }
 function Icon({ name }: { name: keyof typeof symbols }) {
+  if (name === 'assistant')
+    return (
+      <svg width="23" height="23" viewBox="0 0 80 88" fill="none" strokeWidth="4" strokeLinejoin="round">
+        <defs>
+          <linearGradient id="fox-outline" x2="1" y2="1">
+            <stop stopColor="#ffb32b" />
+            <stop offset=".48" stopColor="#fa5b45" />
+            <stop offset="1" stopColor="#9355ef" />
+          </linearGradient>
+        </defs>
+        <g stroke="url(#fox-outline)">
+          <path d="M14 39Q7 20 18 4Q26 8 37 24L44 24Q60 11 72 8Q72 27 64 42Q67 48 74 50L60 56Q63 62 54 65C44 69 35 55 24 56Q36 77 60 83Q33 81 23 70L23 77Q13 69 16 59L6 65Q7 52 15 47L4 49Z" />
+          <path d="M26 39Q37 36 42 46Q31 45 26 39ZM55 46Q54 40 61 38L56 48M50 58L56 58L53 61Z" />
+        </g>
+      </svg>
+    )
   return (
     <svg
       width="18"
@@ -88,17 +104,28 @@ export function Page(props: Props) {
   const [cursor, setCursor] = useState(0)
   const scroller = useRef<HTMLDivElement>(null)
   const annotations = useAnnotations()
-  const owners = units(lib, id)
+  const [find, setFind] = useState<{ replace: boolean }>()
+  const [composition, setComposition] = useState(0)
   const frozen = locked || tool === 'review' || tool === 'note' || tool === 'link'
   const editor = useEditor({
     extensions: markdownEngine('在这里开始写作…'),
     editable: !frozen,
-    editorProps: { attributes: { class: 'writing-editor', 'aria-label': '章节正文', spellcheck: 'false' } },
+    editorProps: {
+      handleDOMEvents: {
+        compositionend: () => {
+          requestAnimationFrame(() => setComposition((c) => c + 1))
+          return false
+        },
+      },
+      attributes: { class: 'writing-editor', 'aria-label': '章节正文', spellcheck: 'false' },
+    },
     onUpdate: ({ editor, transaction }) => {
       if (!transaction.docChanged) return
       const next = edited(editor, transaction, latest.current)
       latest.current = next
-      change(next, '编辑正文', 'writing-' + id)
+      const action = transaction.getMeta('writingHistory')
+      if (action) change(next, action)
+      else change(next, '编辑正文', 'writing-' + id)
     },
     onSelectionUpdate: ({ editor }) => setCursor(editor.state.selection.$from.index(0)),
   })
@@ -150,6 +177,7 @@ export function Page(props: Props) {
   const loaded = useRef(false)
   useLayoutEffect(() => {
     if (!editor) return
+    if (editor.view.composing) return
     markers.current = []
     if (!loaded.current || latest.current.blocks !== blocks) {
       const pos = editor.state.selection.from
@@ -173,41 +201,10 @@ export function Page(props: Props) {
         Decoration.inline(a.start, a.stop, { class: 'body' in a ? 'note-mark' : 'link-mark', 'data-anchor': a.id })
       )
     }
-    doc.forEach((_, pos, i) => {
-      if (i && blocks[i]?.owner === blocks[i - 1]?.owner) return
-      const u = owners.find((o) => o.key === blocks[i]?.owner)
-      if (!u) return
-      decorations.push(
-        Decoration.widget(
-          pos,
-          () => {
-            const wrapper = document.createElement('div')
-            wrapper.className = 'writing-boundary'
-            const add = (target: string, title: string) => {
-              const item = document.createElement('div')
-              item.textContent = title
-              item.title = '双击查看节点详情'
-              item.ondblclick = () => {
-                const [type, num] = target.split(':')
-                props.open({ type, id: Number(num) })
-              }
-              wrapper.appendChild(item)
-            }
-            if (u.scene) {
-              const [k, ...title] = u.scene.split('|')
-              add(k, title.join('|'))
-            }
-            add(u.key, u.title)
-            return wrapper
-          },
-          { side: -1, stopEvent: () => true }
-        )
-      )
-    })
     markers.current = decorations
     editor.view.dispatch(editor.state.tr.setMeta(key, true))
     measure()
-  }, [editor, value, lib])
+  }, [editor, value, lib, composition])
   useEffect(() => {
     editor?.setEditable(!frozen, false)
   }, [editor, frozen])
@@ -236,10 +233,17 @@ export function Page(props: Props) {
     setSearch('')
     setAnchor({ start, stop, quote, id: uid() })
     setMenu(undefined)
+    setFind(undefined)
     setTool(next)
   }
   function command(cmd: string) {
     if (!editor) return
+    if (cmd === 'find' || cmd === 'replace') {
+      if (tool === 'review' || tool === 'note' || tool === 'link') return
+      document.querySelector<HTMLTextAreaElement>('.chapter-find textarea')?.select()
+      setFind({ replace: cmd === 'replace' })
+      return
+    }
     if (cmd === 'lock') {
       props.toggleLock()
       setTool(undefined)
@@ -265,9 +269,25 @@ export function Page(props: Props) {
   }
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
+      if (editor?.isDestroyed) return
+      if (e.isComposing || editor?.view.composing) return
+      if (
+        (combo(e) === keys.find || combo(e) === keys.replace) &&
+        combo(e) &&
+        !(e.target as Element)?.closest('.writing-panel')
+      ) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        command(combo(e) === keys.find ? 'find' : 'replace')
+        return
+      }
       if (e.key === 'Escape') {
+        if (find) {
+          if (!(e.target as Element)?.closest('.chapter-find')) setFind(undefined)
+          return
+        }
         setMenu(undefined)
-        if (tool !== 'review') setTool(undefined)
+        setTool(undefined)
         return
       }
       if (e.isComposing || (e.target instanceof Element && e.target.closest('input,textarea,select,.writing-panel')))
@@ -293,7 +313,10 @@ export function Page(props: Props) {
       aria-label={label}
       onMouseDown={(e) => e.preventDefault()}
       disabled={frozen && !['lock', 'assistant', 'copy'].includes(cmd)}
-      onClick={() => command(cmd)}
+      onClick={() => {
+        setMenu(undefined)
+        command(cmd)
+      }}
     >
       {content}
     </button>
@@ -355,7 +378,7 @@ export function Page(props: Props) {
       <header className="writing-bar">
         {props.bar}
         <small title="保存到工作空间不会修改故事库，引用只保存在本机">
-          {props.saving ? '保存中…' : work.dirty ? '工作空间已保存 · 待入库' : '已入库'}
+          {props.saving ? '保存中…' : work.dirty ? '' : '已入库'}
         </small>
         {button('lock', locked ? '解除锁定' : '锁定编辑', <Icon name={locked ? 'lock' : 'unlock'} />)}
         {button('assistant', '创作助手', <Icon name="assistant" />)}
@@ -366,6 +389,7 @@ export function Page(props: Props) {
           </button>
         )}
       </header>
+      {find && <Find editor={editor} replace={find.replace} locked={frozen} close={() => setFind(undefined)} />}
       {props.stale && (
         <div className="banner error">
           库内正文已变化，已保留工作空间版本。请先备份本地文字再核对。
@@ -400,7 +424,7 @@ export function Page(props: Props) {
         onContextMenu={(e) => {
           if ((e.target as Element).closest('aside')) return
           e.preventDefault()
-          setMenu({ x: Math.min(e.clientX, innerWidth - 160), y: Math.min(e.clientY, innerHeight - 110) })
+          setMenu({ x: Math.min(e.clientX, innerWidth - 260), y: Math.min(e.clientY, innerHeight - 110) })
         }}
         onMouseDown={() => setMenu(undefined)}
       >
@@ -522,13 +546,25 @@ export function Page(props: Props) {
       )}
       {menu && (
         <div className="list-menu" style={{ left: menu.x, top: menu.y }}>
-          {button('assistant', '创作助手')}
-          {button('review', '整理入库')}
+          {button(
+            'assistant',
+            '创作助手',
+            <>
+              <Icon name="assistant" /> 创作助手 <kbd>{keys.assistant}</kbd>
+            </>
+          )}
+          {button(
+            'review',
+            '整理入库',
+            <>
+              <Icon name="review" /> 整理入库 <kbd>{keys.review}</kbd>
+            </>
+          )}
         </div>
       )}
       {(tool === 'note' || tool === 'link') && anchor && (
         <div className="writing-panel" role="dialog">
-          <button className="writing-close" onClick={close}>
+          <button className="writing-close" aria-label="关闭" title="关闭 · Esc" onClick={close}>
             ×
           </button>
           <h3>{tool === 'note' ? '正文批注' : '关联到'}</h3>

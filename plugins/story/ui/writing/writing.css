@@ -151,7 +151,7 @@
   overflow-wrap: anywhere;
 }
 .writing-panel article,
-.writing-panel details,
+.writing-panel > details,
 .writing-margin article {
   margin: 10px 0;
   padding: 10px;
@@ -239,23 +239,6 @@
   float: left;
   height: 0;
 }
-.writing-boundary {
-  font: 12px/1.6 system-ui;
-  color: var(--muted);
-  user-select: none;
-  cursor: pointer;
-  margin-bottom: 17px;
-}
-.writing-boundary div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.writing-boundary div:after {
-  content: '';
-  border-top: 1px solid var(--line);
-  flex: 1;
-}
 .writing-margin {
   flex: none;
   width: clamp(180px, 22vw, 255px);
@@ -321,4 +304,257 @@
 }
 .writing-editor .note-mark:hover {
   background: #eaca5999;
+}
+.writing {
+  position: relative;
+}
+.crumbs {
+  position: relative;
+  gap: 3px;
+}
+.crumbs strong {
+  font-weight: 550;
+  font-size: 14px;
+}
+.crumbs > button {
+  padding: 2px 6px;
+  color: var(--muted);
+}
+.crumb-drop {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 0;
+  z-index: 50;
+}
+.crumb-drop.chapter {
+  left: min(33%, 120px);
+}
+.crumb-drop .writing-switch {
+  width: min(310px, 60vw);
+  max-height: 60vh;
+  padding: 6px;
+  gap: 2px;
+}
+.writing-switch hr {
+  margin: 4px 0;
+}
+.writing-switch button {
+  overflow-wrap: anywhere;
+}
+.writing-panel .writing-close {
+  font: 20px/1 system-ui;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+.writing-panel h2 {
+  font-size: 18px;
+  margin: 0 0 18px;
+}
+.writing-panel .writing-mode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0;
+  font-weight: 600;
+  padding-inline: 11px;
+}
+.writing-panel .writing-diff :is(del, ins):empty {
+  display: none;
+}
+.writing-panel .writing-diff article {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  background: var(--bg);
+  line-height: 1.7;
+}
+.writing-panel .writing-diff del,
+.writing-panel .writing-diff ins {
+  display: inline;
+  padding: 1px 2px;
+  margin: 0;
+  border: 0;
+  border-radius: 3px;
+}
+.writing-diff del {
+  background: #ed58552e;
+  color: light-dark(#ab302f, #ffad9f);
+}
+.writing-diff ins {
+  background: #1eaf7033;
+  color: light-dark(#126146, #89e9bd);
+  text-decoration: none;
+}
+.review-body > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  z-index: 2;
+}
+.review-body > footer button:not(.primary) {
+  border: 1px solid var(--line);
+}
+.writing button.primary:hover {
+  color: white;
+  background: #177565;
+  box-shadow: 0 2px 5px #122b2933;
+}
+.chapter-find {
+  position: absolute;
+  top: 52px;
+  right: 14px;
+  max-width: 95%;
+  z-index: 45;
+  box-shadow: 0 5px 20px #0002;
+  background: var(--card);
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 13px;
+}
+.chapter-find > div {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.chapter-find > div + div {
+  margin: 4px 0 0 24px;
+}
+.writing .chapter-find textarea {
+  flex: 1;
+  min-width: 45px;
+  resize: none;
+  line-height: 1.35;
+  white-space: pre;
+  padding: 5px;
+}
+.chapter-find button {
+  padding: 4px;
+  white-space: nowrap;
+}
+.chapter-find small {
+  white-space: nowrap;
+}
+.chapter-find [aria-pressed='true'] {
+  background: #6097ef42;
+  color: var(--accent);
+}
+.find-hit {
+  background: #edbd5070;
+}
+.find-current {
+  background: #ed923caa;
+  outline: 1px solid #db7323;
+}
+:is(.list-menu, .graph-menu, .annotation-menu) button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.writing .list-menu {
+  width: max-content;
+  min-width: 224px;
+}
+.writing .list-menu kbd {
+  margin-left: auto;
+  opacity: 0.7;
+  font-size: 11px;
+}
+button[aria-label]:hover:not(:disabled) {
+  filter: brightness(0.96);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:is(.list-menu, .graph-menu, .annotation-menu) button > [data-symbol]::before {
+  content: attr(data-symbol);
+  text-align: center;
+  width: 16px;
+  font: 15px/1 system-ui;
+  opacity: 0.78;
+}
+:is(.list-menu, .graph-menu, .annotation-menu) button {
+  padding: 7px 10px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.writing-form {
+  position: relative;
+}
+.writing-form .writing-close {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+}
+.writing-panel[aria-label='页内创作助手'] {
+  width: min(468px, 88vw);
+  box-shadow: 0 14px 46px #0a203525;
+}
+.writing-panel[aria-label='页内创作助手'] > textarea:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent), transparent 45%);
+}
+.writing-panel[aria-label='页内创作助手'] > button.primary {
+  display: block;
+  margin-left: auto;
+}
+
+.review-body > footer small {
+  margin-right: auto;
+}
+.review-body .change-groups {
+  margin-bottom: 14px;
+}
+.review-body .summary-change {
+  overflow-wrap: anywhere;
+}
+.review-body .summary-change > summary {
+  line-height: 1.7;
+}
+.review-body .preview-selection {
+  display: flex;
+  gap: 5px;
+  margin-block: 5px;
+  align-items: center;
+}
+.review-body .change-group {
+  min-width: 0;
+}
+.writing .chapter-find > div {
+  flex-wrap: wrap;
+}
+.writing .chapter-find textarea {
+  width: 145px;
+}
+.writing .chapter-find + .writing-scroll {
+  scroll-padding-top: 90px;
+}
+@media (max-width: 740px) {
+  .writing-bar {
+    padding: 8px;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .writing-bar .crumbs {
+    flex-basis: 100%;
+  }
+  .writing-panel:not(.review-body),
+  .chapter-find {
+    top: 88px;
+  }
+  .writing-panel:not(.review-body) {
+    max-height: calc(100% - 100px);
+  }
+  .writing-sheet {
+    padding-inline: 16px;
+    gap: 10px;
+  }
+  .review-body > footer {
+    gap: 5px;
+  }
+  .writing .review-body > footer button {
+    padding: 6px;
+  }
 }

@@ -177,7 +177,7 @@ export function useNoteActions(locate: (note: Annotation) => void, locateLabel?:
   const annotations = useAnnotations()
   const t = useStoryLocale()
   return (note: Annotation) => [
-    { label: locateLabel ?? t('在全图中查看', 'View in Graph'), run: () => locate(note) },
+    { label: locateLabel ?? t('在全图中查看', 'View in Graph'), icon: '◎', run: () => locate(note) },
     { label: t('修改批注', 'Edit Annotation'), run: () => annotations?.edit(note) },
     { label: t('删除批注', 'Delete Annotation'), run: () => void annotations?.remove(note), danger: true },
   ]

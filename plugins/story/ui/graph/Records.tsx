@@ -1,15 +1,15 @@
-import { Backlinks } from '../writing/Backlinks'
-import { useMemo, useState, type MouseEvent } from 'react'
+import { Backlinks, References } from '../writing/Backlinks'
+import { useContext, useMemo, useState, type MouseEvent } from 'react'
 import { GRAPH_FIELDS, nodeLabel } from '../copy'
 import { AnnotationToggle, NodeAnnotations, useAnnotations } from '../Annotations'
 import type { GraphNode } from './model'
 
-export interface NodeTarget { type: string; id: number }
+export interface NodeTarget { writing?: boolean; type: string; id: number }
 export interface ListMenu extends NodeTarget { x: number; y: number }
 
 export function menuAt(event: MouseEvent, target: NodeTarget): ListMenu {
   event.preventDefault()
-  return { type: target.type, id: target.id, x: Math.min(event.clientX, window.innerWidth - 170), y: Math.min(event.clientY, window.innerHeight - 188) }
+  return { type: target.type, id: target.id, x: Math.min(event.clientX, window.innerWidth - 170), y: Math.min(event.clientY, window.innerHeight - 252) }
 }
 
 export function RecordMenu({ menu, onClose, onOpen, onLocate, onCreate, onDelete }: {
@@ -21,13 +21,15 @@ export function RecordMenu({ menu, onClose, onOpen, onLocate, onCreate, onDelete
   onDelete: (target: NodeTarget) => void
 }) {
   const annotations = useAnnotations()
+  const {openBody} = useContext(References)
   return <div className="list-menu" style={{ left: menu.x, top: menu.y }} onClick={onClose}>
-    <button onClick={() => onOpen(menu)}>打开详情</button>
-    <button onClick={() => onLocate(menu)}>在全图中查看</button>
-    {annotations && <button onClick={() => annotations.add(menu)}>新增批注</button>}
-    {onCreate && <button onClick={onCreate}>新增下级</button>}
-    <button onClick={() => void navigator.clipboard.writeText(String(menu.id)).catch(() => undefined)}>复制 ID</button>
-    <button className="danger" onClick={() => onDelete(menu)}>删除节点…</button>
+    <button onClick={() => onOpen(menu)}><span aria-hidden="true" data-symbol="▤" />打开详情</button>
+    {['beat','scene','shot'].includes(menu.type) && <button onClick={()=>openBody(menu)}><span aria-hidden="true" data-symbol="↗" />跳转到正文</button>}
+    <button onClick={() => onLocate(menu)}><span aria-hidden="true" data-symbol="◎" />在全图中查看</button>
+    {annotations && <button onClick={() => annotations.add(menu)}><span aria-hidden="true" data-symbol="✎" />新增批注</button>}
+    {onCreate && <button onClick={onCreate}><span aria-hidden="true" data-symbol="＋" />新增下级</button>}
+    <button onClick={() => void navigator.clipboard.writeText(String(menu.id)).catch(() => undefined)}><span aria-hidden="true" data-symbol="⧉" />复制 ID</button>
+    <button className="danger" onClick={() => onDelete(menu)}><span aria-hidden="true" data-symbol="×" />删除节点…</button>
   </div>
 }
 

@@ -2,8 +2,13 @@ import { createContext, useContext } from 'react'
 import type { Link } from './model'
 
 export type Source = { episode: number; title: string; link: Link }
-export const References = createContext<{ sources: Source[]; jump: (source: Source) => void }>({
+export const References = createContext<{
+  sources: Source[]
+  openBody: (target: { type: string; id: number }) => void
+  jump: (source: Source) => void
+}>({
   sources: [],
+  openBody: () => {},
   jump: () => {},
 })
 export function Backlinks({ target }: { target: string }) {

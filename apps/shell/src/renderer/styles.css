@@ -724,3 +724,7 @@ body {
   overflow-anchor: none;
   background: light-dark(#f4f6f8, #181e28);
 }
+.context-item { display:grid; grid-template-columns:16px 1fr auto; gap:9px; height:30px }
+.context-icon { font:16px system-ui; text-align:center }
+.context-accelerator { margin-left:12px; white-space:nowrap }
+.context-icon::before { content: attr(data-symbol) }

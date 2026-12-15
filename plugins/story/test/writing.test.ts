@@ -47,4 +47,12 @@ describe('正文跨段定位', () => {
     expect(result.changed.map((c) => c.before?.md)).toEqual(['第一段', undefined])
     expect(delta(blocks, blocks)).toEqual({ removed: [], changed: [] })
   })
+
+  it('增删段落不会把后文标为修改，调换段落顺序仍记录为变更', () => {
+    const blocks = chapter('前言', '第一段', '第二段').blocks
+    const intro = { ...blocks[0], id: 'new', md: '序章' }
+    expect(delta(blocks, [intro, ...blocks]).changed).toEqual([{ after: { paragraph: 1, md: '序章' } }])
+    expect(delta(blocks, blocks.slice(1)).changed).toEqual([])
+    expect(delta(blocks, [blocks[1], blocks[0], blocks[2]]).changed).toHaveLength(2)
+  })
 })

@@ -81,14 +81,32 @@ def _related_beat_entity(db, meta, values):
     return {}, _insert_related(db, BEAT_ENTITY, meta, clean)
 
 
-def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
-    refs: dict[str, tuple[str, int]] = {}
+def _check_section(db, table, episode, pk, values):
+    if not table.startswith("T3_"):
+        return
+    if table not in {"T3_2_scene", "T3_3_scene_beat", "T3_4_shot"} or {"body_md", "word_count"} & values.keys():
+        raise read.InvalidError("仅可整理本章场镜及关联，正文由编辑器保存")
+    if pk and table == "T3_4_shot":
+        row = db.execute("SELECT scene_id FROM T3_4_shot WHERE id=?", (pk["id"],)).fetchone()
+        if not row:
+            raise read.InvalidError("镜头不存在")
+        pk = {"scene_id": row[0]}
+    for fields in (pk or {}, values):
+        scene = fields.get("id" if table == "T3_2_scene" else "scene_id")
+        if (fields.get("episode_id", episode) != episode or
+                (scene is not None and not db.execute(
+                    "SELECT 1 FROM T3_2_scene WHERE id=? AND episode_id=?", (scene, episode)).fetchone())):
+            raise read.InvalidError("不能修改其他章节的场镜")
+
+
+def _execute(db: StoryDB, plan: dict, edits=None, selected=None, *, episode=None, refs=None) -> list[dict]:
+    refs = {} if refs is None else refs
     inserted_ids: set[tuple[str, int]] = set()
     proposed_endings = {}
     deleted_knowledge_ids = set()
     changes = []
     metadata = {}
-    for index, operation in enumerate(plan["operations"]):
+    for index, operation in enumerate(plan.get("operations", [])):
         key = f"operation:{index}"
         if selected is not None and key not in selected:
             continue
@@ -98,6 +116,8 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
         if table not in metadata:
             metadata[table] = data.table_meta(db, table)
         meta = metadata[table]
+        if episode is not None:
+            _check_section(db, table, episode, operation.get("pk"), {})
         if operation["op"] == "delete":
             pk = records._parse_pk(meta, operation["pk"])
             before = data._fetch_row(db, meta, pk)
@@ -162,6 +182,8 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
                     )
             values[field] = value
 
+        if episode is not None:
+            _check_section(db, table, episode, None, values)
         if table == BEAT and "ordinal" in values and (type(values["ordinal"]) is not int or not 1 <= values["ordinal"] < 2**62):
             raise read.InvalidError("拍序必须为正整数")
         before = {}
@@ -316,8 +338,8 @@ def analyze(job: dict, *, llm=None) -> dict:
         context = memory.build(db, args)
         if writing and writing.get("purpose") == "assist":
             runner = TaskRunner(require_llm(llm), PromptRegistry(), BuildOptions())
-            response = runner.run("story.prose", {"用户要求": prompt, "节点上下文": context, "章节": writing})
-            return {"reply": response.get("reply"), "suggestions": response.get("suggestions", []), "memory": context}
+            response = runner.run("story.prose", {"用户要求": prompt, "节点上下文": context, "章节": writing, "输出方式": "仅回答" if mode == "reply" else "自动"})
+            return {"reply": response.get("reply"), "suggestions": [] if mode == "reply" else response.get("suggestions", []), "memory": context}
         changes = []
         issues = []
         baseline = None
@@ -330,11 +352,9 @@ def analyze(job: dict, *, llm=None) -> dict:
                 operations = plan.get("operations", [])
                 if mode == "reply" and (operations or not (plan.get("reply") or "").strip()):
                     raise ValueError("仅回答模式需要提供 reply，并省略 operations 或使用空数组")
-                if writing and any(op["table"].startswith("T3_") and op["table"] != "T3_3_scene_beat" for op in operations):
-                    raise ValueError("场镜正文由创作者分配，不允许直接改写编排节点")
                 if operations and baseline is None:
                     baseline = continuity.rule_issues(db)
-                changes[:] = _execute(db, {"operations": operations})
+                changes[:] = _execute(db, {"operations": operations}, episode=writing["episode"] if writing else None)
                 issues[:] = continuity.new_issues(db, baseline) if changes else []
             except (StoryDBError, sqlite3.Error, KeyError, ValueError, TypeError, OverflowError) as exc:
                 raise ValueError(str(exc)) from exc

@@ -8,8 +8,26 @@ import {
   type ReactElement,
 } from 'react'
 import { useStore } from 'zustand'
-import { menuLabel } from './menu'
+import { menuLabel, shortcutLabel } from './menu'
 import { shellRuntime, shellStore, type MenuItemView } from './shell'
+
+function menuIcon(command: string) {
+  const icons: [RegExp, string][] = [
+    [/close-right/i, '⇥'],
+    [/close-left/i, '⇤'],
+    [/close|delete|remove/i, '×'],
+    [/copy/i, '⧉'],
+    [/paste/i, '▣'],
+    [/rename|edit/i, '✎'],
+    [/open|show|reveal/i, '↗'],
+    [/new|add|create/i, '＋'],
+    [/refresh|reload/i, '↻'],
+    [/save/i, '⇩'],
+    [/undo/i, '↶'],
+    [/redo/i, '↷'],
+  ]
+  return icons.find(([pattern]) => pattern.test(command))?.[1]
+}
 
 export function ContextMenu(): ReactElement | null {
   const locale = useStore(shellStore, (state) => state.locale)
@@ -36,9 +54,7 @@ export function ContextMenu(): ReactElement | null {
 
   useEffect(() => {
     if (!menu) return
-    const items = menu.entries.filter(
-      (entry): entry is MenuItemView => entry.kind === 'item' && entry.enabled,
-    )
+    const items = menu.entries.filter((entry): entry is MenuItemView => entry.kind === 'item' && entry.enabled)
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -76,15 +92,11 @@ export function ContextMenu(): ReactElement | null {
   }, [menu, active])
 
   if (!menu) return null
-  const enabledItems = menu.entries.filter(
-    (entry): entry is MenuItemView => entry.kind === 'item' && entry.enabled,
-  )
+  const enabledItems = menu.entries.filter((entry): entry is MenuItemView => entry.kind === 'item' && entry.enabled)
   let itemIndex = -1
 
   /** 菜单外的任何一次按下：吃掉这次点击，只收起菜单。 */
-  const dismiss = (
-    event: ReactPointerEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>,
-  ): void => {
+  const dismiss = (event: ReactPointerEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>): void => {
     event.preventDefault()
     event.stopPropagation()
     shellRuntime.closeContextMenu()
@@ -103,7 +115,7 @@ export function ContextMenu(): ReactElement | null {
       >
         {menu.entries.map((entry) => {
           if (entry.kind === 'separator') return <div key={entry.id} className="context-separator" />
-          itemIndex += 1
+          if (entry.enabled) itemIndex += 1
           const index = itemIndex
           const isActive = enabledItems[index] === entry && active === index
           return (
@@ -114,13 +126,16 @@ export function ContextMenu(): ReactElement | null {
                 .filter(Boolean)
                 .join(' ')}
               disabled={!entry.enabled}
-              onMouseEnter={() => setActive(index)}
+              onMouseEnter={() => setActive(entry.enabled ? index : -1)}
               onClick={() => {
                 void shellRuntime.dispatchCommand(entry.command, menu.args)
               }}
             >
+              <span aria-hidden="true" className="context-icon" data-symbol={menuIcon(entry.command)} />
               <span>{menuLabel(entry.label, locale)}</span>
-              {entry.accelerator ? <span className="context-accelerator">{entry.accelerator}</span> : null}
+              {entry.accelerator ? (
+                <span className="context-accelerator">{shortcutLabel(entry.accelerator)}</span>
+              ) : null}
             </button>
           )
         })}

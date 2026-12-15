@@ -196,6 +196,15 @@ export class WindowBridge {
   #pointer = { x: 0, y: 0 }
 
   constructor() {
+    window.addEventListener('pointerover', (event) => {
+      const button = event.target instanceof Element ? event.target.closest('button[aria-label]') : null
+      if (!button || (button.hasAttribute('title') && !button.hasAttribute('data-auto-title'))) return
+      const label = button.getAttribute('aria-label')
+      if (label) {
+        button.setAttribute('data-auto-title', '')
+        button.setAttribute('title', [label, button.getAttribute('aria-keyshortcuts')].filter(Boolean).join(' · '))
+      }
+    })
     const params = new URLSearchParams(window.location.search)
     this.windowId = params.get('windowId') ?? ''
     this.pluginId = params.get('pluginId') ?? ''
