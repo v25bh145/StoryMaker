@@ -159,6 +159,7 @@ export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange
             .map((node) => <option key={node.id} value={numberOf(node.id)}>{node.label}</option>)}
         </select></label>}
       </div>
+      {data && data.scope.view !== 'objective' && <p className="muted">受限视角仅使用可见事实、近期实体和位置编号。全书简介、摘要、批注与技能不会发送。请检查自行输入的内容。</p>}
       {sent && <label><input type="checkbox" checked={viewingSent} onChange={(event) => setShowSent(event.target.checked)} />查看上次任务实际使用的记忆</label>}
       {data && (viewingSent || !pending) && <p className="muted">截至第 {data.scope.ordinal} 拍 · {VIEW_NAMES[data.scope.view as keyof typeof VIEW_NAMES]} · {data.entries.length} 条上下文</p>}
       {!viewingSent && pending && <p className="muted">正在读取故事记忆…</p>}

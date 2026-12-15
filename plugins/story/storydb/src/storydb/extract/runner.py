@@ -164,7 +164,8 @@ class TaskRunner:
 
         if include_schema_requirements:
             payload = {**payload, "输出对象必填字段": _required_fields(prompt.schema)}
-        instructions = observe.job_skills()
+        restricted = payload.get("本次故事记忆", {}).get("scope", {}).get("view") in ("character", "reader")
+        instructions = "" if restricted else observe.job_skills()
         user_content: Any = json.dumps(
             {**payload, "用户选用的技能": instructions} if instructions else payload,
             ensure_ascii=False,

@@ -376,7 +376,7 @@ export function StoryApp() {
       {confirmMigrate && current ? (
         <div className="banner warn">
           <span>
-            迁移会就地改写 <code>{current.name}</code> 的库文件（不自动备份）。确定升级？
+            迁移会就地改写 <code>{current.name}</code> 的库文件（先在原目录创建并校验 .backup 备份）。确定升级？
           </span>
           <button type="button" className="primary" onClick={() => void migrate()} disabled={busy}>
             确认迁移

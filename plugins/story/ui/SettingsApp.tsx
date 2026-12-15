@@ -91,7 +91,7 @@ export function SettingsApp() {
   }, [loadProjects])
 
   const migrate = useCallback(async (path: string) => {
-    const confirmed = await sdk.confirm({ title: t('迁移故事库', 'Update Story Library'), message: t('更新库格式前，建议先备份。继续？', 'Back up the library before updating its format. Continue?'), buttons: [t('取消', 'Cancel'), t('迁移', 'Update')], cancelId: 0, defaultId: 0 })
+    const confirmed = await sdk.confirm({ title: t('迁移故事库', 'Update Story Library'), message: t('将在原目录创建并校验 .backup 备份后升级。继续？', 'Create and verify a .backup file beside the library before updating. Continue?'), buttons: [t('取消', 'Cancel'), t('迁移', 'Update')], cancelId: 0, defaultId: 0 })
     if (confirmed !== 1) return
     try {
       setMessage(['正在迁移…', 'Updating…'])

@@ -148,7 +148,8 @@ def split_references(items):
 
 
 def references(db, ids, story_memory, args):
-    if not ids:
+    # A note may describe the ending even when attached to the first scene.
+    if not ids or story_memory["scope"]["view"] != "objective":
         return []
     notes = {}
     if exists(db):

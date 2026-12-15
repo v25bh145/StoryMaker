@@ -131,16 +131,37 @@ def build(db, args: dict) -> dict:
     edits = _context_edits(db, options.get("edits", {}))
     entries = {}
 
+    # Full-book fields (including titles and summaries) have no disclosure
+    # timestamp. Only project anchored identifiers and visible statements.
+    safe_fields = {
+        "beat": ("id", "ordinal"),
+        "entity": ("id", "kind", "name"),
+        "scene": ("id", "ordinal"),
+        "fact": ("id", "kind", "statement"),
+    }
+
     def add(kind, row, reason):
         row = dict(row)
         identity = f"{kind}:{row['id']}"
         if identity in exclude:
             return
         changes = edits.get(identity, {})
+        if view != "objective" and kind == "beat" and row["ordinal"] > through:
+            return
         row.update(changes)
-        if kind == "foreshadow" and view != "objective":
-            # Descriptions can contain an unrevealed answer.
-            row.pop("description", None)
+        if view != "objective":
+            if kind not in safe_fields:
+                return
+            if kind == "beat" and args.get("beat_id") == row["id"] and options.get("view", "auto") == "auto":
+                # The active editor supplies these fields explicitly. Never reveal other stored prose.
+                before = args.get("beforeFields")
+                supplied = [k for k, v in before.items() if row.get(k) == v] if isinstance(before, dict) else []
+                row = {name: row.get(name) for name in (*safe_fields[kind], *supplied)}
+            else:
+                row = {name: row.get(name) for name in safe_fields[kind]}
+            # Pins must never manufacture visibility of an unknown character or scene.
+            if reason == "作者选择的节点" and kind in ("entity", "scene") and identity not in entries:
+                return
         label = records._label(kind, row)
         entries.setdefault(identity, {
             "key": identity, "type": kind, "id": row["id"], "label": label, "reason": reason,
@@ -222,26 +243,23 @@ def allows_context(kind: str, row: dict, memory: dict, args: dict) -> bool:
     excluded = (args.get("memory") or {}).get("exclude", [])
     if f"{kind}:{row['id']}" in excluded:
         return False
-    scope = memory["scope"]
-    if scope["view"] == "objective":
+    if memory["scope"]["view"] == "objective":
         return True
-    if kind == "fact":
-        return any(entry["type"] == kind and entry["id"] == row["id"] for entry in memory["entries"])
-    if kind in ("scene", "episode", "shot", "foreshadow", "state_change"):
-        return any(entry["type"] == kind and entry["id"] == row["id"] for entry in memory["entries"])
-    if kind == "knowledge":
-        return False
-    if kind == "beat" and row.get("ordinal") is not None:
-        return row["ordinal"] <= scope["ordinal"]
-    return True
+    return any(entry["type"] == kind and entry["id"] == row["id"] for entry in memory["entries"])
 
 
 def context_row(kind, row, result, args, *, display_label=False):
     if not allows_context(kind, row, result, args):
         return None
-    if kind == "foreshadow" and result["scope"]["view"] != "objective" and "description" in row:
-        row = {name: value for name, value in row.items() if name != "description"}
     key = f"{kind}:{row['id']}"
+    if result["scope"]["view"] != "objective":
+        entry = next(entry for entry in result["entries"] if entry["key"] == key)
+        if display_label and "type" in row:
+            return {"id": row["id"], "type": kind, "label": entry["label"]}
+        projected = dict(entry["details"])
+        if display_label:
+            projected["label"] = entry["label"]
+        return projected
     edits = (args.get("memory") or {}).get("edits", {}).get(key)
     if not edits:
         return row

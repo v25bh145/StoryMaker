@@ -174,7 +174,7 @@ A story library is a local SQLite file (`.db`). There is no account, no cloud sy
 
 When you call a model, the context you selected is sent to the provider you configured. API keys stay in your local settings, and requests go straight to that provider. To back up or move a story, copy the `.db` file.
 
-Older libraries prompt before migration. Migration rewrites the file in place and does not make a backup, so keep a copy first.
+Older libraries prompt before migration. Before migration, StoryMaker creates and verifies a versioned .backup file beside the library. To restore, close the library and copy the backup to a new path with a .db extension.
 
 For video import, frame extraction and subtitle recognition run on your machine; selected keyframes and text are sent to the vision model.
 

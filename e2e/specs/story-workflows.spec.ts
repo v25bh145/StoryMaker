@@ -61,7 +61,7 @@ test('从拍列表生成，拖入文本技能，确认写入，再从列表删�
     const frame = sm.frame(groupId)
     const beats = frame.getByRole('button', { name: '拍', exact: true })
     await beats.click()
-    await frame.getByRole('button', { name: '创作助手' }).click()
+    await frame.getByRole('navigation', { name: '故事页面' }).getByRole('button', { name: '创作助手' }).click()
     const prompt = frame.getByRole('textbox', { name: '创作提示' })
     await prompt.fill('/主线')
     await frame.getByRole('group', { name: '引用故事节点或批注' }).getByRole('button', { name: '主线 时间线' }).click()
@@ -400,7 +400,7 @@ with open_db(sys.argv[1]) as db, db.transaction():
     await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
     const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
     const frame = sm.frame(groupId)
-    await frame.getByRole('button', { name: '创作助手' }).click()
+    await frame.getByRole('navigation', { name: '故事页面' }).getByRole('button', { name: '创作助手' }).click()
     await frame.getByRole('textbox', { name: '创作提示' }).fill('/主线')
     await expect(frame.getByRole('group', { name: '引用故事节点或批注' }).getByRole('button', { name: '主线 时间线' })).toBeVisible()
     await chooseStoryTask(frame, '编排', '按视角编排小说')
@@ -412,7 +412,8 @@ with open_db(sys.argv[1]) as db, db.transaction():
     await submit.click()
     await expect(frame.getByText('任务已完成', { exact: true })).toBeVisible()
     await expect.poll(() => plans).toEqual([{ mode: 'text', form: 'novel' }, { mode: 'video', form: 'script' }])
-    const counts = execFileSync(python, ['-c', `
+    // The mock receives the plan before the asynchronous shot transaction commits.
+    const counts = () => execFileSync(python, ['-c', `
 import json, sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     print(json.dumps(db.execute("""
@@ -424,7 +425,7 @@ with sqlite3.connect(sys.argv[1]) as db:
         GROUP BY d.id ORDER BY d.id
     """).fetchall()))
 `, db], { encoding: 'utf8' })
-    expect(JSON.parse(counts)).toEqual([['novel', 1, 0], ['script', 3, 24]])
+    await expect.poll(() => JSON.parse(counts())).toEqual([['novel', 1, 0], ['script', 3, 24]])
   } finally {
     await sm.dispose()
     model.close()

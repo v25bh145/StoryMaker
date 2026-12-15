@@ -275,6 +275,12 @@ def _direct_delete_plan(db: StoryDB, prompt: str) -> dict | None:
                              "reason": f"按要求删除第 {ordinal} 拍及其关联记录"}]}
 
 
+class ReplyPrompts(PromptRegistry):
+    """Keep the existing model routing key but never expose the write contract."""
+    def get(self, task, version=None):
+        return super().get("story.reply" if task == "story.generate" else task, version)
+
+
 def analyze(job: dict, *, llm=None) -> dict:
     args = job["args"]
     prompt = args.get("prompt", "")
@@ -338,7 +344,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                 selected.setdefault("T2_1_beat", set()).update(beat_ids)
             catalog = {}
             tables = {}
-            for table in TABLES:
+            for table in (TABLES if mode != "reply" else ()):
                 meta = data.table_meta(db, table)
                 tables[table] = {"primaryKey": meta["primaryKey"], "writable": [
                     column for column in meta["columns"] if not column["readonly"]
@@ -373,7 +379,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                         rows = list({(row["beat_id"], row["entity_id"]): dict(row) for row in [*targeted, *rows]}.values())
                     catalog[table] = memory.related_rows(meta, rows, args)
 
-            foreshadow_ids = [row["id"] for row in catalog["T2_4_foreshadow"]]
+            foreshadow_ids = [row["id"] for row in catalog.get("T2_4_foreshadow", [])]
             if foreshadow_ids and context["scope"]["view"] == "objective":
                 places = ", ".join("?" for _ in foreshadow_ids)
                 rows = [dict(row) for row in db.execute(
@@ -384,11 +390,12 @@ def analyze(job: dict, *, llm=None) -> dict:
                 catalog[FORESHADOW_EVENTS] = memory.related_rows(data.table_meta(db, FORESHADOW_EVENTS), rows, args)
 
             observe.emit_phase("生成故事内容", done=1, total=3)
-            runner = TaskRunner(require_llm(llm), PromptRegistry(), BuildOptions())
+            runner = TaskRunner(require_llm(llm), ReplyPrompts() if mode == "reply" else PromptRegistry(), BuildOptions())
             payload = {
                 "用户要求": prompt, "输出方式": "仅回答" if mode == "reply" else "自动",
                 "显式引用": references, "引用的作者批注": author_notes.references(db, note_refs, context, args),
-                "本次故事记忆": context, "表结构": tables, "现有记录": catalog,
+                "本次故事记忆": context,
+                **({"表结构": tables, "现有记录": catalog} if mode != "reply" else {}),
             }
 
             def compact_payload():
@@ -399,7 +406,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                 }}
 
             first_ordinal = db.execute(f"SELECT min(ordinal) FROM {BEAT}").fetchone()[0] or 1
-            plan = runner.run("story.generate", payload, validate=validate, compact_payload=compact_payload,
+            plan = runner.run("story.generate", payload, validate=validate, compact_payload=compact_payload if mode != "reply" else None,
                               normalize=lambda result: _opening_position(result, prompt, first_ordinal))
         observe.emit_phase("等待审阅" if changes else "已完成", done=3, total=3)
     return {"path": str(path), "revision": revision, "plan": plan, "changes": changes, "memory": context, "issues": issues, "reply": plan.get("reply")}

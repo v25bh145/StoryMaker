@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from storydb.errors import SchemaError
@@ -202,6 +204,24 @@ def _copy_table(
     return len(rows)
 
 
+def _backup(source: sqlite3.Connection, target: Path, version: int) -> Path:
+    """Use SQLite backup to include committed WAL pages. Keep prior backups intact."""
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f"{target.name}.v{version}-",
+                                     suffix=".backup", delete=False) as stream:
+        backup = Path(stream.name)
+    try:
+        with closing(sqlite3.connect(backup)) as destination:
+            source.backup(destination)
+        with closing(_connect(backup, readonly=True)) as check:
+            if check.execute("PRAGMA user_version").fetchone()[0] != version or (
+                    check.execute("PRAGMA integrity_check").fetchone()[0] != "ok"):
+                raise SchemaError("迁移前的备份未通过校验，已停止升级。")
+    except BaseException:
+        backup.unlink(missing_ok=True)
+        raise
+    return backup
+
+
 def migrate_db(path: str | Path) -> Path:
     """把 v13–v23 的 DB 原子迁移到当前 schema；已是当前版本则直接返回。"""
     target_path = Path(path).expanduser().resolve()
@@ -215,6 +235,11 @@ def migrate_db(path: str | Path) -> Path:
         version = int(source.execute("PRAGMA user_version").fetchone()[0])
         if version == SCHEMA_VERSION:
             return target_path
+        if 13 <= version <= 24:
+            try:
+                _backup(source, target_path, version)
+            except (sqlite3.Error, OSError) as exc:
+                raise SchemaError("无法创建或校验备份，已停止升级。请检查权限和空间。") from exc
         if version == 24:
             # Views carry no rows. Upgrade in place so story data, user tables and indexes are preserved.
             view = schema_sql().split("CREATE VIEW v_review_queue AS", 1)[1].split(";", 1)[0]
