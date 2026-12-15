@@ -190,7 +190,7 @@ def epub_books(path) -> tuple[str, list[dict]]:
     """把合集类 epub 拆成多本：按「版权页 书名：xxx」切卷；只有一本时退回单本。
 
     三体全集这类一册三卷的 epub，版权页会写明「书名：三体1/2/3」，
-    用它可以稳定切出三个 draft，而不是把三本书混成一本。
+    用它可以稳定切出三个 manuscript，而不是把三本书混成一本。
     """
     z = zipfile.ZipFile(path)
     book_title = path.stem

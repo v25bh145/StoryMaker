@@ -121,7 +121,7 @@ def create_server(*, jobs: JobManager, connections: ConnectionCache, name: str =
         db_path: str | None = None,
         overwrite: bool = False,
         work_dir: str | None = None,
-        draft_title: str | None = None,
+        manuscript_title: str | None = None,
         episode_no: int = 1,
         skip_ocr: bool = False,
         skip_vlm: bool = False,
@@ -138,7 +138,7 @@ def create_server(*, jobs: JobManager, connections: ConnectionCache, name: str =
                 "db_path": db_path,
                 "overwrite": overwrite,
                 "work_dir": work_dir,
-                "draft_title": draft_title,
+                "manuscript_title": manuscript_title,
                 "episode_no": episode_no,
                 "skip_ocr": skip_ocr,
                 "skip_vlm": skip_vlm,
@@ -151,7 +151,7 @@ def create_server(*, jobs: JobManager, connections: ConnectionCache, name: str =
     async def video_add_episode(
         source: str,
         db_path: str,
-        draft_id: int,
+        manuscript_id: int,
         work_dir: str | None = None,
         wait_seconds: int = 0,
         models: dict[str, Any] | None = None,
@@ -160,7 +160,7 @@ def create_server(*, jobs: JobManager, connections: ConnectionCache, name: str =
         return await run_job(
             "video_add_episode",
             db_path,
-            {"source": source, "db_path": db_path, "draft_id": draft_id, "work_dir": work_dir},
+            {"source": source, "db_path": db_path, "manuscript_id": manuscript_id, "work_dir": work_dir},
             wait_seconds,
             models,
         )
@@ -176,7 +176,7 @@ def create_server(*, jobs: JobManager, connections: ConnectionCache, name: str =
         models: dict[str, Any] | None = None,
         form: str | None = None,
     ) -> dict[str, Any]:
-        """在已有原型库上追加一份编排 draft。长作业，返回 jobId。"""
+        """在已有原型库上追加一份编排 manuscript。长作业，返回 jobId。"""
         return await run_job(
             "arrange",
             db_path,
@@ -195,20 +195,20 @@ def create_server(*, jobs: JobManager, connections: ConnectionCache, name: str =
     @server.tool()
     async def render(
         db_path: str,
-        draft_ids: list[int],
+        manuscript_ids: list[int],
         prompt: str,
         out_dir: str,
         include_heading: bool = True,
         wait_seconds: int = 0,
         models: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """按 draft 逐集生成正文。长作业，返回 jobId。"""
+        """按 manuscript 逐集生成正文。长作业，返回 jobId。"""
         return await run_job(
             "render",
             db_path,
             {
                 "db_path": db_path,
-                "draft_ids": list(draft_ids),
+                "manuscript_ids": list(manuscript_ids),
                 "prompt": prompt,
                 "out_dir": out_dir,
                 "include_heading": include_heading,

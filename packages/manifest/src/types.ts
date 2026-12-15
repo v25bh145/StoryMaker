@@ -173,7 +173,7 @@ export interface WorkspaceSnapshot {
 /* ------------------------------- manifest ------------------------------- */
 
 export type AppLocale = 'zh-CN' | 'en'
-export type SettingsSection = 'system' | 'appearance'
+export type SettingsSection = 'system' | 'appearance' | 'shortcuts'
 
 export type ThemeSource = 'light' | 'dark' | 'system'
 

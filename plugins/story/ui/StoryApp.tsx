@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { call, codeOf, hintOf, messageOf, sdk } from './api'
 import { ErrorCard } from './ErrorCard'
 import { JobBar, JobsPanel, type JobView } from './Jobs'
-import { Beats, DetailPane, Drafts, Entities, Overview, Plotlines, Review, type Selection } from './panels'
+import { Beats, DetailPane, Manuscripts, Entities, Overview, Plotlines, Review, type Selection } from './panels'
 import type { Project, SelectionKind, StoryState, TabId } from './types'
 
 interface ServiceStatus {
@@ -40,7 +40,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'entities', label: '人物' },
   { id: 'plotlines', label: '情节' },
   { id: 'beats', label: '拍' },
-  { id: 'drafts', label: '草稿' },
+  { id: 'manuscripts', label: '稿件' },
   { id: 'review', label: '审阅' },
   { id: 'tasks', label: '任务' },
 ]
@@ -49,7 +49,7 @@ const KIND_BY_TAB: Partial<Record<TabId, SelectionKind>> = {
   entities: 'entity',
   plotlines: 'plotline',
   beats: 'beat',
-  drafts: 'draft',
+  manuscripts: 'manuscript',
   review: 'review',
 }
 
@@ -365,7 +365,7 @@ export function StoryApp() {
       {stale ? (
         <div className="banner">
           <span>
-            这本库是 v{schema}，低于当前 schema v24：拍/场/草稿详情等面板可能读不出来。
+            这本库是 v{schema}，低于当前 schema v24：拍/场/稿件详情等面板可能读不出来。
           </span>
           <button type="button" onClick={() => setConfirmMigrate(true)}>
             升级到 v24…
@@ -503,8 +503,8 @@ export function StoryApp() {
               <div className="pane" hidden={tab !== 'beats'}>
                 <Beats projectPath={current.path} selection={selection} onSelect={setSelection} />
               </div>
-              <div className="pane" hidden={tab !== 'drafts'}>
-                <Drafts projectPath={current.path} selection={selection} onSelect={setSelection} />
+              <div className="pane" hidden={tab !== 'manuscripts'}>
+                <Manuscripts projectPath={current.path} selection={selection} onSelect={setSelection} />
               </div>
               <div className="pane" hidden={tab !== 'review'}>
                 <Review

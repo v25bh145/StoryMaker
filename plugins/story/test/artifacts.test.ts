@@ -36,10 +36,10 @@ describe('compare', () => {
 describe('firstMarkdown', () => {
   it('递归找第一个 .md，跳过别的扩展名', async () => {
     const readdir = tree({
-      '/out': ['草稿A/', 'README.txt', 'notes.json'],
-      '/out/草稿A': ['第02集.md', '第01集.md', 'info.yaml'],
+      '/out': ['稿件A/', 'README.txt', 'notes.json'],
+      '/out/稿件A': ['第02集.md', '第01集.md', 'info.yaml'],
     })
-    await expect(firstMarkdown('/out', { readdir })).resolves.toBe('/out/草稿A/第01集.md')
+    await expect(firstMarkdown('/out', { readdir })).resolves.toBe('/out/稿件A/第01集.md')
   })
 
   it('目录里没有 Markdown 时返回 null', async () => {
@@ -47,12 +47,12 @@ describe('firstMarkdown', () => {
     await expect(firstMarkdown('/out', { readdir })).resolves.toBeNull()
   })
 
-  it('多份草稿时取路径自然序的第一个', async () => {
+  it('多份稿件时取路径自然序的第一个', async () => {
     const readdir = tree({
-      '/out': ['草稿B/', '草稿A/'],
-      '/out/草稿A': ['第01集.md'],
-      '/out/草稿B': ['第01集.md'],
+      '/out': ['稿件B/', '稿件A/'],
+      '/out/稿件A': ['第01集.md'],
+      '/out/稿件B': ['第01集.md'],
     })
-    await expect(firstMarkdown('/out', { readdir })).resolves.toBe('/out/草稿A/第01集.md')
+    await expect(firstMarkdown('/out', { readdir })).resolves.toBe('/out/稿件A/第01集.md')
   })
 })

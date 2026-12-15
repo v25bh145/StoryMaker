@@ -61,7 +61,7 @@ test.describe('story 审阅编辑', () => {
       }
       expect(frame).toBeTruthy()
       const pageFrame = frame!
-      await expect(pageFrame.locator('.graph-canvas')).toBeVisible({ timeout: 30_000 })
+      await expect(pageFrame.locator('.writing-editor')).toBeVisible({ timeout: 30_000 })
       await pageFrame.locator('button', { hasText: '审阅' }).click()
 
       // ---- suspicious_kind：改成地点，改完这一行就从队列里消失

@@ -91,7 +91,7 @@ For example, give the shot where the rabbit pulls out his watch two extra second
 
 ## One story, two formats
 
-The same story can be arranged as a novel or as a short drama. Novels use chapters and scenes; short dramas use episodes, scenes, and shots. Both arrangements stay in the library as separate drafts, so you can compare them.
+The same story can be arranged as a novel or as a short drama. Novels use chapters and scenes; short dramas use episodes, scenes, and shots. Both arrangements stay in the library as separate manuscripts, so you can compare them.
 
 Render one to Markdown and keep editing from there.
 
@@ -172,7 +172,7 @@ pnpm start
 
 A story library is a local SQLite file (`.db`). There is no account, no cloud sync, and no StoryMaker server holding your library.
 
-When you call a model, the context you selected is sent to the provider you configured. API keys stay in your local settings, and requests go straight to that provider. To back up or move a story, copy the `.db` file.
+When you call a model, the context you selected is sent to the provider you configured. API keys stay in your local settings, and requests go straight to that provider. The `.db` file includes committed chapters and notes. Pending edits, pending notes and bidirectional references stay in the local workspace. Review and commit pending changes before moving a library. References remain local even after a commit.
 
 Older libraries prompt before migration. Before migration, StoryMaker creates and verifies a versioned .backup file beside the library. To restore, close the library and copy the backup to a new path with a .db extension.
 

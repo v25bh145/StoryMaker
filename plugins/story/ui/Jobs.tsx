@@ -2,7 +2,7 @@ import { ArrangeFormatPicker, arrangeArgs, type ArrangeFormat } from './ArrangeF
 import { pickTaskOutput } from './taskOutput'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { call, codeOf, hintOf, messageOf, sdk } from './api'
-import type { DraftRow, Page, Project } from './types'
+import type { ManuscriptRow, Page, Project } from './types'
 
 export interface JobView {
   id: string
@@ -135,7 +135,7 @@ interface StartRequest {
   kind: string
   path?: string
   source?: string
-  draftId?: number
+  manuscriptId?: number
   args?: Record<string, unknown>
 }
 
@@ -168,8 +168,8 @@ export function JobsPanel(props: {
 }) {
   const [prompt, setPrompt] = useState('按情节推进组织各章或各集')
   const [format, setFormat] = useState<ArrangeFormat>('novel')
-  const [drafts, setDrafts] = useState<DraftRow[]>([])
-  const [draftId, setDraftId] = useState<number | null>(null)
+  const [manuscripts, setManuscripts] = useState<ManuscriptRow[]>([])
+  const [manuscriptId, setManuscriptId] = useState<number | null>(null)
   const [overwrite, setOverwrite] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ code: string; message: string; hint?: string; jobId?: string } | null>(null)
@@ -179,18 +179,18 @@ export function JobsPanel(props: {
 
   useEffect(() => {
     if (!props.project) {
-      setDrafts([])
-      setDraftId(null)
+      setManuscripts([])
+      setManuscriptId(null)
       return
     }
     let alive = true
-    void call<Page<DraftRow>>('story.drafts', { path: props.project.path }, 20_000)
+    void call<Page<ManuscriptRow>>('story.manuscripts', { path: props.project.path }, 20_000)
       .then((payload) => {
         if (!alive) return
-        setDrafts(payload.items ?? [])
-        setDraftId((current) => current ?? payload.items?.[0]?.id ?? null)
+        setManuscripts(payload.items ?? [])
+        setManuscriptId((current) => current ?? payload.items?.[0]?.id ?? null)
       })
-      .catch(() => alive && setDrafts([]))
+      .catch(() => alive && setManuscripts([]))
     return () => {
       alive = false
     }
@@ -270,8 +270,8 @@ export function JobsPanel(props: {
   }, [format, prompt, props.project, start])
 
   const render = useCallback(async () => {
-    if (!props.project || draftId === null) {
-      setNotice('先选一份草稿')
+    if (!props.project || manuscriptId === null) {
+      setNotice('先选一份稿件')
       return
     }
     const outDir = await pickTaskOutput('render', props.project.path).catch((cause) => { setNotice(messageOf(cause)); return null })
@@ -281,12 +281,12 @@ export function JobsPanel(props: {
       path: props.project.path,
       args: {
         db_path: props.project.path,
-        draft_ids: [draftId],
+        manuscript_ids: [manuscriptId],
         out_dir: outDir,
-        prompt: prompt.trim() || '把这份草稿渲染成剧本',
+        prompt: prompt.trim() || '把这份稿件渲染成剧本',
       },
     })
-  }, [draftId, prompt, props.project, start])
+  }, [manuscriptId, prompt, props.project, start])
 
   const template = useCallback(async () => {
     if (!props.project) return
@@ -317,11 +317,11 @@ export function JobsPanel(props: {
           return
         }
         if (mode === 'video_add_episode') {
-          if (!props.project || draftId === null) {
-            setNotice('追加一集要先选一本库和一份草稿')
+          if (!props.project || manuscriptId === null) {
+            setNotice('追加一集要先选一本库和一份稿件')
             return
           }
-          await start({ kind: 'video_add_episode', path: props.project.path, draftId, source })
+          await start({ kind: 'video_add_episode', path: props.project.path, manuscriptId, source })
           return
         }
         await start({ kind: 'build_video', path: source.replace(/\.[^.]+$/, '.db'), args: { source, overwrite } })
@@ -329,7 +329,7 @@ export function JobsPanel(props: {
         setError({ code: codeOf(caught), message: messageOf(caught), hint: hintOf(caught) })
       }
     },
-    [draftId, overwrite, props.project, start],
+    [manuscriptId, overwrite, props.project, start],
   )
 
   const fake = useCallback(
@@ -356,8 +356,8 @@ export function JobsPanel(props: {
         <button type="button" onClick={() => void arrange()} disabled={disabled}>
           按意图编排
         </button>
-        <button type="button" onClick={() => void render()} disabled={disabled || drafts.length === 0}>
-          渲染草稿
+        <button type="button" onClick={() => void render()} disabled={disabled || manuscripts.length === 0}>
+          渲染稿件
         </button>
         <button type="button" onClick={() => void template()} disabled={disabled}>
           抽取模板
@@ -369,7 +369,7 @@ export function JobsPanel(props: {
         <button
           type="button"
           onClick={() => void video('video_add_episode')}
-          disabled={disabled || drafts.length === 0}
+          disabled={disabled || manuscripts.length === 0}
         >
           追加一集…
         </button>
@@ -393,15 +393,15 @@ export function JobsPanel(props: {
           <input value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：按三幕结构编排" />
         </label>
         <label>
-          草稿
+          稿件
           <select
-            value={draftId ?? ''}
-            onChange={(event) => setDraftId(event.target.value ? Number(event.target.value) : null)}
+            value={manuscriptId ?? ''}
+            onChange={(event) => setManuscriptId(event.target.value ? Number(event.target.value) : null)}
           >
-            {drafts.length === 0 ? <option value="">（这本库还没有草稿）</option> : null}
-            {drafts.map((draft) => (
-              <option key={draft.id} value={draft.id}>
-                #{draft.id} {draft.title || '未命名'} · {draft.episodes ?? 0} 集
+            {manuscripts.length === 0 ? <option value="">（这本库还没有稿件）</option> : null}
+            {manuscripts.map((manuscript) => (
+              <option key={manuscript.id} value={manuscript.id}>
+                #{manuscript.id} {manuscript.title || '未命名'} · {manuscript.episodes ?? 0} 集
               </option>
             ))}
           </select>

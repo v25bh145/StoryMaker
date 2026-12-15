@@ -31,7 +31,7 @@ _MAX_SENTENCE_CHARS = 400
 
 
 @dataclass(slots=True)
-class _ChapterDraft:
+class _ChapterManuscript:
     volume_title: str
     title: str
     text: str
@@ -305,7 +305,7 @@ def _fallback_chapters(text: str, *, max_chars: int) -> list[str]:
 
 
 def _assemble(
-    drafts: list[_ChapterDraft],
+    manuscripts: list[_ChapterManuscript],
     *,
     title: str,
     path: Path | None,
@@ -315,20 +315,20 @@ def _assemble(
     tokens_per_char: float = 0.65,
     author: str | None = None,
 ) -> SourceBook:
-    """把卷/章草稿组装成带 offset 的 SourceBook。"""
-    volume_groups: list[tuple[str, list[_ChapterDraft]]] = []
-    for draft in drafts:
-        if not volume_groups or volume_groups[-1][0] != draft.volume_title:
-            volume_groups.append((draft.volume_title or title, []))
-        volume_groups[-1][1].append(draft)
+    """把卷/章稿件组装成带 offset 的 SourceBook。"""
+    volume_groups: list[tuple[str, list[_ChapterManuscript]]] = []
+    for manuscript in manuscripts:
+        if not volume_groups or volume_groups[-1][0] != manuscript.volume_title:
+            volume_groups.append((manuscript.volume_title or title, []))
+        volume_groups[-1][1].append(manuscript)
 
     chapters: list[SourceChapter] = []
     volumes: list[SourceVolume] = []
     global_index = 0
     for volume_index, (volume_title, group) in enumerate(volume_groups):
         volume_chapters: list[SourceChapter] = []
-        for number, draft in enumerate(group, 1):
-            segments = split_segments(draft.text, max_chars=max_chapter_chars)
+        for number, manuscript in enumerate(group, 1):
+            segments = split_segments(manuscript.text, max_chars=max_chapter_chars)
             if len(segments) > 1:
                 warnings.append(
                     StoryWarning(
@@ -340,8 +340,8 @@ def _assemble(
             chapter = SourceChapter(
                 index=global_index,
                 number=number,
-                title=draft.title,
-                text=draft.text,
+                title=manuscript.title,
+                text=manuscript.text,
                 start=0,
                 end=0,
                 segments=segments,
@@ -455,7 +455,7 @@ def parse_text(
         line_starts.append(pos)
         pos += len(line)
 
-    drafts: list[_ChapterDraft] = []
+    manuscripts: list[_ChapterManuscript] = []
     volume_title = title
     chapter_title: str | None = None
     chapter_start = 0
@@ -472,7 +472,7 @@ def parse_text(
         while stop > start and normalized[stop - 1].isspace():
             stop -= 1
         if start < stop:
-            drafts.append(_ChapterDraft(volume_title, chapter_title, normalized[start:stop]))
+            manuscripts.append(_ChapterManuscript(volume_title, chapter_title, normalized[start:stop]))
 
     for line, line_start in zip(lines, line_starts):
         kind = _heading(line)
@@ -494,8 +494,8 @@ def parse_text(
     if not saw_chapter:
         fallback = _fallback_chapters(normalized, max_chars=max(200, max_chapter_chars))
         if fallback:
-            drafts = [
-                _ChapterDraft(title, f"第{i}节" if len(fallback) > 1 else title, body)
+            manuscripts = [
+                _ChapterManuscript(title, f"第{i}节" if len(fallback) > 1 else title, body)
                 for i, body in enumerate(fallback, 1)
             ]
             warnings.append(
@@ -505,10 +505,10 @@ def parse_text(
                     context={"chapters": len(fallback)},
                 )
             )
-    if not drafts:
+    if not manuscripts:
         trimmed = normalized.strip()
         if trimmed:
-            drafts = [_ChapterDraft(title, title, trimmed)]
+            manuscripts = [_ChapterManuscript(title, title, trimmed)]
             warnings.append(
                 StoryWarning(code="source.empty_structure", message="原文没有可识别结构，按单章处理")
             )
@@ -524,7 +524,7 @@ def parse_text(
         )
 
     return _assemble(
-        drafts,
+        manuscripts,
         title=title,
         path=path,
         warnings=warnings,
@@ -547,16 +547,16 @@ def build_from_volumes(
 ) -> SourceBook:
     """从已有的 (卷名, [(章名, 正文)]) 构造；EPUB 解析走这里。"""
     warnings: list[StoryWarning] = []
-    drafts: list[_ChapterDraft] = []
+    manuscripts: list[_ChapterManuscript] = []
     for volume_title, chapters in volumes:
         for chapter_title, text in chapters:
             body = _strip_leading_chapter_heading(text, chapter_title).strip()
             if body:
-                drafts.append(_ChapterDraft(volume_title or title, chapter_title or title, body))
-    if not drafts:
+                manuscripts.append(_ChapterManuscript(volume_title or title, chapter_title or title, body))
+    if not manuscripts:
         warnings.append(StoryWarning(code="source.empty", message="没有解析出正文"))
     return _assemble(
-        drafts,
+        manuscripts,
         title=title,
         path=path,
         warnings=warnings,

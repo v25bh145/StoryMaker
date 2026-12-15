@@ -17,7 +17,7 @@ from . import data, memory, observe, read, records
 
 
 BEAT_TABLE = data.NODE_TYPES["beat"]["table"]
-NODE_KINDS = frozenset(data.NODE_TYPES) - {"beat", "draft", "episode", "scene", "shot"}
+NODE_KINDS = frozenset(data.NODE_TYPES) - {"beat", "manuscript", "episode", "scene", "shot"}
 RELATED_TABLES = tuple(table for table in records.RELATED["beat"] if table != "T3_3_scene_beat")
 quote = data._quote
 REFERENCE = re.compile(r"\[\[([a-z_]+):(\d+)\|([^\]\n]+)\]\]")

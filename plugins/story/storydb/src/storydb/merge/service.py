@@ -10,7 +10,7 @@
 6. 合并计划与报告落在 ``.merge/<timestamp>/``。
 
 所有 LLM 调用都通过 ``TaskRunner``，失败时回退到确定性规则；实体、7 个设定域
-、draft 总结各有合并方案 task（7 个设定域分别是 ``video.merge_<domain>``），未匹配的新行按自然键/新增复制。
+、manuscript 总结各有合并方案 task（7 个设定域分别是 ``video.merge_<domain>``），未匹配的新行按自然键/新增复制。
 """
 from __future__ import annotations
 
@@ -117,14 +117,14 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
 def add_episode(
     source: str | Path,
     db_path: str | Path,
-    draft_id: int,
+    manuscript_id: int,
     *,
     llm: LLM | None = None,
     vlm: object | None = None,
     prompts: PromptRegistry | None = None,
     options: AddEpisodeOptions | None = None,
 ) -> MergeResult:
-    """把 ``source`` 这一集并进 ``db_path`` 的 ``draft_id``。"""
+    """把 ``source`` 这一集并进 ``db_path`` 的 ``manuscript_id``。"""
     started = time.monotonic()
     options = options or AddEpisodeOptions()
     target = Path(db_path).expanduser().resolve()
@@ -141,38 +141,38 @@ def add_episode(
                 "目标 DB 不是 v22；请先迁移或重建",
                 details={"expected": SCHEMA_VERSION, "actual": version, "path": str(target)},
             )
-        draft = read_db.connection.execute(
-            "SELECT * FROM T3_5_draft WHERE id = ?", (int(draft_id),)
+        manuscript = read_db.connection.execute(
+            "SELECT * FROM T3_5_manuscript WHERE id = ?", (int(manuscript_id),)
         ).fetchone()
-        if draft is None:
-            raise MergeError("draft 不存在", details={"draft_id": draft_id})
-        if draft["form"] != "script":
+        if manuscript is None:
+            raise MergeError("manuscript 不存在", details={"manuscript_id": manuscript_id})
+        if manuscript["form"] != "script":
             raise MergeError(
-                "video_add_episode 只接受 form='script' 的 draft",
-                details={"draft_id": draft_id, "form": draft["form"]},
+                "video_add_episode 只接受 form='script' 的 manuscript",
+                details={"manuscript_id": manuscript_id, "form": manuscript["form"]},
             )
         episode_no = options.episode_no
         if episode_no is None:
             episode_no = int(
                 _scalar(
                     read_db.connection,
-                    "SELECT COALESCE(MAX(no), 0) + 1 FROM T3_1_episode WHERE draft_id = ?",
-                    (int(draft_id),),
+                    "SELECT COALESCE(MAX(no), 0) + 1 FROM T3_1_episode WHERE manuscript_id = ?",
+                    (int(manuscript_id),),
                 )
             )
         duplicate = read_db.connection.execute(
-            "SELECT 1 FROM T3_1_episode WHERE draft_id = ? AND no = ?",
-            (int(draft_id), int(episode_no)),
+            "SELECT 1 FROM T3_1_episode WHERE manuscript_id = ? AND no = ?",
+            (int(manuscript_id), int(episode_no)),
         ).fetchone()
         if duplicate is not None:
             raise MergeError(
-                "目标 draft 已有同集号 episode；请换号或先删除",
-                details={"draft_id": draft_id, "episode_no": episode_no},
+                "目标 manuscript 已有同集号 episode；请换号或先删除",
+                details={"manuscript_id": manuscript_id, "episode_no": episode_no},
             )
-        draft_title = draft["title"] or source_path.stem
-        draft_logline = draft["logline"]
-        draft_premise = draft["premise"]
-        draft_theme_line = draft["theme_line"]
+        manuscript_title = manuscript["title"] or source_path.stem
+        manuscript_logline = manuscript["logline"]
+        manuscript_premise = manuscript["premise"]
+        manuscript_theme_line = manuscript["theme_line"]
 
     plans_dir = _prepare_plans_dir(target)
     baseline_audit = {no: ok for no, _name, ok, _detail in audit(target)}
@@ -189,7 +189,7 @@ def add_episode(
         build_options = _build_options(
             options.build_options,
             episode_no=int(episode_no),
-            draft_title=draft_title,
+            manuscript_title=manuscript_title,
             work_dir=cache_dir,
         )
         build_result = run_video_pipeline(
@@ -206,12 +206,12 @@ def add_episode(
             work=work_db,
             new=new_db,
             target=target,
-            draft_id=int(draft_id),
+            manuscript_id=int(manuscript_id),
             episode_no=int(episode_no),
-            draft_title=draft_title,
-            draft_logline=draft_logline,
-            draft_premise=draft_premise,
-            draft_theme_line=draft_theme_line,
+            manuscript_title=manuscript_title,
+            manuscript_logline=manuscript_logline,
+            manuscript_premise=manuscript_premise,
+            manuscript_theme_line=manuscript_theme_line,
             plans_dir=plans_dir,
             llm=llm,
             prompts=prompts,
@@ -254,11 +254,11 @@ def _backup(source: Path, destination: Path) -> None:
 
 
 def _build_options(
-    base: VideoBuildOptions | None, *, episode_no: int, draft_title: str, work_dir: Path
+    base: VideoBuildOptions | None, *, episode_no: int, manuscript_title: str, work_dir: Path
 ) -> VideoBuildOptions:
     if base is None:
-        return VideoBuildOptions(episode_no=episode_no, draft_title=draft_title, work_dir=work_dir)
-    return replace(base, episode_no=episode_no, draft_title=draft_title, work_dir=work_dir)
+        return VideoBuildOptions(episode_no=episode_no, manuscript_title=manuscript_title, work_dir=work_dir)
+    return replace(base, episode_no=episode_no, manuscript_title=manuscript_title, work_dir=work_dir)
 
 
 # --------------------------------------------------------------------------- merge
@@ -269,12 +269,12 @@ def _merge_into(
     work: Path,
     new: Path,
     target: Path,
-    draft_id: int,
+    manuscript_id: int,
     episode_no: int,
-    draft_title: str,
-    draft_logline: str | None,
-    draft_premise: str | None,
-    draft_theme_line: str | None,
+    manuscript_title: str,
+    manuscript_logline: str | None,
+    manuscript_premise: str | None,
+    manuscript_theme_line: str | None,
     plans_dir: Path,
     llm: LLM | None,
     prompts: PromptRegistry | None,
@@ -346,18 +346,18 @@ def _merge_into(
                 conn, new_conn, foreshadow_map, beat_map, conflicts=conflicts
             )
 
-            _merge_draft_summary(
+            _merge_manuscript_summary(
                 conn,
-                draft_id,
-                draft_logline,
-                draft_premise,
-                draft_theme_line,
+                manuscript_id,
+                manuscript_logline,
+                manuscript_premise,
+                manuscript_theme_line,
                 new_conn,
                 runner,
             )
 
-            episode_id = _merge_episode(conn, new_conn, draft_id, episode_no)
-            scene_map, shot_count = _merge_scenes(conn, new_conn, episode_id, draft_id, entity_map)
+            episode_id = _merge_episode(conn, new_conn, manuscript_id, episode_no)
+            scene_map, shot_count = _merge_scenes(conn, new_conn, episode_id, manuscript_id, entity_map)
             applied["scene"] = len(scene_map)
             applied["shot"] = shot_count
             applied["scene_beat"] = _merge_scene_beats(conn, new_conn, scene_map, beat_map)
@@ -409,7 +409,7 @@ def _merge_into(
         "applied": applied,
         "build": {
             "db_path": str(build_result.db_path),
-            "draft_id": build_result.draft_id,
+            "manuscript_id": build_result.manuscript_id,
             "episode_id": build_result.episode_id,
             "episode_no": episode_no,
             "scenes": build_result.scenes,
@@ -425,7 +425,7 @@ def _merge_into(
 
     report = {
         "db_path": str(target),
-        "draft_id": draft_id,
+        "manuscript_id": manuscript_id,
         "episode_id": episode_id,
         "episode_no": episode_no,
         "new_db_path": str(new),
@@ -442,7 +442,7 @@ def _merge_into(
     warnings = tuple(build_result.warnings)
     return MergeResult(
         db_path=target,
-        draft_id=draft_id,
+        manuscript_id=manuscript_id,
         episode_id=episode_id,
         episode_no=episode_no,
         new_db_path=new,
@@ -1471,7 +1471,7 @@ def _merge_foreshadow_beats(
 
 
 def _merge_episode(
-    conn: sqlite3.Connection, new_conn: sqlite3.Connection, draft_id: int, episode_no: int
+    conn: sqlite3.Connection, new_conn: sqlite3.Connection, manuscript_id: int, episode_no: int
 ) -> int:
     row = new_conn.execute("SELECT * FROM T3_1_episode ORDER BY id LIMIT 1").fetchone()
     if row is None:
@@ -1487,7 +1487,7 @@ def _merge_episode(
             "cliffhanger": row["cliffhanger"],
             "duration_sec": None,
             "word_count": 0,
-            "draft_id": draft_id,
+            "manuscript_id": manuscript_id,
         },
     )
 
@@ -1496,7 +1496,7 @@ def _merge_scenes(
     conn: sqlite3.Connection,
     new_conn: sqlite3.Connection,
     episode_id: int,
-    draft_id: int,
+    manuscript_id: int,
     entity_map: Mapping[int, int],
 ) -> tuple[dict[int, int], int]:
     scene_map: dict[int, int] = {}
@@ -1563,7 +1563,7 @@ def _merge_scene_beats(
     return count
 
 
-# --------------------------------------------------------------------------- meta / draft
+# --------------------------------------------------------------------------- meta / manuscript
 
 
 def _merge_meta(conn: sqlite3.Connection, new_conn: sqlite3.Connection) -> None:
@@ -1579,9 +1579,9 @@ def _merge_meta(conn: sqlite3.Connection, new_conn: sqlite3.Connection) -> None:
         _update(conn, "T0_1_meta", 1, fields)
 
 
-def _merge_draft_summary(
+def _merge_manuscript_summary(
     conn: sqlite3.Connection,
-    draft_id: int,
+    manuscript_id: int,
     old_logline: str | None,
     old_premise: str | None,
     old_theme_line: str | None,
@@ -1589,11 +1589,11 @@ def _merge_draft_summary(
     runner: TaskRunner | None,
 ) -> None:
     """整稿总结字段由 LLM 综合后覆盖；没有模型或失败时保留旧值。"""
-    incoming = new_conn.execute("SELECT * FROM T3_5_draft ORDER BY id LIMIT 1").fetchone()
+    incoming = new_conn.execute("SELECT * FROM T3_5_manuscript ORDER BY id LIMIT 1").fetchone()
     if incoming is None:
         return
     if runner is None:
-        _fill_empty_draft(conn, draft_id, incoming)
+        _fill_empty_manuscript(conn, manuscript_id, incoming)
         return
     old_episodes = [
         {"no": row["no"], "title": row["title"], "logline": row["logline"]}
@@ -1625,15 +1625,15 @@ def _merge_draft_summary(
                 raise ValueError(f"{field} 不能为空")
 
     try:
-        data = runner.run("video.merge_draft", payload, scope="draft", validate=validate)
+        data = runner.run("video.merge_manuscript", payload, scope="manuscript", validate=validate)
     except (StoryDBError, ValueError) as exc:
-        logger.warning("draft summary LLM failed, keep old: %s", exc)
-        _fill_empty_draft(conn, draft_id, incoming)
+        logger.warning("manuscript summary LLM failed, keep old: %s", exc)
+        _fill_empty_manuscript(conn, manuscript_id, incoming)
         return
     _update(
         conn,
-        "T3_5_draft",
-        draft_id,
+        "T3_5_manuscript",
+        manuscript_id,
         {
             "logline": str(data["logline"]).strip(),
             "premise": str(data["premise"]).strip(),
@@ -1642,7 +1642,7 @@ def _merge_draft_summary(
     )
 
 
-def _fill_empty_draft(conn: sqlite3.Connection, draft_id: int, incoming: sqlite3.Row) -> None:
+def _fill_empty_manuscript(conn: sqlite3.Connection, manuscript_id: int, incoming: sqlite3.Row) -> None:
     """没有 LLM 时只补空字段，不覆盖旧稿已有总结。"""
     fields = {
         field: incoming[field]
@@ -1652,14 +1652,14 @@ def _fill_empty_draft(conn: sqlite3.Connection, draft_id: int, incoming: sqlite3
     if not fields:
         return
     current = conn.execute(
-        "SELECT logline, premise, theme_line FROM T3_5_draft WHERE id = ?", (draft_id,)
+        "SELECT logline, premise, theme_line FROM T3_5_manuscript WHERE id = ?", (manuscript_id,)
     ).fetchone()
     patch = {
         field: value
         for field, value in fields.items()
         if current is None or not current[field]
     }
-    _update(conn, "T3_5_draft", draft_id, patch)
+    _update(conn, "T3_5_manuscript", manuscript_id, patch)
 
 
 def _validate(conn: sqlite3.Connection) -> dict[str, str]:

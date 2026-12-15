@@ -70,21 +70,21 @@ def build_video_story(
 def video_add_episode(
     source: str | Path,
     db_path: str | Path,
-    draft_id: int,
+    manuscript_id: int,
     *,
     llm: LLM | None = None,
     vlm: object | None = None,
     prompts: PromptRegistry | None = None,
     options: AddEpisodeOptions | None = None,
 ) -> MergeResult:
-    """把 ``source`` 这一集并进 ``db_path`` 的 ``draft_id``。
+    """把 ``source`` 这一集并进 ``db_path`` 的 ``manuscript_id``。
 
-    目标库必须是 v22；``episode_no`` 省略时取该 draft 的 ``max(no)+1``。
+    目标库必须是 v22；``episode_no`` 省略时取该 manuscript 的 ``max(no)+1``。
     """
     return add_episode(
         source,
         db_path,
-        draft_id,
+        manuscript_id,
         llm=llm,
         vlm=vlm,
         prompts=prompts,
@@ -183,7 +183,7 @@ def arrange(
 
 def render(
     db_path: str | Path,
-    draft_ids: Sequence[int],
+    manuscript_ids: Sequence[int],
     prompt: str,
     out_dir: str | Path,
     *,
@@ -193,7 +193,7 @@ def render(
 ) -> RenderResult:
     return render_db(
         db_path,
-        draft_ids,
+        manuscript_ids,
         prompt,
         out_dir,
         llm=llm,
@@ -371,7 +371,7 @@ def _build(
         db_path=target,
         mode="story" if story else "prototype",
         counts=persisted.counts,
-        draft_ids=persisted.draft_ids,
+        manuscript_ids=persisted.manuscript_ids,
         warnings=tuple(extraction.warnings),
         usage=extraction.usage,
         prompt_versions=dict(extraction.prompt_versions),

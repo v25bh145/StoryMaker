@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "required": [
-    "draft",
+    "manuscript",
     "episodes"
   ],
   "properties": {
     "unassigned_reason": {"type": "string", "minLength": 1},
-    "draft": {
+    "manuscript": {
       "type": "object",
       "required": [
         "title",

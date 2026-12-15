@@ -1,4 +1,4 @@
--- storyDB schema v25 · SQLite >= 3.45
+-- storyDB schema v26 · SQLite >= 3.45
 -- 表/字段备注与枚举含义以 @table / @col 结构化注释紧贴建表语句；tools/schema_comments.py 可校验覆盖率。
 PRAGMA foreign_keys = ON;
 
@@ -435,18 +435,18 @@ CREATE TABLE T2_10_alias_beat (
   PRIMARY KEY (alias_id, status)
 ) STRICT;
 
--- @table T3_5_draft | 稿件。一本稿件是一次改编的产物，字数由各集触发器汇总（禁止手填）。
--- @col T3_5_draft.id | id
--- @col T3_5_draft.title | 稿件名（多卷合集时=各卷名，如「三体I」；单本可为空）
--- @col T3_5_draft.logline | 本稿一句话总结（多卷合集时=该卷内容）
--- @col T3_5_draft.premise | 本稿的前提与核心设定
--- @col T3_5_draft.theme_line | 本稿的主题句，一句话
--- @col T3_5_draft.form | 产物形态 | 枚举: novel=长篇小说; short_story=短篇小说; script=剧本; treatment=梗概; synopsis=简介; outline=大纲
--- @col T3_5_draft.word_count | 总字数：由各集 sums 触发器自动汇总，插入时必须为 0（禁止手填）
--- @col T3_5_draft.duration_sec | 总时长：仅 script 由各集触发器汇总，其他体裁为 NULL
--- @col T3_5_draft.parent_draft_id | 上一本稿件
--- @col T3_5_draft.created_at | created_at
-CREATE TABLE T3_5_draft (
+-- @table T3_5_manuscript | 稿件。一本稿件是一次改编的产物，字数由各集触发器汇总（禁止手填）。
+-- @col T3_5_manuscript.id | id
+-- @col T3_5_manuscript.title | 稿件名（多卷合集时=各卷名，如「三体I」；单本可为空）
+-- @col T3_5_manuscript.logline | 本稿一句话总结（多卷合集时=该卷内容）
+-- @col T3_5_manuscript.premise | 本稿的前提与核心设定
+-- @col T3_5_manuscript.theme_line | 本稿的主题句，一句话
+-- @col T3_5_manuscript.form | 产物形态 | 枚举: novel=长篇小说; short_story=短篇小说; script=剧本; treatment=梗概; synopsis=简介; outline=大纲
+-- @col T3_5_manuscript.word_count | 总字数：由各集 sums 触发器自动汇总，插入时必须为 0（禁止手填）
+-- @col T3_5_manuscript.duration_sec | 总时长：仅 script 由各集触发器汇总，其他体裁为 NULL
+-- @col T3_5_manuscript.parent_manuscript_id | 上一本稿件
+-- @col T3_5_manuscript.created_at | created_at
+CREATE TABLE T3_5_manuscript (
   id             INTEGER PRIMARY KEY,
   title          TEXT,
   logline        TEXT,
@@ -458,7 +458,7 @@ CREATE TABLE T3_5_draft (
   word_count     INTEGER NOT NULL DEFAULT 0
                  CHECK (word_count >= 0),
   duration_sec   INTEGER,
-  parent_draft_id INTEGER REFERENCES T3_5_draft(id),
+  parent_manuscript_id INTEGER REFERENCES T3_5_manuscript(id),
   created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
 ) STRICT;
 
@@ -472,7 +472,7 @@ CREATE TABLE T3_5_draft (
 -- @col T3_1_episode.reversal | 本集核心反转（谁以为 X → 实际 Y）
 -- @col T3_1_episode.duration_sec | 时长秒数：仅 script 由场触发器汇总，其他体裁为 NULL
 -- @col T3_1_episode.word_count | 集字数：由场 sums 触发器自动汇总，插入时必须为 0（禁止手填）
--- @col T3_1_episode.draft_id | draft_id
+-- @col T3_1_episode.manuscript_id | manuscript_id
 CREATE TABLE T3_1_episode (
   id           INTEGER PRIMARY KEY,
   no           INTEGER NOT NULL,
@@ -484,11 +484,11 @@ CREATE TABLE T3_1_episode (
   duration_sec INTEGER,
   word_count   INTEGER NOT NULL DEFAULT 0
                CHECK (word_count >= 0),
-  draft_id     INTEGER NOT NULL REFERENCES T3_5_draft(id) ON DELETE CASCADE,
-  UNIQUE (draft_id, no)
+  manuscript_id     INTEGER NOT NULL REFERENCES T3_5_manuscript(id) ON DELETE CASCADE,
+  UNIQUE (manuscript_id, no)
 ) STRICT;
 
--- @table T3_2_scene | 场。只存结构，不存正文。
+-- @table T3_2_scene | 场。无镜头时直接保存正文。
 -- @col T3_2_scene.id | id
 -- @col T3_2_scene.episode_id | episode_id
 -- @col T3_2_scene.ordinal | 场内序号
@@ -502,6 +502,7 @@ CREATE TABLE T3_1_episode (
 -- @col T3_2_scene.word_count | 场的真实字数（拆书取原文区间，创作取成稿字数）
 -- @col T3_2_scene.pov_entity_id | 视角人物
 -- @col T3_2_scene.bgm | 配乐描述或指定音乐
+-- @col T3_2_scene.body_md | Markdown 正文
 CREATE TABLE T3_2_scene (
   id                 INTEGER PRIMARY KEY,
   episode_id         INTEGER NOT NULL REFERENCES T3_1_episode(id) ON DELETE CASCADE,
@@ -519,6 +520,7 @@ CREATE TABLE T3_2_scene (
                      CHECK (word_count >= 0),
   pov_entity_id      INTEGER REFERENCES T1_2_entity(id),
   bgm                TEXT,
+  body_md TEXT NOT NULL DEFAULT '',
   UNIQUE (episode_id, ordinal)
 ) STRICT;
 
@@ -545,6 +547,7 @@ CREATE TABLE T3_3_scene_beat (
 -- @col T3_4_shot.camera_angle | 角度 | 枚举: 平=平; 俯=俯; 仰=仰
 -- @col T3_4_shot.effect | 特效（转场/滤镜/花字，best-effort）
 -- @col T3_4_shot.description | 画面描述，一句话
+-- @col T3_4_shot.body_md | Markdown 正文
 CREATE TABLE T3_4_shot (
   id            INTEGER PRIMARY KEY,
   scene_id      INTEGER NOT NULL REFERENCES T3_2_scene(id) ON DELETE CASCADE,
@@ -559,6 +562,7 @@ CREATE TABLE T3_4_shot (
   camera_angle  TEXT CHECK (camera_angle IN ('平','俯','仰')),
   effect        TEXT,
   description   TEXT,
+  body_md TEXT NOT NULL DEFAULT '',
   UNIQUE (scene_id, ordinal)
 ) STRICT;
 
@@ -631,35 +635,35 @@ BEGIN
    WHERE id = OLD.episode_id;
 END;
 
-CREATE TRIGGER trg_episode_sum_to_draft_ins
+CREATE TRIGGER trg_episode_sum_to_manuscript_ins
 AFTER INSERT ON T3_1_episode
 BEGIN
-  UPDATE T3_5_draft
+  UPDATE T3_5_manuscript
      SET word_count = (SELECT COALESCE(SUM(word_count), 0)
-                         FROM T3_1_episode WHERE draft_id = NEW.draft_id)
-   WHERE id = NEW.draft_id;
+                         FROM T3_1_episode WHERE manuscript_id = NEW.manuscript_id)
+   WHERE id = NEW.manuscript_id;
 END;
 
-CREATE TRIGGER trg_episode_sum_to_draft_upd
-AFTER UPDATE OF word_count, draft_id ON T3_1_episode
+CREATE TRIGGER trg_episode_sum_to_manuscript_upd
+AFTER UPDATE OF word_count, manuscript_id ON T3_1_episode
 BEGIN
-  UPDATE T3_5_draft
+  UPDATE T3_5_manuscript
      SET word_count = (SELECT COALESCE(SUM(word_count), 0)
-                         FROM T3_1_episode WHERE draft_id = OLD.draft_id)
-   WHERE id = OLD.draft_id;
-  UPDATE T3_5_draft
+                         FROM T3_1_episode WHERE manuscript_id = OLD.manuscript_id)
+   WHERE id = OLD.manuscript_id;
+  UPDATE T3_5_manuscript
      SET word_count = (SELECT COALESCE(SUM(word_count), 0)
-                         FROM T3_1_episode WHERE draft_id = NEW.draft_id)
-   WHERE id = NEW.draft_id;
+                         FROM T3_1_episode WHERE manuscript_id = NEW.manuscript_id)
+   WHERE id = NEW.manuscript_id;
 END;
 
-CREATE TRIGGER trg_episode_sum_to_draft_del
+CREATE TRIGGER trg_episode_sum_to_manuscript_del
 AFTER DELETE ON T3_1_episode
 BEGIN
-  UPDATE T3_5_draft
+  UPDATE T3_5_manuscript
      SET word_count = (SELECT COALESCE(SUM(word_count), 0)
-                         FROM T3_1_episode WHERE draft_id = OLD.draft_id)
-   WHERE id = OLD.draft_id;
+                         FROM T3_1_episode WHERE manuscript_id = OLD.manuscript_id)
+   WHERE id = OLD.manuscript_id;
 END;
 
 CREATE TRIGGER trg_episode_wordcount_insert
@@ -669,11 +673,11 @@ BEGIN
   SELECT RAISE(ABORT, 'episode.word_count 由触发器从场汇总，插入时必须为 0');
 END;
 
-CREATE TRIGGER trg_draft_wordcount_insert
-BEFORE INSERT ON T3_5_draft
+CREATE TRIGGER trg_manuscript_wordcount_insert
+BEFORE INSERT ON T3_5_manuscript
 WHEN NEW.word_count <> 0
 BEGIN
-  SELECT RAISE(ABORT, 'draft.word_count 由触发器从集汇总，插入时必须为 0');
+  SELECT RAISE(ABORT, 'manuscript.word_count 由触发器从集汇总，插入时必须为 0');
 END;
 
 CREATE TRIGGER trg_foreshadow_beat_terminal_once
@@ -874,7 +878,7 @@ AFTER INSERT ON T3_2_scene
 BEGIN
   UPDATE T3_1_episode
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = (SELECT draft_id FROM T3_1_episode WHERE id = NEW.episode_id)) = 'script'
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = (SELECT manuscript_id FROM T3_1_episode WHERE id = NEW.episode_id)) = 'script'
        THEN (SELECT SUM(duration_sec) FROM T3_2_scene WHERE episode_id = NEW.episode_id)
        ELSE NULL END
    WHERE id = NEW.episode_id;
@@ -885,13 +889,13 @@ AFTER UPDATE OF duration_sec, episode_id ON T3_2_scene
 BEGIN
   UPDATE T3_1_episode
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = (SELECT draft_id FROM T3_1_episode WHERE id = OLD.episode_id)) = 'script'
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = (SELECT manuscript_id FROM T3_1_episode WHERE id = OLD.episode_id)) = 'script'
        THEN (SELECT SUM(duration_sec) FROM T3_2_scene WHERE episode_id = OLD.episode_id)
        ELSE NULL END
    WHERE id = OLD.episode_id;
   UPDATE T3_1_episode
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = (SELECT draft_id FROM T3_1_episode WHERE id = NEW.episode_id)) = 'script'
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = (SELECT manuscript_id FROM T3_1_episode WHERE id = NEW.episode_id)) = 'script'
        THEN (SELECT SUM(duration_sec) FROM T3_2_scene WHERE episode_id = NEW.episode_id)
        ELSE NULL END
    WHERE id = NEW.episode_id;
@@ -902,7 +906,7 @@ AFTER DELETE ON T3_2_scene
 BEGIN
   UPDATE T3_1_episode
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = (SELECT draft_id FROM T3_1_episode WHERE id = OLD.episode_id)) = 'script'
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = (SELECT manuscript_id FROM T3_1_episode WHERE id = OLD.episode_id)) = 'script'
        THEN (SELECT SUM(duration_sec) FROM T3_2_scene WHERE episode_id = OLD.episode_id)
        ELSE NULL END
    WHERE id = OLD.episode_id;
@@ -914,7 +918,7 @@ AFTER INSERT ON T3_4_shot
 BEGIN
   UPDATE T3_2_scene
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = (SELECT draft_id FROM T3_1_episode WHERE id = (SELECT episode_id FROM T3_2_scene WHERE id = NEW.scene_id))) = 'script'
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = (SELECT manuscript_id FROM T3_1_episode WHERE id = (SELECT episode_id FROM T3_2_scene WHERE id = NEW.scene_id))) = 'script'
        THEN (SELECT CASE WHEN COALESCE(SUM(time_ms), 0) > 0 AND COALESCE(SUM(time_ms), 0) < 1000 THEN 1 ELSE CAST(COALESCE(SUM(time_ms), 0) / 1000 AS INTEGER) END FROM T3_4_shot WHERE scene_id = NEW.scene_id)
        ELSE NULL END
    WHERE id = NEW.scene_id;
@@ -925,13 +929,13 @@ AFTER UPDATE OF time_ms, scene_id ON T3_4_shot
 BEGIN
   UPDATE T3_2_scene
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = (SELECT draft_id FROM T3_1_episode WHERE id = (SELECT episode_id FROM T3_2_scene WHERE id = OLD.scene_id))) = 'script'
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = (SELECT manuscript_id FROM T3_1_episode WHERE id = (SELECT episode_id FROM T3_2_scene WHERE id = OLD.scene_id))) = 'script'
        THEN (SELECT CASE WHEN COALESCE(SUM(time_ms), 0) > 0 AND COALESCE(SUM(time_ms), 0) < 1000 THEN 1 ELSE CAST(COALESCE(SUM(time_ms), 0) / 1000 AS INTEGER) END FROM T3_4_shot WHERE scene_id = OLD.scene_id)
        ELSE NULL END
    WHERE id = OLD.scene_id;
   UPDATE T3_2_scene
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = (SELECT draft_id FROM T3_1_episode WHERE id = (SELECT episode_id FROM T3_2_scene WHERE id = NEW.scene_id))) = 'script'
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = (SELECT manuscript_id FROM T3_1_episode WHERE id = (SELECT episode_id FROM T3_2_scene WHERE id = NEW.scene_id))) = 'script'
        THEN (SELECT CASE WHEN COALESCE(SUM(time_ms), 0) > 0 AND COALESCE(SUM(time_ms), 0) < 1000 THEN 1 ELSE CAST(COALESCE(SUM(time_ms), 0) / 1000 AS INTEGER) END FROM T3_4_shot WHERE scene_id = NEW.scene_id)
        ELSE NULL END
    WHERE id = NEW.scene_id;
@@ -942,49 +946,83 @@ AFTER DELETE ON T3_4_shot
 BEGIN
   UPDATE T3_2_scene
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = (SELECT draft_id FROM T3_1_episode WHERE id = (SELECT episode_id FROM T3_2_scene WHERE id = OLD.scene_id))) = 'script'
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = (SELECT manuscript_id FROM T3_1_episode WHERE id = (SELECT episode_id FROM T3_2_scene WHERE id = OLD.scene_id))) = 'script'
        THEN (SELECT CASE WHEN COALESCE(SUM(time_ms), 0) > 0 AND COALESCE(SUM(time_ms), 0) < 1000 THEN 1 ELSE CAST(COALESCE(SUM(time_ms), 0) / 1000 AS INTEGER) END FROM T3_4_shot WHERE scene_id = OLD.scene_id)
        ELSE NULL END
    WHERE id = OLD.scene_id;
 END;
 
-CREATE TRIGGER trg_episode_sum_duration_to_draft_ins
+CREATE TRIGGER trg_episode_sum_duration_to_manuscript_ins
 AFTER INSERT ON T3_1_episode
 BEGIN
-  UPDATE T3_5_draft
+  UPDATE T3_5_manuscript
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = NEW.draft_id) = 'script'
-       THEN (SELECT SUM(duration_sec) FROM T3_1_episode WHERE draft_id = NEW.draft_id)
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = NEW.manuscript_id) = 'script'
+       THEN (SELECT SUM(duration_sec) FROM T3_1_episode WHERE manuscript_id = NEW.manuscript_id)
        ELSE NULL END
-   WHERE id = NEW.draft_id;
+   WHERE id = NEW.manuscript_id;
 END;
 
-CREATE TRIGGER trg_episode_sum_duration_to_draft_upd
-AFTER UPDATE OF duration_sec, draft_id ON T3_1_episode
+CREATE TRIGGER trg_episode_sum_duration_to_manuscript_upd
+AFTER UPDATE OF duration_sec, manuscript_id ON T3_1_episode
 BEGIN
-  UPDATE T3_5_draft
+  UPDATE T3_5_manuscript
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = OLD.draft_id) = 'script'
-       THEN (SELECT SUM(duration_sec) FROM T3_1_episode WHERE draft_id = OLD.draft_id)
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = OLD.manuscript_id) = 'script'
+       THEN (SELECT SUM(duration_sec) FROM T3_1_episode WHERE manuscript_id = OLD.manuscript_id)
        ELSE NULL END
-   WHERE id = OLD.draft_id;
-  UPDATE T3_5_draft
+   WHERE id = OLD.manuscript_id;
+  UPDATE T3_5_manuscript
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = NEW.draft_id) = 'script'
-       THEN (SELECT SUM(duration_sec) FROM T3_1_episode WHERE draft_id = NEW.draft_id)
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = NEW.manuscript_id) = 'script'
+       THEN (SELECT SUM(duration_sec) FROM T3_1_episode WHERE manuscript_id = NEW.manuscript_id)
        ELSE NULL END
-   WHERE id = NEW.draft_id;
+   WHERE id = NEW.manuscript_id;
 END;
 
-CREATE TRIGGER trg_episode_sum_duration_to_draft_del
+CREATE TRIGGER trg_episode_sum_duration_to_manuscript_del
 AFTER DELETE ON T3_1_episode
 BEGIN
-  UPDATE T3_5_draft
+  UPDATE T3_5_manuscript
      SET duration_sec = CASE
-       WHEN (SELECT form FROM T3_5_draft WHERE id = OLD.draft_id) = 'script'
-       THEN (SELECT SUM(duration_sec) FROM T3_1_episode WHERE draft_id = OLD.draft_id)
+       WHEN (SELECT form FROM T3_5_manuscript WHERE id = OLD.manuscript_id) = 'script'
+       THEN (SELECT SUM(duration_sec) FROM T3_1_episode WHERE manuscript_id = OLD.manuscript_id)
        ELSE NULL END
-   WHERE id = OLD.draft_id;
+   WHERE id = OLD.manuscript_id;
 END;
 
-PRAGMA user_version = 25;
+-- 正文批注按章定位，引用关系只属于工作空间。
+CREATE TABLE _story_body_note (
+  id TEXT PRIMARY KEY,
+  episode_id INTEGER NOT NULL REFERENCES T3_1_episode(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  quote TEXT NOT NULL,
+  start INTEGER NOT NULL,
+  stop INTEGER NOT NULL
+) STRICT;
+
+-- First/last shot transitions also apply to edits outside the writing page.
+CREATE TRIGGER body_scene_guard BEFORE UPDATE OF body_md ON T3_2_scene
+WHEN NEW.body_md <> '' AND EXISTS (SELECT 1 FROM T3_4_shot WHERE scene_id=NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, '场景已有镜头，请把正文分配到镜头');
+END;
+CREATE TRIGGER body_first_shot AFTER INSERT ON T3_4_shot
+WHEN (SELECT body_md FROM T3_2_scene WHERE id=NEW.scene_id) <> ''
+BEGIN
+  SELECT CASE WHEN NEW.body_md <> '' THEN RAISE(ABORT, '场景已有正文，请先新建空镜头以接收正文') END;
+  UPDATE T3_4_shot SET body_md=(SELECT body_md FROM T3_2_scene WHERE id=NEW.scene_id) WHERE id=NEW.id;
+  UPDATE T3_2_scene SET body_md='' WHERE id=NEW.scene_id;
+END;
+CREATE TRIGGER body_last_shot AFTER DELETE ON T3_4_shot
+WHEN OLD.body_md <> '' AND NOT EXISTS (SELECT 1 FROM T3_4_shot WHERE scene_id=OLD.scene_id)
+BEGIN
+  UPDATE T3_2_scene SET body_md=OLD.body_md WHERE id=OLD.scene_id;
+END;
+CREATE TRIGGER body_move_shot BEFORE UPDATE OF scene_id ON T3_4_shot
+WHEN NEW.scene_id<>OLD.scene_id AND (OLD.body_md<>'' OR (SELECT body_md FROM T3_2_scene WHERE id=NEW.scene_id)<>'')
+BEGIN
+  SELECT RAISE(ABORT, '请先在正文页重新分配正文再移动镜头');
+END;
+
+PRAGMA user_version = 26;

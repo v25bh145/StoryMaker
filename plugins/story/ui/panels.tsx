@@ -3,8 +3,8 @@ import { call, messageOf, sdk } from './api'
 import { nodeLabel } from './copy'
 import type {
   BeatRow,
-  DraftDetail,
-  DraftRow,
+  ManuscriptDetail,
+  ManuscriptRow,
   EntityDetail,
   EntityRow,
   Page,
@@ -95,7 +95,7 @@ export function Overview({ overview }: { overview: Record<string, number | strin
     { key: 'facts', label: '事实' },
     { key: 'episodes', label: '集' },
     { key: 'scenes', label: '场' },
-    { key: 'drafts', label: '草稿' },
+    { key: 'manuscripts', label: '稿件' },
   ]
   return (
     <div className="overview">
@@ -238,9 +238,9 @@ export function Beats({
   )
 }
 
-/* ------------------------------------------------------------------ 草稿 */
+/* ------------------------------------------------------------------ 稿件 */
 
-export function Drafts({
+export function Manuscripts({
   projectPath,
   selection,
   onSelect,
@@ -249,7 +249,7 @@ export function Drafts({
   selection: Selection | null
   onSelect: (selection: Selection) => void
 }) {
-  const page = usePage<DraftRow>('story.drafts', projectPath, {})
+  const page = usePage<ManuscriptRow>('story.manuscripts', projectPath, {})
   return (
     <div className="browser">
       {page.error ? <LoadError error={page.error} /> : null}
@@ -258,8 +258,8 @@ export function Drafts({
           <button
             type="button"
             key={row.id}
-            className={selection?.kind === 'draft' && selection.id === row.id ? 'row active' : 'row'}
-            onClick={() => onSelect({ kind: 'draft', id: row.id, label: row.title })}
+            className={selection?.kind === 'manuscript' && selection.id === row.id ? 'row active' : 'row'}
+            onClick={() => onSelect({ kind: 'manuscript', id: row.id, label: row.title })}
           >
             <span className="row-main">{row.title}</span>
             <span className="row-side">
@@ -267,7 +267,7 @@ export function Drafts({
             </span>
           </button>
         ))}
-        {!page.loading && page.items.length === 0 ? <div className="muted">还没有草稿（用「任务」发起一次编排）</div> : null}
+        {!page.loading && page.items.length === 0 ? <div className="muted">还没有稿件（用「任务」发起一次编排）</div> : null}
       </div>
     </div>
   )
@@ -587,13 +587,13 @@ function EntityDetailView({ projectPath, id }: { projectPath: string; id: number
   )
 }
 
-function DraftDetailView({ projectPath, id }: { projectPath: string; id: number }) {
-  const [detail, setDetail] = useState<DraftDetail | null>(null)
+function ManuscriptDetailView({ projectPath, id }: { projectPath: string; id: number }) {
+  const [detail, setDetail] = useState<ManuscriptDetail | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let alive = true
-    void call<DraftDetail>('story.draft', { path: projectPath, draftId: id }, 20_000)
+    void call<ManuscriptDetail>('story.manuscript', { path: projectPath, manuscriptId: id }, 20_000)
       .then((payload) => alive && setDetail(payload))
       .catch((caught) => alive && setError(messageOf(caught)))
     return () => {
@@ -605,11 +605,11 @@ function DraftDetailView({ projectPath, id }: { projectPath: string; id: number 
   if (!detail) return <div className="muted">加载中…</div>
   return (
     <div className="detail">
-      <h2>{detail.draft.title}</h2>
+      <h2>{detail.manuscript.title}</h2>
       <div className="muted">
-        {detail.draft.form ?? '—'} · {detail.draft.word_count ?? 0} 字 · {detail.episodes.length} 集
+        {detail.manuscript.form ?? '—'} · {detail.manuscript.word_count ?? 0} 字 · {detail.episodes.length} 集
       </div>
-      {detail.draft.logline ? <p>{detail.draft.logline}</p> : null}
+      {detail.manuscript.logline ? <p>{detail.manuscript.logline}</p> : null}
       {detail.episodes.map((episode) => (
         <Section key={episode.id} title={`第 ${episode.no} 集 · ${episode.title}`}>
           {episode.logline ? <p className="muted">{episode.logline}</p> : null}
@@ -637,7 +637,7 @@ export function DetailPane({
   if (!selection) return <div className="muted detail-empty">选一行看详情</div>
   if (!projectPath) return <div className="muted">先选一本故事库</div>
   if (selection.kind === 'entity') return <EntityDetailView projectPath={projectPath} id={selection.id} />
-  if (selection.kind === 'draft') return <DraftDetailView projectPath={projectPath} id={selection.id} />
+  if (selection.kind === 'manuscript') return <ManuscriptDetailView projectPath={projectPath} id={selection.id} />
   return (
     <div className="detail">
       <h2>{selection.label}</h2>

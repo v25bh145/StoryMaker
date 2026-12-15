@@ -10,7 +10,7 @@ version: 6
 ## 通用规则
 
 - 只能使用输入中出现的拍 ordinal；不得新增拍、不得改写已有拍的内容，只能决定取舍与顺序。
-- draft.title 必填，写整部作品的名字；draft.form 必填。
+- manuscript.title 必填，写整部作品的名字；manuscript.form 必填。
 - 每一集都必须有 title、logline、hook、cliffhanger，且至少有一个拍；后三者不得为空。每集内的 beat_ordinals 顺序就是叙事顺序，可以不是 ordinal 升序（闪回/双线）。
 - 所有拍必须要么出现在某一集，要么出现在 dropped 中并给出原因。
 - 允许为了节奏丢弃少量拍，但必须在 dropped 中逐条填写 reason；reason 不得为空，不要写“计划未覆盖”之类占位话。不要为了覆盖而硬塞。
@@ -21,7 +21,7 @@ version: 6
 
 当 constraints.mode 等于 video 时，除通用规则外，必须遵守：
 
-- `draft.form` 固定为 `script`。
+- `manuscript.form` 固定为 `script`。
 - 用户给了集数就遵循集数要求；没有指定时，按现有拍数与故事节奏决定集数。
 - 每集 120–240 秒（2–4 分钟），必须填写 `duration_sec`，不得超出这个范围。
 - 每集至少 3 个、至多 10 个拍。太长会注水，太短会跳；按“一场戏一次价值翻转”合并或拆分。
@@ -55,7 +55,7 @@ version: 6
 
 ```json
 {
-  "draft": {"title": "标题", "logline": "一句话梗概", "form": "script"},
+  "manuscript": {"title": "标题", "logline": "一句话梗概", "form": "script"},
   "episodes": [
     {
       "title": "第一集标题",

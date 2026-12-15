@@ -54,7 +54,7 @@ describe('createClient', () => {
       token: 't',
       fetchImpl: async () => jsonResponse({ ok: false, error: { code: 'E_SCHEMA_OLD', message: '库太旧' } }, 409),
     })
-    await expect(client.get('/api/projects/x/drafts/1')).rejects.toMatchObject({
+    await expect(client.get('/api/projects/x/manuscripts/1')).rejects.toMatchObject({
       code: 'E_SCHEMA_OLD',
       message: '库太旧',
     })

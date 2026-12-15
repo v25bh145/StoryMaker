@@ -14,14 +14,14 @@ export const NODE_LABELS: Record<string, string> = {
   shot: '镜头',
   scene: '场景',
   episode: '章节',
-  draft: '草稿',
+  manuscript: '稿件',
 }
 
 const ENGLISH_NODES: Record<string, string> = {
   entity: 'Entity', beat: 'Beat', relation: 'Relationship', alias: 'Alias',
   fact: 'Fact', knowledge: 'Knowledge', state_change: 'State Change',
   timeline: 'Timeline', plotline: 'Plotline', theme: 'Theme', world_rule: 'World Rule',
-  foreshadow: 'Foreshadowing', shot: 'Shot', scene: 'Scene', episode: 'Chapter', draft: 'Draft',
+  foreshadow: 'Foreshadowing', shot: 'Shot', scene: 'Scene', episode: 'Chapter', manuscript: 'Manuscript',
 }
 
 export function englishNodeLabel(type: string | undefined | null): string {
@@ -57,8 +57,8 @@ export const FIELD_LABELS: Record<string, string> = {
   location_entity_id: '地点', pov_entity_id: '视角', story_time_text: '故事时间', story_time_order: '时间顺序',
   ordinal: '序号', statement: '陈述', truth: '真相', about_entity_id: '关于实体',
   reader_reveal_beat_id: '读者揭示拍', subject: '主题', premise: '前提', motif: '母题', slugline: '场标题',
-  episode_id: '章节', draft_id: '草稿', location: '地点', time_of_day: '时段', int_ext: '内外景',
-  bgm: '配乐', word_count: '字数', duration_sec: '时长（秒）', parent_draft_id: '父草稿', form: '形式',
+  episode_id: '章节', manuscript_id: '稿件', location: '地点', time_of_day: '时段', int_ext: '内外景',
+  bgm: '配乐', word_count: '字数', duration_sec: '时长（秒）', parent_manuscript_id: '父稿件', form: '形式',
   no: '章节号', target_form: '目标形式', language: '语言', created_at: '创建时间', updated_at: '修改时间',
   entity_id: '实体', beat_id: '拍', from_beat_id: '发起拍', to_beat_id: '后续拍', fact_id: '事实',
   since_beat_id: '从哪一拍开始', relation_id: '关系', alias_id: '称谓',
@@ -78,6 +78,6 @@ export const FIELD_LABELS: Record<string, string> = {
 export const NODE_BY_TABLE: Record<string, string> = {
   T1_2_entity: 'entity', T1_7_relation: 'relation', T1_3_alias: 'alias', T1_1_timeline: 'timeline',
   T1_8_world_rule: 'world_rule', T1_9_plotline: 'plotline', T1_10_theme: 'theme', T2_1_beat: 'beat',
-  T2_4_foreshadow: 'foreshadow', T2_7_state_change: 'state_change', T2_5_fact: 'fact', T2_6_knowledge: 'knowledge', T3_5_draft: 'draft',
+  T2_4_foreshadow: 'foreshadow', T2_7_state_change: 'state_change', T2_5_fact: 'fact', T2_6_knowledge: 'knowledge', T3_5_manuscript: 'manuscript',
   T3_1_episode: 'episode', T3_2_scene: 'scene', T3_4_shot: 'shot',
 }

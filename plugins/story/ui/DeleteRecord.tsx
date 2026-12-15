@@ -10,19 +10,19 @@ interface DeletePlan {
 }
 
 export function useDeleteRecord(dbPath: string | undefined, onDeleted: () => void, onError: (error: string) => void) {
-  const [pending, setPending] = useState<{ type: string; id: number; label: string; plan: DeletePlan }>()
+  const [pending, setPending] = useState<{ type: string; id: number; label: string; warning?:string; plan: DeletePlan }>()
   const [choices, setChoices] = useState<Record<string, { action: string; value: string }>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const open = async ({ type, id, label }: { type: string; id: number; label?: string }) => {
+  const open = async ({ type, id, label, warning }: { type: string; id: number; label?: string; warning?:string }) => {
     if (!dbPath || busy || pending) return
     setBusy(true)
     try {
       const plan = await call<DeletePlan>('story.deletePlan', { path: dbPath, type, id }, 20_000)
       setChoices({})
       setError('')
-      setPending({ type, id, label: label || plan.label || `${nodeLabel(type)} #${id}`, plan })
+      setPending({ type, id, warning, label: label || plan.label || `${nodeLabel(type)} #${id}`, plan })
     } catch (cause) { onError(messageOf(cause)) }
     finally { setBusy(false) }
   }
@@ -52,6 +52,7 @@ export function useDeleteRecord(dbPath: string | undefined, onDeleted: () => voi
     onKeyDown={(event) => { if (event.key === 'Escape' && !busy) setPending(undefined) }}>
     <div className="graph-modal-card">
       <h2>删除「{pending.label}」？</h2>
+      {pending.warning&&<p className="error-text">{pending.warning}</p>}
       <p className="muted">关联记录将级联删除 {pending.plan.counts?.cascade ?? 0} 行，重置 {pending.plan.counts?.softRefs ?? 0} 处引用。</p>
       {blockers.map(({ table, column, count, notNull }) => {
         const key = `${table}.${column}`
@@ -62,7 +63,7 @@ export function useDeleteRecord(dbPath: string | undefined, onDeleted: () => voi
             onChange={(event) => setChoices((previous) => ({ ...previous, [key]: { action: event.target.value, value: '' } }))}>
             <option value="" disabled>选择处理方式</option>
             {!notNull && <option value="null">清除引用</option>}
-            <option value="delete">一并删除</option><option value="reassign">改挂到其他记录</option>
+            {column!=='parent_manuscript_id'&&<option value="delete">一并删除</option>}<option value="reassign">改挂到其他记录</option>
           </select>
           {choice?.action === 'reassign' && <input aria-label="目标记录 ID" inputMode="numeric" value={choice.value} disabled={busy}
             onChange={(event) => setChoices((previous) => ({ ...previous, [key]: { ...choice, value: event.target.value } }))} />}

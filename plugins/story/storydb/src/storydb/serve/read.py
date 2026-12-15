@@ -149,7 +149,7 @@ def _require(db: StoryDB, *, feature: str, needed: int = 23) -> None:
     version = db.schema_version()
     missing = (
         (feature == "shots" and not _has_table(db, "T3_4_shot"))
-        or (feature == "draft_detail" and not _has_column(db, "T3_1_episode", "reversal"))
+        or (feature == "manuscript_detail" and not _has_column(db, "T3_1_episode", "reversal"))
     )
     if version >= needed and not missing:
         return
@@ -161,7 +161,10 @@ def _require(db: StoryDB, *, feature: str, needed: int = 23) -> None:
 
 # ---------------------------------------------------------------- 概览
 def overview(db: StoryDB) -> dict[str, Any]:
-    row = db.execute(OVERVIEW if db.schema_version() >= 25 else "SELECT * FROM v_overview").fetchone()
+    query = OVERVIEW if db.schema_version() >= 25 else "SELECT * FROM v_overview"
+    if db.schema_version() == 25 and not _has_table(db, "T3_5_manuscript"):
+        query = query.replace("T3_5_manuscript", "T3_5_draft")
+    row = db.execute(query).fetchone()
     return dict(row) if row else {}
 
 
@@ -250,37 +253,37 @@ def beats(db: StoryDB, *, after: int = 0, limit: Any = None) -> dict[str, Any]:
     return {"items": rows[:size], "next": next_cursor}
 
 
-# ---------------------------------------------------------------- 草稿树
-def drafts(db: StoryDB) -> dict[str, Any]:
+# ---------------------------------------------------------------- 稿件树
+def manuscripts(db: StoryDB) -> dict[str, Any]:
     rows = _rows(
         db,
-        "SELECT d.*, (SELECT COUNT(*) FROM T3_1_episode e WHERE e.draft_id = d.id) AS episodes "
-        "FROM T3_5_draft d ORDER BY d.id",
+        "SELECT d.*, (SELECT COUNT(*) FROM T3_1_episode e WHERE e.manuscript_id = d.id) AS episodes "
+        "FROM T3_5_manuscript d ORDER BY d.id",
     )
     return {"items": rows}
 
 
-def draft_detail(db: StoryDB, draft_id: int) -> dict[str, Any]:
-    row = db.execute("SELECT * FROM T3_5_draft WHERE id = ?", (int(draft_id),)).fetchone()
+def manuscript_detail(db: StoryDB, manuscript_id: int) -> dict[str, Any]:
+    row = db.execute("SELECT * FROM T3_5_manuscript WHERE id = ?", (int(manuscript_id),)).fetchone()
     if row is None:
-        raise ProjectNotFound("草稿不存在", details={"draftId": draft_id})
-    _require(db, feature="draft_detail")
+        raise ProjectNotFound("稿件不存在", details={"manuscriptId": manuscript_id})
+    _require(db, feature="manuscript_detail")
     episodes = _rows(
         db,
         "SELECT id, no, title, logline, hook, cliffhanger, reversal, duration_sec, word_count "
-        "FROM T3_1_episode WHERE draft_id = ? ORDER BY no",
-        (int(draft_id),),
+        "FROM T3_1_episode WHERE manuscript_id = ? ORDER BY no",
+        (int(manuscript_id),),
     )
     scenes = _rows(
         db,
         "SELECT s.id, s.episode_id, s.ordinal, s.slugline, s.int_ext, s.time_of_day, s.summary, s.duration_sec, s.word_count "
-        "FROM T3_2_scene s JOIN T3_1_episode e ON e.id=s.episode_id WHERE e.draft_id = ? ORDER BY s.episode_id, s.ordinal",
-        (int(draft_id),),
+        "FROM T3_2_scene s JOIN T3_1_episode e ON e.id=s.episode_id WHERE e.manuscript_id = ? ORDER BY s.episode_id, s.ordinal",
+        (int(manuscript_id),),
     )
     beat_ids = _rows(
         db,
-        "SELECT sb.scene_id, sb.beat_id FROM T3_3_scene_beat sb JOIN T3_2_scene s ON s.id=sb.scene_id JOIN T3_1_episode e ON e.id=s.episode_id WHERE e.draft_id = ? ORDER BY sb.scene_id, sb.beat_id",
-        (int(draft_id),),
+        "SELECT sb.scene_id, sb.beat_id FROM T3_3_scene_beat sb JOIN T3_2_scene s ON s.id=sb.scene_id JOIN T3_1_episode e ON e.id=s.episode_id WHERE e.manuscript_id = ? ORDER BY sb.scene_id, sb.beat_id",
+        (int(manuscript_id),),
     )
     by_scene: dict[int, list[int]] = {}
     for item in beat_ids:
@@ -291,7 +294,7 @@ def draft_detail(db: StoryDB, draft_id: int) -> dict[str, Any]:
         by_episode.setdefault(int(scene["episode_id"]), []).append(scene)
     for episode in episodes:
         episode["scenes"] = by_episode.get(int(episode["id"]), [])
-    return {"draft": dict(row), "episodes": episodes}
+    return {"manuscript": dict(row), "episodes": episodes}
 
 
 def shots(db: StoryDB, *, scene_id: int | None = None) -> dict[str, Any]:

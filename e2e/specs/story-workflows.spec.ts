@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import http from 'node:http'
+import {fakeModel} from '../support/story-model'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -12,25 +12,6 @@ const env = { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1'
 async function chooseStoryTask(frame: import('@playwright/test').FrameLocator, task: string, prompt = '') {
   await frame.getByRole('textbox', { name: '创作提示' }).fill(`${prompt ? prompt + ' ' : ''}#${task}`)
   await frame.getByRole('group', { name: '选择创作任务' }).getByRole('button', { name: `${task} 任务`, exact: true }).click()
-}
-
-async function fakeModel(reply: (system: string, input: string) => unknown | Promise<unknown>) {
-  const server = http.createServer(async (request, response) => {
-    try {
-      const chunks: Buffer[] = []
-      for await (const chunk of request) chunks.push(Buffer.from(chunk))
-      const input = JSON.parse(Buffer.concat(chunks).toString())
-      const result = await reply(input.messages[0].content, input.messages[1].content)
-      const content = typeof result === 'string' ? result : JSON.stringify(result)
-      response.setHeader('content-type', 'application/json')
-      response.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] }))
-    } catch {
-      response.writeHead(400).end()
-    }
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const endpoint = server.address() as { port: number }
-  return { baseUrl: `http://127.0.0.1:${endpoint.port}/v1`, close: () => server.close() }
 }
 
 test('从拍列表生成，拖入文本技能，确认写入，再从列表删除拍', async () => {
@@ -264,12 +245,20 @@ test('设置聚合插件页面并保存主题，开发者工具以独立窗口�
     expect(settings.tabs.map((tab) => tab.typeId)).toEqual(['settings', 'story-settings', 'tasks-settings', 'story-new'])
     const window = sm.page.locator(`[data-window-id="${settings.id}"]`)
     const sidebar = window.getByRole('navigation', { name: '设置分类' })
-    await expect(sidebar.getByRole('button')).toHaveText(['系统', '外观'])
+    await expect(sidebar.getByRole('button')).toHaveText(['系统', '外观', '快捷键'])
     const notifyTab = settings.tabs.find((tab) => tab.typeId === 'tasks-settings')!
     const notify = window.frameLocator(`iframe[data-tab-id="${notifyTab.id}"]`)
     await expect(notify.getByRole('checkbox', { name: '任务结束时显示通知' })).toBeVisible()
     await sidebar.getByRole('button', { name: '外观' }).click()
     const frame = sm.frame(settings.id)
+    await sidebar.getByRole('button', { name: '快捷键' }).click()
+    await frame.getByLabel('锁定编辑').press('Control+Shift+J')
+    await expect(frame.getByRole('alert')).toContainText('已用于')
+    await frame.getByLabel('锁定编辑').press('Control+Shift+U')
+    await expect(frame.getByLabel('锁定编辑')).toHaveValue('Mod+Shift+U')
+    await frame.getByText('全部恢复默认').click()
+    await expect(frame.getByLabel('锁定编辑')).toHaveValue('Mod+Shift+L')
+    await sidebar.getByRole('button', { name: '外观' }).click()
     const dark = frame.getByRole('radio', { name: '暗色' })
     await expect(dark).toBeInViewport()
     await dark.click()
@@ -381,7 +370,7 @@ with open_db(sys.argv[1]) as db, db.transaction():
       const { mode, form } = payload.constraints
       plans.push({ mode, form })
       return {
-        draft: { title: '测试编排', logline: '两人碰面', form: 'script' },
+        manuscript: { title: '测试编排', logline: '两人碰面', form: 'script' },
         episodes: [{ title: '来信', logline: '查到真相', hook: '一封信', reversal: '证据是假的',
           cliffhanger: '来者是谁', duration_sec: 120, beat_ordinals: [1, 2, 3] }],
       }
@@ -420,8 +409,8 @@ import json, sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     print(json.dumps(db.execute("""
         SELECT d.form, count(DISTINCT s.id), count(h.id)
-        FROM T3_5_draft d
-        JOIN T3_1_episode e ON e.draft_id = d.id
+        FROM T3_5_manuscript d
+        JOIN T3_1_episode e ON e.manuscript_id = d.id
         JOIN T3_2_scene s ON s.episode_id = e.id
         LEFT JOIN T3_4_shot h ON h.scene_id = s.id
         GROUP BY d.id ORDER BY d.id

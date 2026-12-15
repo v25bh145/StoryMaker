@@ -67,7 +67,7 @@ class EpisodeRow:
 
 
 @dataclass(frozen=True)
-class DraftRow:
+class ManuscriptRow:
     id: int
     title: str | None
     logline: str | None
@@ -81,23 +81,23 @@ def _clip(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def load_drafts(db: StoryDB, draft_ids: list[int]) -> list[DraftRow]:
-    placeholders = ",".join("?" for _ in draft_ids)
-    drafts: dict[int, DraftRow] = {}
+def load_manuscripts(db: StoryDB, manuscript_ids: list[int]) -> list[ManuscriptRow]:
+    placeholders = ",".join("?" for _ in manuscript_ids)
+    manuscripts: dict[int, ManuscriptRow] = {}
     for row in db.execute(
-        f"SELECT id, title, logline, form FROM T3_5_draft WHERE id IN ({placeholders})",
-        tuple(draft_ids),
+        f"SELECT id, title, logline, form FROM T3_5_manuscript WHERE id IN ({placeholders})",
+        tuple(manuscript_ids),
     ):
-        drafts[int(row["id"])] = DraftRow(
+        manuscripts[int(row["id"])] = ManuscriptRow(
             id=int(row["id"]),
             title=row["title"],
             logline=row["logline"],
             form=str(row["form"]),
         )
-    missing = [draft_id for draft_id in draft_ids if draft_id not in drafts]
+    missing = [manuscript_id for manuscript_id in manuscript_ids if manuscript_id not in manuscripts]
     if missing:
         raise RenderError(
-            "draft 不存在", details={"draft_ids": missing}
+            "manuscript 不存在", details={"manuscript_ids": missing}
         )
 
     beat_ordinals = {
@@ -109,13 +109,13 @@ def load_drafts(db: StoryDB, draft_ids: list[int]) -> list[DraftRow]:
         for row in db.execute("SELECT id, name FROM T1_2_entity")
     }
 
-    result: list[DraftRow] = []
-    for draft_id in draft_ids:
-        draft = drafts[draft_id]
+    result: list[ManuscriptRow] = []
+    for manuscript_id in manuscript_ids:
+        manuscript = manuscripts[manuscript_id]
         scene_links: dict[int, list[int]] = {}
         links = db.execute(
-            "SELECT sb.scene_id, sb.beat_id FROM T3_3_scene_beat sb JOIN T3_2_scene s ON s.id=sb.scene_id JOIN T3_1_episode e ON e.id=s.episode_id WHERE e.draft_id=?",
-            (draft_id,),
+            "SELECT sb.scene_id, sb.beat_id FROM T3_3_scene_beat sb JOIN T3_2_scene s ON s.id=sb.scene_id JOIN T3_1_episode e ON e.id=s.episode_id WHERE e.manuscript_id=?",
+            (manuscript_id,),
         ).fetchall()
         for row in links:
             scene_links.setdefault(int(row["scene_id"]), []).append(int(row["beat_id"]))
@@ -148,8 +148,8 @@ def load_drafts(db: StoryDB, draft_ids: list[int]) -> list[DraftRow]:
         episode_rows: dict[int, EpisodeRow] = {}
         for row in db.execute(
             "SELECT id, no, title, logline, hook, cliffhanger, reversal, duration_sec "
-            "FROM T3_1_episode WHERE draft_id=? ORDER BY no, id",
-            (draft_id,),
+            "FROM T3_1_episode WHERE manuscript_id=? ORDER BY no, id",
+            (manuscript_id,),
         ):
             episode_rows[int(row["id"])] = EpisodeRow(
                 id=int(row["id"]),
@@ -174,8 +174,8 @@ def load_drafts(db: StoryDB, draft_ids: list[int]) -> list[DraftRow]:
                 "sh.shot_size, sh.camera_pos, sh.camera_mov, sh.camera_zoom, "
                 "sh.camera_angle, sh.effect, sh.description "
                 "FROM T3_4_shot sh JOIN T3_2_scene s ON s.id=sh.scene_id JOIN T3_1_episode e ON e.id=s.episode_id "
-                "WHERE e.draft_id=? ORDER BY sh.scene_id, sh.ordinal",
-                (draft_id,),
+                "WHERE e.manuscript_id=? ORDER BY sh.scene_id, sh.ordinal",
+                (manuscript_id,),
             ):
                 shots_by_scene.setdefault(int(row["scene_id"]), []).append(
                     ShotRow(
@@ -197,8 +197,8 @@ def load_drafts(db: StoryDB, draft_ids: list[int]) -> list[DraftRow]:
         for row in db.execute(
             "SELECT s.id, s.episode_id, s.ordinal, s.slugline, s.location_entity_id, "
             "s.summary, s.pov_entity_id FROM T3_2_scene s JOIN T3_1_episode e ON e.id=s.episode_id "
-            "WHERE e.draft_id=? ORDER BY s.episode_id, s.ordinal, s.id",
-            (draft_id,),
+            "WHERE e.manuscript_id=? ORDER BY s.episode_id, s.ordinal, s.id",
+            (manuscript_id,),
         ):
             scene_id = int(row["id"])
             scene_rows.setdefault(int(row["episode_id"]), []).append(
@@ -245,11 +245,11 @@ def load_drafts(db: StoryDB, draft_ids: list[int]) -> list[DraftRow]:
                 )
             )
         result.append(
-            DraftRow(
-                id=draft.id,
-                title=draft.title,
-                logline=draft.logline,
-                form=draft.form,
+            ManuscriptRow(
+                id=manuscript.id,
+                title=manuscript.title,
+                logline=manuscript.logline,
+                form=manuscript.form,
                 episodes=tuple(episodes),
             )
         )
@@ -259,17 +259,17 @@ def load_drafts(db: StoryDB, draft_ids: list[int]) -> list[DraftRow]:
 def build_story_bible(db: StoryDB) -> str:
     parts: list[str] = []
     meta = db.execute("SELECT * FROM T0_1_meta WHERE id=1").fetchone()
-    draft = db.execute(
-        "SELECT logline, premise, theme_line FROM T3_5_draft ORDER BY id LIMIT 1"
+    manuscript = db.execute(
+        "SELECT logline, premise, theme_line FROM T3_5_manuscript ORDER BY id LIMIT 1"
     ).fetchone()
     if meta:
         parts.append(
             "# 故事圣经\n"
             f"标题：{meta['title']}\n"
             f"体裁：{meta['kind']}\n"
-            f"一句话：{(draft['logline'] if draft else None) or '-'}\n"
-            f"前提：{_clip(draft['premise'] if draft else None, 500) or '-'}\n"
-            f"主题线：{(draft['theme_line'] if draft else None) or '-'}"
+            f"一句话：{(manuscript['logline'] if manuscript else None) or '-'}\n"
+            f"前提：{_clip(manuscript['premise'] if manuscript else None, 500) or '-'}\n"
+            f"主题线：{(manuscript['theme_line'] if manuscript else None) or '-'}"
         )
 
     aliases: dict[int, list[str]] = {}
@@ -588,7 +588,7 @@ def _relations(db: StoryDB, episode: EpisodeRow) -> list[dict[str, Any]]:
 
 def build_episode_payload(
     db: StoryDB,
-    draft: DraftRow,
+    manuscript: ManuscriptRow,
     episode: EpisodeRow,
     *,
     user_prompt: str,
@@ -674,10 +674,10 @@ def build_episode_payload(
 
 __all__ = [
     "BeatEntityRow",
-    "DraftRow",
+    "ManuscriptRow",
     "EpisodeRow",
     "SceneRow",
     "build_episode_payload",
     "build_story_bible",
-    "load_drafts",
+    "load_manuscripts",
 ]

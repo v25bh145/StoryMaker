@@ -1,0 +1,324 @@
+.story-sidebar nav hr,
+.writing hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  margin: 10px 0;
+}
+.story-sidebar .story-data-nav {
+  border: 0;
+  padding: 0;
+  margin: 0 0 28px;
+}
+.story-sidebar .story-node-group + .story-node-group {
+  border: 0;
+}
+.story-file svg,
+.writing svg {
+  vertical-align: middle;
+}
+.writing {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  color: var(--fg);
+}
+.writing-bar,
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.writing-bar {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.crumbs {
+  flex: 1;
+}
+.writing > .crumbs {
+  padding: 14px 20px;
+  flex: none;
+}
+.crumbs strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumbs span,
+.writing small {
+  color: var(--muted);
+  margin: 0 6px;
+}
+.writing button,
+.writing-bubble button,
+.body-index button,
+.body-links button {
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 6px 9px;
+  cursor: pointer;
+  border-radius: 6px;
+  text-align: left;
+}
+.writing button:hover,
+.writing-bubble button:hover,
+.body-index button:hover,
+.body-links button:hover {
+  background: var(--bg);
+  color: var(--accent);
+}
+.writing button:disabled,
+.writing-bubble button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.writing button.primary {
+  color: white;
+  background: #24665a;
+  padding: 7px 15px;
+}
+.writing button.danger {
+  color: var(--danger);
+}
+.writing-form,
+.writing-panel,
+.writing-switch,
+.writing-bubble {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 12px 45px #18273619;
+}
+.writing-shade {
+  position: fixed;
+  inset: 0;
+  background: #1c242b33;
+  display: grid;
+  place-items: center;
+  z-index: 55;
+}
+.writing-form,
+.writing-switch {
+  width: min(380px, 94vw);
+  max-height: 80vh;
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+  margin: auto;
+}
+.writing-form h2,
+.writing-panel h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.writing :is(input:not([type='checkbox']), select, textarea),
+.body-index input {
+  font: inherit;
+  padding: 7px 9px;
+  max-width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: inherit;
+}
+.writing-panel textarea {
+  width: 100%;
+  min-height: 90px;
+  resize: vertical;
+}
+.writing-panel {
+  position: absolute;
+  top: 58px;
+  right: 12px;
+  width: min(435px, 72%);
+  max-height: calc(100% - 74px);
+  overflow: auto;
+  z-index: 29;
+}
+.writing-panel .writing-close {
+  float: right;
+}
+.writing-panel .writing-choice {
+  display: block;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.writing-panel article,
+.writing-panel details,
+.writing-margin article {
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.writing-panel blockquote,
+.writing-panel del {
+  display: block;
+  border-left: 2px solid var(--accent);
+  color: var(--muted);
+  margin: 6px 0;
+  padding: 4px 10px;
+}
+.writing-panel pre,
+.writing-panel blockquote,
+.writing-margin {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.writing-panel summary,
+.body-links summary {
+  cursor: pointer;
+}
+.writing-panel.review-body {
+  position: relative;
+  inset: auto;
+  width: min(760px, 88vw);
+  max-height: 90vh;
+}
+.review-body footer {
+  position: sticky;
+  bottom: -20px;
+  padding: 15px 0;
+  background: var(--card);
+  text-align: right;
+  border-top: 1px solid var(--line);
+}
+.writing-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.writing-sheet {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  max-width: 1080px;
+  margin: auto;
+  padding: 36px clamp(24px, 5vw, 80px) 160px;
+}
+.writing-text {
+  min-width: 0;
+  flex: 1;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.writing-editor {
+  min-height: 55vh;
+  outline: none;
+  line-height: 1.95;
+  font-family: Georgia, 'Songti SC', 'SimSun', serif;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.writing-editor :is(h1, h2, h3, p) {
+  margin: 0 0 0.85em;
+}
+.writing-editor img {
+  max-width: 100%;
+}
+.writing-editor table {
+  border-collapse: collapse;
+}
+.writing-editor :is(th, td) {
+  border: 1px solid var(--line);
+  padding: 4px;
+}
+.writing-editor p.is-editor-empty:first-child:before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+.writing-boundary {
+  font: 12px/1.6 system-ui;
+  color: var(--muted);
+  user-select: none;
+  cursor: pointer;
+  margin-bottom: 17px;
+}
+.writing-boundary div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.writing-boundary div:after {
+  content: '';
+  border-top: 1px solid var(--line);
+  flex: 1;
+}
+.writing-margin {
+  flex: none;
+  width: clamp(180px, 22vw, 255px);
+  font-size: 12px;
+}
+.writing-margin article {
+  background: var(--bg);
+  margin: 0;
+}
+.writing-margin article button,
+.body-links button {
+  font-size: 12px;
+  display: block;
+  padding: 4px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.writing-margin footer {
+  display: flex;
+  gap: 4px;
+}
+.writing-bubble {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  font-size: 12px;
+}
+.note-mark {
+  background: #eaca5966;
+  cursor: pointer;
+}
+.link-mark {
+  text-decoration: underline;
+  text-decoration-color: #41998c;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.body-index {
+  padding: 14px 20px;
+  max-height: 35%;
+  overflow: auto;
+}
+.body-index h3 {
+  display: inline-block;
+  margin: 0 16px 0 0;
+}
+.body-links {
+  color: var(--accent);
+  font: 12px/1.6 system-ui;
+  margin: 4px 0;
+}
+.story-window .writing-editor:focus-visible {
+  outline: 0;
+}
+.writing-bar small {
+  white-space: nowrap;
+}
+.writing-bar button {
+  flex-shrink: 0;
+}
+.writing-margin article:focus-within {
+  border-color: var(--accent);
+}
+.writing-editor .note-mark:hover {
+  background: #eaca5999;
+}

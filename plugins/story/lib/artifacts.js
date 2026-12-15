@@ -6,7 +6,7 @@ const path = require('node:path')
 /**
  * 递归找目录里第一个 Markdown 文件（按「第01集」这种自然序）。
  *
- * render 的作业回包只带 out_dir 与每份草稿的计数，不带逐集文件路径——
+ * render 的作业回包只带 out_dir 与每份稿件的计数，不带逐集文件路径——
  * 那会让事件帧膨胀。文件清单在渲染之后才存在，这里读一次目录即可。
  */
 async function firstMarkdown(root, options = {}) {

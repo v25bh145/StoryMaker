@@ -30,7 +30,7 @@ NODE_DEFS: dict[str, dict[str, Any]] = {
     "shot": {"attrs": ("ordinal", "shot_size", "start_ms", "end_ms", "camera_mov", "camera_angle")},
     "scene": {"attrs": ("ordinal", "slugline", "int_ext", "time_of_day")},
     "episode": {"attrs": ("no", "title")},
-    "draft": {"attrs": ("title", "form")},
+    "manuscript": {"attrs": ("title", "form")},
 }
 
 ALL_TYPES = tuple(NODE_DEFS)
@@ -38,9 +38,9 @@ ALL_EDGE_TYPES = (
     "entity_relation", "relation_beat", "entity_alias", "alias_beat", "beat_edge",
     "beat_entity", "state_change", "fact_entity", "fact_reveal", "knowledge_fact",
     "knowledge_entity", "knowledge_beat", "foreshadow_beat", "beat_plotline",
-    "shot_scene", "scene_beat", "scene_episode", "episode_draft", "beat_timeline",
+    "shot_scene", "scene_beat", "scene_episode", "episode_manuscript", "beat_timeline",
     "beat_location", "beat_pov", "scene_location", "scene_pov", "faction_leader",
-    "faction_territory", "location_parent", "draft_parent", "state_change_entity", "state_change_beat",
+    "faction_territory", "location_parent", "manuscript_parent", "state_change_entity", "state_change_beat",
 )
 
 
@@ -236,10 +236,10 @@ def graph_payload(db, types: Any = None, edge_types: Any = None) -> dict[str, An
         for raw in db.execute("SELECT * FROM T3_2_scene").fetchall():
             row = dict(raw)
             add("scene_episode", _node_id("scene", row["id"]), _node_id("episode", row["episode_id"]), directed=True)
-    if "episode" in selected and "draft" in selected:
+    if "episode" in selected and "manuscript" in selected:
         for raw in db.execute("SELECT * FROM T3_1_episode").fetchall():
             row = dict(raw)
-            add("episode_draft", _node_id("episode", row["id"]), _node_id("draft", row["draft_id"]), directed=True)
+            add("episode_manuscript", _node_id("episode", row["id"]), _node_id("manuscript", row["manuscript_id"]), directed=True)
     if "beat" in selected and "timeline" in selected:
         for raw in db.execute("SELECT * FROM T2_1_beat WHERE timeline_id IS NOT NULL").fetchall():
             row = dict(raw)
@@ -267,10 +267,10 @@ def graph_payload(db, types: Any = None, edge_types: Any = None) -> dict[str, An
             for raw in db.execute(f"SELECT * FROM {table} WHERE {column} IS NOT NULL").fetchall():
                 row = dict(raw)
                 add(edge_type, _node_id("entity", row["entity_id"]), _node_id("entity", row[column]), directed=directed)
-    if "draft" in selected:
-        for raw in db.execute("SELECT * FROM T3_5_draft WHERE parent_draft_id IS NOT NULL").fetchall():
+    if "manuscript" in selected:
+        for raw in db.execute("SELECT * FROM T3_5_manuscript WHERE parent_manuscript_id IS NOT NULL").fetchall():
             row = dict(raw)
-            add("draft_parent", _node_id("draft", row["id"]), _node_id("draft", row["parent_draft_id"]), directed=True)
+            add("manuscript_parent", _node_id("manuscript", row["id"]), _node_id("manuscript", row["parent_manuscript_id"]), directed=True)
 
     return {
         "nodes": nodes,
@@ -422,7 +422,7 @@ def stats_payload(db, db_path: str | Path) -> dict[str, Any]:
     meta = dict(meta_row)
     created = [
         row["v"]
-        for table in ("T0_1_meta", "T1_2_entity", "T3_5_draft")
+        for table in ("T0_1_meta", "T1_2_entity", "T3_5_manuscript")
         for row in [db.execute(f"SELECT MIN(created_at) AS v FROM {table}").fetchone()]
         if row is not None and row["v"] is not None
     ]
@@ -431,7 +431,7 @@ def stats_payload(db, db_path: str | Path) -> dict[str, Any]:
         for table, column in (
             ("T0_1_meta", "updated_at"),
             ("T1_2_entity", "updated_at"),
-            ("T3_5_draft", "created_at"),
+            ("T3_5_manuscript", "created_at"),
         )
         for row in [db.execute(f"SELECT MAX({column}) AS v FROM {table}").fetchone()]
         if row is not None and row["v"] is not None
@@ -450,7 +450,7 @@ def stats_payload(db, db_path: str | Path) -> dict[str, Any]:
         "plotlines": _count(db, "T1_9_plotline"),
         "themes": _count(db, "T1_10_theme"),
         "worldRules": _count(db, "T1_8_world_rule"),
-        "drafts": _count(db, "T3_5_draft"),
+        "manuscripts": _count(db, "T3_5_manuscript"),
         "episodes": _count(db, "T3_1_episode"),
         "scenes": _count(db, "T3_2_scene"),
         "shots": _count(db, "T3_4_shot"),
@@ -474,9 +474,9 @@ def stats_payload(db, db_path: str | Path) -> dict[str, Any]:
         by_severity[str(row["severity"])] = by_severity.get(str(row["severity"]), 0) + int(row["n"])
         by_issue[str(row["issue"])] = by_issue.get(str(row["issue"]), 0) + int(row["n"])
     review_total = sum(by_issue.values())
-    words_draft = db.execute("SELECT COALESCE(SUM(word_count), 0) AS n FROM T3_5_draft").fetchone()["n"]
+    words_manuscript = db.execute("SELECT COALESCE(SUM(word_count), 0) AS n FROM T3_5_manuscript").fetchone()["n"]
     words_scene = db.execute("SELECT COALESCE(SUM(word_count), 0) AS n FROM T3_2_scene").fetchone()["n"]
-    duration = db.execute("SELECT COALESCE(SUM(duration_sec), 0) AS n FROM T3_5_draft").fetchone()["n"]
+    duration = db.execute("SELECT COALESCE(SUM(duration_sec), 0) AS n FROM T3_5_manuscript").fetchone()["n"]
     health = {
         "beatsWithoutScene": int(db.execute("SELECT COUNT(*) AS n FROM T2_1_beat b WHERE NOT EXISTS (SELECT 1 FROM T3_3_scene_beat sb WHERE sb.beat_id = b.id)").fetchone()["n"]),
         "scenesWithoutShot": (
@@ -502,7 +502,7 @@ def stats_payload(db, db_path: str | Path) -> dict[str, Any]:
         },
         "counts": counts,
         "byKind": {"entity": by_kind},
-        "words": {"draft": int(words_draft), "scene": int(words_scene)},
+        "words": {"manuscript": int(words_manuscript), "scene": int(words_scene)},
         "durationSec": int(duration or 0),
         "review": {"total": review_total, "bySeverity": by_severity, "byIssue": by_issue},
         "health": health,

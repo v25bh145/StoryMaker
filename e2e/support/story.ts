@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -19,7 +20,8 @@ export const test = base.extend<{}, { storyDbs: StoryFixtures | null }>({
     }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-fixtures-'))
     try {
-      execFileSync(storyTestPython, ['-m', 'tests.story_fixtures', dir], { cwd: storydbSource })
+      const fixtures = fileURLToPath(new URL('./story-fixtures.py', import.meta.url))
+      execFileSync(storyTestPython, [fixtures, dir], { cwd: storydbSource })
       await use({
         current: path.join(dir, 'story.db'),
         legacy: path.join(dir, 'story-v20.db'),

@@ -107,7 +107,7 @@ export function NewProject() {
       const args = mode === 'blank' ? { title: title.trim(), kind }
         : mode === 'seed' ? { kind, prompt: prompt.trim(), opening_count: openingCount }
         : mode === 'template' ? { action: 'instantiate', template_db: source, out_db: output, prompt: prompt.trim() }
-          : { source, kind, overwrite: false, ...(title.trim() && mode === 'video' ? { draft_title: title.trim() } : {}) }
+          : { source, kind, overwrite: false, ...(title.trim() && mode === 'video' ? { manuscript_title: title.trim() } : {}) }
       const result = await call<{ job: StoryJob<unknown> }>('story.createProject', { kind: jobKind, dbPath: output, args, requestId, skillPaths: mode === 'blank' ? [] : skills }, 30_000)
       setJobId(result.job.id)
     } catch (cause) { setError(messageOf(cause)) }
@@ -147,7 +147,7 @@ export function NewProject() {
       <section className="card project-form">
         {mode !== 'blank' && mode !== 'seed' && <div className="project-file"><button disabled={disabled} onClick={() => void pickSource()}>{mode === 'template' ? t('选择模板…', 'Choose Template…') : t('选择源文件…', 'Choose Source File…')}</button><span title={source}>{source ? basename(source) : t('尚未选择', 'No file selected')}</span></div>}
         {(mode === 'blank' || mode === 'text' || mode === 'seed') && <label className="field"><span>{t('体裁', 'Genre')}</span><select disabled={disabled} value={kind} onChange={(event) => setKind(event.target.value)}>{kinds.map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>}
-        {(mode === 'blank' || mode === 'video') && <label className="field"><span>{mode === 'blank' ? t('故事标题', 'Story title') : t('草稿标题（可选）', 'Draft title (optional)')}</span><input disabled={disabled} value={title} onChange={(event) => setTitle(event.target.value)} /></label>}
+        {(mode === 'blank' || mode === 'video') && <label className="field"><span>{mode === 'blank' ? t('故事标题', 'Story title') : t('稿件标题（可选）', 'Manuscript title (optional)')}</span><input disabled={disabled} value={title} onChange={(event) => setTitle(event.target.value)} /></label>}
         {(mode === 'template' || mode === 'seed') && <>
           <label className="field"><span>{mode === 'seed' ? t('一句话设想', 'Premise in one sentence') : t('创作要求', 'Writing instructions')}</span><textarea rows={4} maxLength={12000} disabled={disabled} placeholder={mode === 'seed' ? t('写下角色遇到的麻烦，或故事开始时发生的变化。', 'Describe the trouble a character faces or what changes at the start of the story.') : undefined} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
         </>}

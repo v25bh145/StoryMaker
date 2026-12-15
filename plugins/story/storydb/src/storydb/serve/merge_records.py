@@ -14,10 +14,10 @@ LOOPS = {
     "T1_7_relation": ("from_entity_id", "to_entity_id"),
     "T2_3_beat_edge": ("from_beat_id", "to_beat_id"),
     "T1_5_location_profile": ("entity_id", "parent_id"),
-    "T3_5_draft": ("id", "parent_draft_id"),
+    "T3_5_manuscript": ("id", "parent_manuscript_id"),
 }
 FIXED_FIELDS = {"id", "ordinal", "no", "created_at", "updated_at", "word_count", "time_ms"}
-ORDERED_CHILDREN = {"T3_1_episode": ("draft_id", "no"), "T3_2_scene": ("episode_id", "ordinal"), "T3_4_shot": ("scene_id", "ordinal")}
+ORDERED_CHILDREN = {"T3_1_episode": ("manuscript_id", "no"), "T3_2_scene": ("episode_id", "ordinal"), "T3_4_shot": ("scene_id", "ordinal")}
 KINDS_BY_TABLE = {info["table"]: kind for kind, info in data.NODE_TYPES.items()}
 
 

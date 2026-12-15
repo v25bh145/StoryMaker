@@ -11,7 +11,7 @@ from ..errors import StoryDBError
 from . import read as read_module
 from . import records as records_module
 from . import beat_summary
-from . import author_notes, memory, merge_records, story_generate, story_seed, timeline
+from . import writing, data, author_notes, memory, merge_records, story_generate, story_seed, timeline
 from .errors_map import error_payload
 
 STATUS_BY_CODE = {
@@ -228,6 +228,15 @@ def build_record_routes(
         return await guard(lambda: timeline.save_spans(project_path(request), episode, body.get("changes"),
                                                       connections=connections, jobs=jobs))
 
+    async def chapter(request: Request) -> JSONResponse:
+        path = project_path(request)
+        if request.method == "GET":
+            return await guard(lambda: writing.library(connections.get(path)))
+        body = await _body(request)
+        if body.get("action") == "preview":
+            return await guard(lambda: {"revision": data.revision(connections.get(path))})
+        return await guard(lambda: writing.save(path, body, connections=connections, jobs=jobs))
+
     async def list_annotations(request: Request) -> JSONResponse:
         return await guard(lambda: author_notes.list_notes(connections.get(project_path(request))))
 
@@ -240,6 +249,7 @@ def build_record_routes(
                                                        jobs=jobs, connections=connections))
 
     return [
+        Route("/api/projects/{projectId}/writing", chapter, methods=["GET", "POST"]),
         Route("/api/projects/{projectId}/annotations", list_annotations, methods=["GET"]),
         Route("/api/projects/{projectId}/annotations/{action}", mutate_annotations, methods=["POST"]),
         Route("/api/projects/{projectId}/timeline/{id}", clips, methods=["GET", "POST"]),

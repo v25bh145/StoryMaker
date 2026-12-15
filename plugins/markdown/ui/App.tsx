@@ -2,16 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ReactElement } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
-import StarterKit from '@tiptap/starter-kit'
-import { Markdown } from '@tiptap/markdown'
-import Placeholder from '@tiptap/extension-placeholder'
-import TaskList from '@tiptap/extension-task-list'
-import TaskItem from '@tiptap/extension-task-item'
-import { mergeAttributes, type JSONContent } from '@tiptap/core'
-import Image from '@tiptap/extension-image'
-import { TableKit } from '@tiptap/extension-table'
-import { Mathematics } from '@tiptap/extension-mathematics'
-import 'katex/dist/katex.min.css'
+import type { JSONContent } from '@tiptap/core'
+import { markdownEngine } from './engine'
 import { bridge } from '@storymaker/plugin-sdk'
 import { setImagePicker, setLatexPrompt, SlashCommands } from './slash-menu'
 
@@ -41,22 +33,6 @@ interface SavedImage {
   path: string
   url: string
 }
-
-/**
- * 文档里存绝对路径（跨工具可读），渲染时转成 asset:// 交给主进程读盘。
- * 序列化走的是节点属性 src，所以写回文件仍然是路径。
- */
-const assetSrc = (src: string): string =>
-  src && !src.startsWith('asset://') && !src.startsWith('data:')
-    ? `asset://image?path=${encodeURIComponent(src)}`
-    : src
-
-const MarkdownImage = Image.extend({
-  renderHTML({ HTMLAttributes }) {
-    const src = typeof HTMLAttributes.src === 'string' ? assetSrc(HTMLAttributes.src) : HTMLAttributes.src
-    return ['img', mergeAttributes(this.options.HTMLAttributes, { ...HTMLAttributes, src })]
-  },
-})
 
 const readBase64 = (file: File): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -164,14 +140,7 @@ export function App(): ReactElement {
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true } }),
-      Markdown.configure({ indentation: { style: 'space', size: 2 } }),
-      Placeholder.configure({ placeholder: '开始写 Markdown…（输入 “/” 插入块）' }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      MarkdownImage.configure({ inline: false, allowBase64: false }),
-      TableKit.configure({ table: { resizable: false } }),
-      Mathematics.configure({ katexOptions: { throwOnError: false } }),
+      ...markdownEngine('开始写 Markdown…（输入 “/” 插入块）'),
       SlashCommands,
     ],
     content: '',

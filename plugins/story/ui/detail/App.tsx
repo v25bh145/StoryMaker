@@ -130,7 +130,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     return schema.tables.find((item) => item.name === name) ?? null
   }, [schema, state.type])
 
-  const oldSchema = (schema?.schemaVersion ?? 25) < (schema?.currentSchemaVersion ?? 25)
+  const oldSchema = (schema?.schemaVersion ?? 26) < (schema?.currentSchemaVersion ?? 26)
 
   const editableColumns = useMemo(
     () => (table?.columns ?? [])
@@ -202,7 +202,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
       setState(next)
       setTab('fields')
       sdk.saveState(next)
-      const parentField = ({ episode: 'draft_id', scene: 'episode_id', shot: 'scene_id' } as Record<string, string>)[next.type]
+      const parentField = ({ episode: 'manuscript_id', scene: 'episode_id', shot: 'scene_id' } as Record<string, string>)[next.type]
       const parentId = next.initial?.[parentField]
       const key = next.draft ? (Number.isInteger(parentId) ? `draft:${parentId}` : 'draft') : String(next.id)
       void sdk.request('main', 'window.retarget', {
@@ -217,7 +217,8 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     if (embedded) void load(embedded, true)
     else void sdk.whenReady.then((init) => {
       if (disposed) return
-      const next = (init.state ?? {}) as DetailState
+      const saved = (init.state ?? {}) as DetailState
+      const next = saved.type === 'draft' ? {...saved,type:'manuscript'} : saved
       stateRef.current = next
       setState(next)
       void load(next, true)

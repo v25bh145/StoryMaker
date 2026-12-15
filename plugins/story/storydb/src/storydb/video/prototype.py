@@ -12,7 +12,7 @@ from ..extract.model import (
     Alias,
     Beat,
     BeatEntity,
-    DraftPlan,
+    ManuscriptPlan,
     Entity,
     EpisodePlan,
     Meta,
@@ -319,14 +319,14 @@ def apply_chapter_overrides(
     episode_no: int,
     episode_title: str | None = None,
 ) -> None:
-    """R6.1 的卷/集结果按视频选项收敛：1 draft、1 episode、form=script。"""
-    if not prototype.drafts:
-        prototype.drafts.append(
-            DraftPlan(volume_index=0, title=title, logline="", form="script", premise="", theme_line="")
+    """R6.1 的卷/集结果按视频选项收敛：1 manuscript、1 episode、form=script。"""
+    if not prototype.manuscripts:
+        prototype.manuscripts.append(
+            ManuscriptPlan(volume_index=0, title=title, logline="", form="script", premise="", theme_line="")
         )
-    for draft in prototype.drafts:
-        draft.form = "script"
-        draft.title = draft.title or title
+    for manuscript in prototype.manuscripts:
+        manuscript.form = "script"
+        manuscript.title = manuscript.title or title
     if not prototype.episodes:
         prototype.episodes.append(
             EpisodePlan(

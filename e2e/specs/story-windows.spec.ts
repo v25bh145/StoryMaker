@@ -79,7 +79,7 @@ test.describe('故事图谱/详情窗口底座', () => {
       const frame = sm.frame(graphGroup.id)
       await expect(frame.locator('.story-file strong')).toHaveText(path.basename(currentDb))
       expect(graphTab.title).toBe(path.basename(currentDb))
-      await expect(frame.locator('.graph-canvas')).toBeVisible()
+      await expect(frame.locator('.writing-editor')).toBeVisible()
     } finally {
       await sm.dispose()
     }
@@ -106,7 +106,7 @@ test.describe('故事图谱/详情窗口底座', () => {
         { paths: [currentDb, legacyDb, plain] },
       )
       expect(result.results.map((item) => item.kind)).toEqual(['story', 'story', 'sqlite'])
-      expect(result.results[0].schemaVersion).toBe(25)
+      expect(result.results[0].schemaVersion).toBe(26)
       expect(result.results[1].needsMigration).toBe(true)
       expect(result.results[0].title).toContain('灯塔来信')
     } finally {
@@ -127,7 +127,8 @@ test('全图默认显示全部节点，可筛选镜头', async () => {
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
-    await expect(frame.getByRole('button', { name: '全图', exact: true })).toHaveAttribute('aria-current', 'page')
+    await frame.getByRole('button', { name: '图谱', exact: true }).click()
+    await expect(frame.getByRole('button', { name: '图谱', exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(frame.locator('.graph-canvas')).toBeVisible()
     await expect(frame.locator('.graph-meta')).toContainText('564 / 564 节点', { timeout: 40_000 })
     await frame.locator('.graph-types button', { hasText: '镜头' }).click()
@@ -195,7 +196,9 @@ test.describe('story provider', () => {
     try {
       await sm.command('story.settings')
       const [settings] = await sm.windows({ typeId: 'story-settings' })
-      const form = sm.frame(settings.id)
+      await sm.waitForReady(settings.id)
+      const tab = settings.tabs.find(item => item.typeId === 'story-settings')!
+      const form = sm.page.frameLocator(`iframe[data-tab-id="${tab.id}"]`)
       await form.getByLabel('任务并发数').fill('1')
       await form.getByRole('button', { name: '保存', exact: true }).click()
       await expect(form.getByText('已保存。', { exact: false })).toBeVisible()
@@ -287,6 +290,7 @@ test('图谱过滤、搜索与新增入口', async () => {
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
+    await frame.getByRole('button', { name: '图谱', exact: true }).click()
     await expect(frame.locator('.graph-meta')).toContainText('564 / 564 节点', { timeout: 40_000 })
     await frame.locator('.graph-search input').fill('叶小舟')
     await expect(frame.locator('.graph-search-results button').filter({ hasText: '叶小舟' }).first()).toBeVisible()
@@ -406,7 +410,7 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
     const [group] = await sm.windows({ typeId: 'story-graph' })
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
-    await expect(frame.locator('.graph-canvas')).toBeVisible({ timeout: 20_000 })
+    await expect(frame.locator('.writing-editor')).toBeVisible({ timeout: 20_000 })
 
     await frame.locator('.story-sidebar nav button', { hasText: '概览' }).click()
     await expect(frame.locator('.stat', { hasText: '实体' })).toContainText('52', { timeout: 20_000 })
@@ -422,7 +426,7 @@ test('侧边栏：概览、拍、编排、世界观、审阅、任务', async ()
 
     await frame.locator('.story-sidebar details').filter({ has: frame.getByText('节点列表', { exact: true }) })
       .getByRole('button', { name: '编排', exact: true }).click()
-    await expect(frame.locator('.tree-row.draft').first()).toContainText('灯塔来信')
+    await expect(frame.locator('.tree-row.manuscript').first()).toContainText('灯塔来信')
     await frame.locator('.tree-row.scene .chevron').first().click()
     const shot = frame.locator('.tree-row.shot').first()
     await expect(shot).toBeVisible({ timeout: 20_000 })
@@ -534,7 +538,7 @@ test('原始数据：改单元格、新增行、删除行', async () => {
     await sm.waitForReady(group!.id)
     const frame = sm.frame(group!.id)
     await frame.locator('.story-data-nav summary').click()
-    await expect(frame.locator('.graph-canvas')).toBeVisible()
+    await expect(frame.locator('.writing-editor')).toBeVisible()
     const tables = frame.locator('.story-sidebar .raw-table-nav')
     await tables.getByRole('button', { name: 'T2_1_beat', exact: true }).click()
     await expect(frame.locator('.raw-grid tbody tr')).toHaveCount(20, { timeout: 20_000 })
@@ -747,7 +751,7 @@ test('详情：P0 六类节点都能打开', async () => {
   }
 })
 
-test('设置：打开已有故事库直接开图谱', async () => {
+test('设置：打开已有故事库直接开正文', async () => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-open-existing-'))
   const db = path.join(userDataDir, 'open-existing.db')
@@ -773,7 +777,7 @@ test('设置：打开已有故事库直接开图谱', async () => {
       errors: await frame.locator('.error-text').allTextContents(),
     }), { timeout: 15_000 }).toEqual({ opened: true, errors: [] })
     const graph = (await sm.windows({ typeId: 'story-graph' }))[0]!
-    await expect(sm.frame(graph.id).locator('.graph-canvas')).toBeVisible({ timeout: 30_000 })
+    await expect(sm.frame(graph.id).locator('.writing-editor')).toBeVisible({ timeout: 30_000 })
   } finally {
     await sm.dispose()
   }
@@ -801,7 +805,7 @@ test('设置：从最近库迁移旧 schema', async () => {
     await expect.poll(async () => {
       const schema = await sm.request<{ schemaVersion: number }>('plugin:story', 'story.schema', { path: db })
       return schema.schemaVersion
-    }, { timeout: 60_000 }).toBe(25)
+    }, { timeout: 60_000 }).toBe(26)
   } finally {
     await sm.dispose()
   }
@@ -844,7 +848,7 @@ test('详情：P1 九类都能打开', async () => {
   const sm = await StoryMakerApp.launch({ env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
   try {
     const graph = await sm.request<{ nodes: Array<{ id: string; type: string }> }>('plugin:story', 'story.graph', { path: currentDb })
-    const types = ['alias', 'knowledge', 'timeline', 'plotline', 'theme', 'world_rule', 'shot', 'episode', 'draft']
+    const types = ['alias', 'knowledge', 'timeline', 'plotline', 'theme', 'world_rule', 'shot', 'episode', 'manuscript']
     for (const type of types) {
       const node = graph.nodes.find((item) => item.type === type)
       expect(node, type).toBeTruthy()
@@ -1008,6 +1012,7 @@ test('图谱：搜索选中后 Delete 删除节点', async () => {
       await new Promise((resolve) => setTimeout(resolve, 200))
     }
     expect(frame).toBeTruthy()
+    await frame!.getByRole('button', { name: '图谱', exact: true }).click()
     await expect(frame!.locator('.graph-canvas')).toBeVisible({ timeout: 20_000 })
     const search = frame!.locator('.graph-search input')
     await search.fill('叶小舟')
@@ -1096,6 +1101,7 @@ test('空库：图谱空态与概览零计数', async () => {
       await new Promise((resolve) => setTimeout(resolve, 200))
     }
     expect(frame).toBeTruthy()
+    await frame!.getByRole('button', { name: '图谱', exact: true }).click()
     await expect(frame!.locator('.graph-empty')).toContainText('这个库里还没有可显示的节点', { timeout: 20_000 })
     await frame!.locator('button', { hasText: '概览' }).click()
     await expect(frame!.locator('.stat', { hasText: '实体' }).first()).toContainText('0', { timeout: 20_000 })
@@ -1213,6 +1219,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     expect(layout.textWidth).toBeGreaterThan(layout.listWidth * 0.6)
     expect(layout.lines).toBeLessThanOrEqual(4)
     await insertAt.selectOption({ index: 3 })
+    await memory.locator('.memory-controls select').first().selectOption('objective')
     await expect(memory.getByLabel('叙事位置')).toHaveCount(0)
     const list = memory.getByRole('region', { name: '节点列表' })
     const pinned = memory.getByRole('region', { name: '已固定节点' })
@@ -1348,6 +1355,7 @@ test('全图拖至同类节点时可选择关联或预览合并', async () => {
     for (const name of ['来源人物', '对象人物']) await sm.request('plugin:story', 'story.createRecord', { path: db, type: 'entity', fields: { name, kind: 'character' } })
     const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
     const frame = sm.frame(groupId)
+    await frame.getByRole('button', { name: '图谱', exact: true }).click()
     await expect(frame.locator('.graph-meta')).toContainText('3 / 3 节点')
     await frame.locator('.graph-types button', { hasText: '实体' }).click()
     const canvas = frame.getByLabel('节点图谱')
@@ -1406,7 +1414,7 @@ test('全图拖至同类节点时可选择关联或预览合并', async () => {
   } finally { await sm.dispose() }
 })
 
-test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', async () => {
+test('空故事库可从轨道新建稿件、章节、场景、镜头与拍', async () => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-track-create-'))
   const db = path.join(userDataDir, 'new.db')
@@ -1424,7 +1432,7 @@ test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', as
       await detail.getByRole('button', { name: '保存', exact: true }).click()
       await expect(detail.locator('.detail-foot')).toContainText('已保存')
     }
-    await create('draft', '草稿', 'title')
+    await create('manuscript', '稿件', 'title')
     await create('episode', '章节', 'title')
     await expect(frame.getByLabel('轨道章节').locator('option:checked')).toHaveText(/轨道章节/)
     await create('scene', '场景', 'slugline')
@@ -1445,7 +1453,7 @@ test('空故事库可从轨道新建草稿、章节、场景、镜头与拍', as
   } finally { await sm.dispose() }
 })
 
-test('分镜库的镜头跨分页显示，并可按草稿切换轨道章节', async ({ tmpDir }) => {
+test('分镜库的镜头跨分页显示，并可按稿件切换轨道章节', async ({ tmpDir }) => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const { execFileSync } = await import('node:child_process')
   const db = path.join(tmpDir, '灯塔分镜.db')
@@ -1455,10 +1463,10 @@ from pathlib import Path
 with sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as original, sqlite3.connect(sys.argv[2]) as copy:
     original.backup(copy)
     shots = copy.execute("""SELECT d.id, e.id, count(sh.id)
-        FROM T3_5_draft d JOIN T3_1_episode e ON e.draft_id=d.id
+        FROM T3_5_manuscript d JOIN T3_1_episode e ON e.manuscript_id=d.id
         JOIN T3_2_scene s ON s.episode_id=e.id JOIN T3_4_shot sh ON sh.scene_id=s.id
         GROUP BY d.id, e.id ORDER BY e.no, e.id""").fetchall()
-    print(json.dumps({"timed": shots, "untimed": copy.execute("SELECT min(id) FROM T3_5_draft").fetchone()[0]}))
+    print(json.dumps({"timed": shots, "untimed": copy.execute("SELECT min(id) FROM T3_5_manuscript").fetchone()[0]}))
 `, paginationDb, db], { encoding: 'utf8' })) as { timed: [number, number, number][]; untimed: number }
   const [timedDraft, timedEpisode, chapterShots] = counts.timed[0]!
   const draftShots = counts.timed.filter(([draft]) => draft === timedDraft).reduce((sum, [,, count]) => sum + count, 0)
@@ -1469,7 +1477,7 @@ with sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as origi
     const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
     const frame = sm.frame(groupId)
     await frame.getByRole('button', { name: '轨道', exact: true }).click()
-    const drafts = frame.getByLabel('轨道草稿')
+    const drafts = frame.getByLabel('轨道稿件')
     const chapters = frame.getByLabel('轨道章节')
     await expect(drafts).toHaveValue(String(timedDraft))
     await expect(chapters).toHaveValue(String(timedEpisode))
@@ -1479,7 +1487,7 @@ with sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as origi
     await expect(chapters.locator(`option[value="${timedEpisode}"]`)).toHaveCount(0)
     await expect(frame.getByText('本章场景暂无镜头')).toBeVisible()
     await frame.getByRole('button', { name: '编排', exact: true }).click()
-    const draft = frame.locator('tr.draft').filter({ has: frame.locator('td.num', { hasText: new RegExp(`^${timedDraft}$`) }) })
+    const draft = frame.locator('tr.manuscript').filter({ has: frame.locator('td.num', { hasText: new RegExp(`^${timedDraft}$`) }) })
     await expect(draft.locator('.tree-summary')).toContainText(`${draftShots} 镜`)
     const scenes = frame.locator('tr.scene')
     const timedScene = scenes.filter({ has: frame.locator('.tree-summary', { hasText: /^[1-9]\d* 镜$/ }) }).first()

@@ -3,14 +3,14 @@ import { hitTestEdgeAt, neighborhood, type GraphPayload } from '../ui/graph/mode
 
 const payload: GraphPayload = {
   nodes: [
-    { id: 'draft:1', type: 'draft', label: '草稿' },
+    { id: 'manuscript:1', type: 'manuscript', label: '稿件' },
     { id: 'episode:1', type: 'episode', label: '第一章' },
     { id: 'scene:1', type: 'scene', label: '场一' },
     { id: 'shot:1', type: 'shot', label: '镜一' },
     { id: 'beat:1', type: 'beat', label: '拍一' },
   ],
   edges: [
-    { id: 'e1', type: 'episode_draft', source: 'episode:1', target: 'draft:1', directed: true },
+    { id: 'e1', type: 'episode_manuscript', source: 'episode:1', target: 'manuscript:1', directed: true },
     { id: 'e2', type: 'scene_episode', source: 'scene:1', target: 'episode:1', directed: true },
     { id: 'e3', type: 'shot_scene', source: 'shot:1', target: 'scene:1', directed: true },
     { id: 'e4', type: 'beat_scene', source: 'beat:1', target: 'scene:1' },

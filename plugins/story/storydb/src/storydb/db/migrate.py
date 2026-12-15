@@ -1,8 +1,6 @@
 """把旧版 schema 的 DB 迁移到当前版本。
 
-迁移采用“新建当前 schema 的临时库 + 按表复制 + 原子替换”，而不是在原库上
-做一串 ALTER TABLE。这样 v13 的 T3_3（beat_id 全局 UNIQUE、没有 draft_id）
-和 v14 的 T3_3 都能走同一条路径，也不会被旧视图/触发器挡住。
+迁移前先校验备份。v13–v23 按表复制到临时库后原子替换，v24–v25 在事务中原地升级。
 """
 from __future__ import annotations
 
@@ -31,6 +29,8 @@ _NEW_TO_OLD = {new: old for old, new in _RENAMED.items()}
 
 # v19 -> v20 的列改名：source 列名 -> target 列名。
 _COLUMN_RENAMES = {
+    "T3_5_manuscript": {"parent_draft_id": "parent_manuscript_id"},
+    "T3_1_episode": {"draft_id": "manuscript_id"},
     "T1_1_timeline": {"anchor_note": "description"},
     "T1_7_relation": {"note": "description"},
     "T1_8_world_rule": {"note": "description"},
@@ -68,7 +68,7 @@ _ORDER = (
     "T2_9_relation_beat",
     "T2_10_alias_beat",
     "T2_11_beat_plotline",
-    "T3_5_draft",
+    "T3_5_manuscript",
     "T3_1_episode",
     "T3_2_scene",
     "T3_4_shot",
@@ -96,6 +96,8 @@ def _table_exists(connection: sqlite3.Connection, table: str) -> bool:
 
 def _source_table(table: str, source_version: int) -> str:
     """v13/v14 使用旧 T1 表名；v15+ 已重命名。"""
+    if table == "T3_5_manuscript" and source_version < 26:
+        return "T3_5_draft"
     if source_version < 15:
         return _NEW_TO_OLD.get(table, table)
     return table
@@ -198,7 +200,7 @@ def _copy_table(
     rows = source.execute(f"SELECT {', '.join(select_cols)} FROM {old_table}").fetchall()
     for row in rows:
         values = list(row)
-        if table in {"T3_5_draft", "T3_1_episode"} and "word_count" in common:
+        if table in {"T3_5_manuscript", "T3_1_episode"} and "word_count" in common:
             values[common.index("word_count")] = 0
         target.execute(insert_head, tuple(values))
     return len(rows)
@@ -223,7 +225,7 @@ def _backup(source: sqlite3.Connection, target: Path, version: int) -> Path:
 
 
 def migrate_db(path: str | Path) -> Path:
-    """把 v13–v23 的 DB 原子迁移到当前 schema；已是当前版本则直接返回。"""
+    """把 v13–v25 的 DB 原子迁移到当前 schema；已是当前版本则直接返回。"""
     target_path = Path(path).expanduser().resolve()
     if not target_path.exists():
         raise SchemaError("DB 不存在", details={"path": str(target_path)})
@@ -235,12 +237,12 @@ def migrate_db(path: str | Path) -> Path:
         version = int(source.execute("PRAGMA user_version").fetchone()[0])
         if version == SCHEMA_VERSION:
             return target_path
-        if 13 <= version <= 24:
+        if 13 <= version <= 25:
             try:
                 _backup(source, target_path, version)
             except (sqlite3.Error, OSError) as exc:
                 raise SchemaError("无法创建或校验备份，已停止升级。请检查权限和空间。") from exc
-        if version == 24:
+        if version in (24, 25):
             # Views carry no rows. Upgrade in place so story data, user tables and indexes are preserved.
             view = schema_sql().split("CREATE VIEW v_review_queue AS", 1)[1].split(";", 1)[0]
             names = ("beat_flow", "open_foreshadow", "knowledge_gap", "character_presence",
@@ -249,6 +251,30 @@ def migrate_db(path: str | Path) -> Path:
                 source.execute("BEGIN IMMEDIATE")
                 for name in names:
                     source.execute(f"DROP VIEW IF EXISTS v_{name}")
+                if _table_exists(source, "T3_5_draft"):
+                    source.execute("ALTER TABLE T3_5_draft RENAME TO T3_5_manuscript")
+                    source.execute("ALTER TABLE T3_5_manuscript RENAME COLUMN parent_draft_id TO parent_manuscript_id")
+                    source.execute("ALTER TABLE T3_1_episode RENAME COLUMN draft_id TO manuscript_id")
+                for table in ("T3_2_scene", "T3_4_shot"):
+                    if "body_md" not in _columns(source, table):
+                        source.execute(f"ALTER TABLE {table} ADD COLUMN body_md TEXT NOT NULL DEFAULT ''")
+                if _table_exists(source, "_story_annotation"):
+                    source.execute("DROP TRIGGER IF EXISTS _story_annotation_draft")
+                    source.execute("UPDATE _story_annotation SET type='manuscript' WHERE type='draft'")
+                    source.execute("UPDATE _story_annotation SET field='manuscript_id' WHERE field='draft_id'")
+                    source.execute("UPDATE _story_annotation SET field='parent_manuscript_id' WHERE field='parent_draft_id'")
+                    source.execute("""CREATE TRIGGER IF NOT EXISTS _story_annotation_manuscript AFTER DELETE ON T3_5_manuscript
+                        BEGIN DELETE FROM _story_annotation WHERE type='manuscript' AND node_id=OLD.id; END""")
+                # Execute individual statements, since executescript commits an open transaction.
+                additions = schema_sql().split("CREATE TABLE _story_body_note", 1)[1].split("PRAGMA user_version", 1)[0]
+                statement = "CREATE TABLE IF NOT EXISTS _story_body_note"
+                for line in additions.replace("CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ").splitlines():
+                    statement += line + "\n"
+                    if sqlite3.complete_statement(statement):
+                        source.execute(statement)
+                        statement = ""
+                if source.execute("PRAGMA foreign_key_check").fetchone():
+                    raise SchemaError("迁移后外键校验失败")
                 source.execute("CREATE VIEW v_review_queue AS" + view)
                 source.execute("SELECT * FROM v_review_queue LIMIT 0")
                 source.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -260,7 +286,7 @@ def migrate_db(path: str | Path) -> Path:
         if version not in (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23):
             raise SchemaError(
                 "不支持从该 schema 版本迁移",
-                details={"actual": version, "supported": [13, 14, 15, 16, 17, 18, 19, 20, 21, 22], "target": SCHEMA_VERSION},
+                details={"actual": version, "supported": list(range(13, 26)), "target": SCHEMA_VERSION},
             )
         # 把 WAL 里尚未落盘的数据并回主文件，避免替换后丢失。
         try:

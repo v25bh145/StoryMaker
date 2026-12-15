@@ -1,3 +1,5 @@
+import { Writing } from '../writing/Writing'
+import { Backlinks, References, type Source } from '../writing/Backlinks'
 import { useStoryLocale } from '../locale'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
@@ -15,7 +17,7 @@ import { TaskProgress, TaskManagerButton } from '../TaskProgress'
 import { AnnotationManager, AnnotationProvider, AnnotationToggle, NodeAnnotations } from '../Annotations'
 import './window.css'
 
-type Page = 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'annotations' | 'raw' | `records:${string}`
+type Page = 'writing' | 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'annotations' | 'raw' | `records:${string}`
 
 interface Stats {
   meta: { title?: string }
@@ -33,7 +35,7 @@ const COUNT_LABELS: Array<[string, string]> = [
   ['entities', '实体'], ['beats', '拍'], ['relations', '关系'], ['aliases', '称谓'], ['facts', '事实'],
   ['knowledge', '知晓'], ['stateChanges', '状态变化'], ['foreshadows', '伏笔'], ['openForeshadows', '未回收伏笔'],
   ['timelines', '时间线'], ['plotlines', '情节线'], ['themes', '主题'], ['worldRules', '世界观'],
-  ['drafts', '草稿'], ['episodes', '章节'], ['scenes', '场'], ['shots', '镜头'],
+  ['manuscripts', '稿件'], ['episodes', '章节'], ['scenes', '场'], ['shots', '镜头'],
 ]
 
 const RECORD_SECTIONS = [
@@ -42,7 +44,7 @@ const RECORD_SECTIONS = [
   ['beat', 'world_rule', 'arrange'],
 ]
 const ROW_SOURCE = [
-  ['draft', 'T3_5_draft', 'id'], ['episode', 'T3_1_episode', 'no'], ['scene', 'T3_2_scene', 'ordinal'],
+  ['manuscript', 'T3_5_manuscript', 'id'], ['episode', 'T3_1_episode', 'no'], ['scene', 'T3_2_scene', 'ordinal'],
   ['beat', 'T2_1_beat', 'ordinal'], ['timeline', 'T1_1_timeline', 'id'], ['plotline', 'T1_9_plotline', 'id'],
   ['beatPlotline', 'T2_11_beat_plotline', 'beat_id'], ['beatEntity', 'T2_2_beat_entity', 'beat_id'],
   ['world', 'T1_8_world_rule', 'id'], ['shot', 'T3_4_shot', 'ordinal'],
@@ -51,10 +53,10 @@ const ROW_SOURCE = [
 
 const PAGE_ROWS: Partial<Record<Page, readonly string[]>> = {
   beat: ['beat', 'timeline', 'plotline', 'beatPlotline', 'beatEntity'],
-  arrange: ['draft', 'episode', 'scene', 'shot'],
-  tracks: ['draft', 'episode', 'scene', 'shot', 'beat', 'sceneBeat'],
+  arrange: ['manuscript', 'episode', 'scene', 'shot'],
+  tracks: ['manuscript', 'episode', 'scene', 'shot', 'beat', 'sceneBeat'],
   world_rule: ['world'],
-  tasks: ['draft'],
+  tasks: ['manuscript'],
 }
 
 async function allRows(dbPath: string, table: string, order: string) {
@@ -79,10 +81,14 @@ function text(value: unknown): string {
 
 export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; focus?: NodeTarget; generation?: { jobId: string } }) {
   const t = useStoryLocale()
-  const [page, setPage] = useState<Page>(generation ? 'tasks' : 'graph')
+  const [page, setPage] = useState<Page>(generation ? 'tasks' : focus ? 'graph' : 'writing')
+  const [migration,setMigration] = useState(false)
+  const [sidebar,setSidebar] = useState(true)
+  const [sources,setSources] = useState<Source[]>([])
+  const [destination,setDestination] = useState<Source>()
   const [trackHistory, setTrackHistory] = useState<{ episode: number }>()
   const [generationJobId, setGenerationJobId] = useState(generation?.jobId ?? '')
-  const [location, setLocation] = useState<GraphLocation | null>(() => targetLocation(focus))
+  const [location, setLocation] = useState<GraphLocation | null>(() => targetLocation(focus?.type==='draft'?{...focus,type:'manuscript'}:focus))
   const [stats, setStats] = useState<Stats | null>(null)
   const [data, setData] = useState<GraphPayload | null>(null)
   const [rows, setRows] = useState<Record<string, Row[]>>({})
@@ -107,6 +113,12 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
     setLoading(true)
     setError('')
     try {
+      const schema = await call<{schemaVersion:number; currentSchemaVersion:number;tables:{name:string}[];views:{name:string}[]}>('story.schema',{path:dbPath},30000)
+      if (request !== requestRef.current) return
+      setRawTables([...schema.tables,...schema.views].map(item=>item.name))
+      const old = schema.schemaVersion < schema.currentSchemaVersion
+      setMigration(old)
+      if(old){setData(null);return}
       const graph = await call<GraphPayload>('story.graph', { path: dbPath }, 60_000)
       if (request === requestRef.current) setData(graph)
     } catch (cause) {
@@ -174,13 +186,6 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   }
 
   useEffect(() => { void load() }, [load])
-  useEffect(() => {
-    let cancelled = false
-    void call<{ tables: Array<{name: string}>; views: Array<{name: string}> }>('story.schema', { path: dbPath }, 30_000)
-      .then(({ tables, views }) => { if (!cancelled) setRawTables([...tables, ...views].map(({ name }) => name)) })
-      .catch((cause) => { if (!cancelled) setError(messageOf(cause)) })
-    return () => { cancelled = true }
-  }, [dbPath])
   useEffect(() => {
     document.title = filename
     const offChanged = sdk.onEvent('story.dbChanged', (payload) => {
@@ -281,37 +286,57 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   const navButton = (id: Page, label: string) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => void navigate(id)}>{label}</button>
   const listType = page.startsWith('records:') ? page.slice('records:'.length) : null
   return (
-    <AnnotationProvider dbPath={dbPath}><div className="story-window">
-      <header className="story-file"><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? t('正在读取…', 'Loading…') : t('刷新', 'Refresh')}</button></header>
+    <AnnotationProvider dbPath={dbPath}><References.Provider value={{sources,jump: source=>{
+      void canLeave().then(ok=>{if(ok){setDestination({...source});setPage('writing')}})
+    }}}><div className="story-window">
+      <header className="story-file">
+        <button aria-expanded={sidebar} aria-label={sidebar?t('隐藏侧边栏','Hide sidebar'):t('显示侧边栏','Show sidebar')}
+          title={sidebar?t('隐藏侧边栏','Hide sidebar'):t('显示侧边栏','Show sidebar')} onMouseDown={e=>e.preventDefault()} onClick={()=>setSidebar(!sidebar)}>
+          <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor"><rect x="1" y="1" width="16" height="14" rx="2"/><path d="M6 1v14"/></svg>
+        </button><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? t('正在读取…', 'Loading…') : t('刷新', 'Refresh')}</button></header>
       <div className="story-workspace">
-        <aside className="story-sidebar">
+        <aside hidden={!sidebar} className="story-sidebar">
           <nav aria-label={t('故事页面', 'Story pages')}>
             <div className="story-nav-group">
-              {navButton('graph', t('全图', 'Graph'))}{navButton('overview', t('概览', 'Overview'))}{navButton('tracks', t('轨道', 'Tracks'))}{navButton('annotations', t('批注', 'Annotations'))}
+              {navButton('writing', t('正文','Writing'))}
+              <hr/>
+              {navButton('graph', t('图谱', 'Graph'))}{navButton('tracks', t('轨道', 'Tracks'))}{navButton('annotations', t('批注', 'Annotations'))}
             </div>
             <details open>
               <summary>{t('节点列表', 'Story records')}</summary>
               {RECORD_SECTIONS.map((section) => <div className="story-node-group" key={section[0]}>{section.map((type) => type === 'arrange' ? navButton(type, t('编排', 'Arrangements')) : ['beat', 'world_rule'].includes(type) ? navButton(type as Page, recordLabel(type)) : navButton(`records:${type}`, recordLabel(type)))}</div>)}
             </details>
+            {navButton('overview', t('概览', 'Overview'))}
+            <hr/>
             <details className="story-data-nav" open={rawExpanded}>
               <summary onClick={(event) => {
                 event.preventDefault()
                 setRawExpanded(!rawExpanded)
-              }}>{t('原始数据', 'Raw Data')}</summary>
+              }}>{t('数据表', 'Data tables')}</summary>
               <div className="raw-table-nav" aria-label={t('数据表', 'Data tables')}>
                 {rawTables.map((table) => <button key={table} title={table} aria-current={page === 'raw' && rawTable === table ? 'page' : undefined}
                   onClick={() => void openRaw(table)}>{table}</button>)}
               </div>
             </details>
             <div className="story-nav-group">
-              <p className="nav-section">{t('工作流', 'Workflows')}</p>{navButton('review', t('审阅', 'Review'))}
+              {navButton('review', t('审阅', 'Review'))}
             </div>
             {navButton('tasks', t('创作助手', 'Writing Assistant'))}
           </nav>
         </aside>
         <main className="story-main">
+          {migration && <div className="banner">请先升级旧版故事库，升级前将在原目录创建并校验备份。
+            <button disabled={loading} onClick={async()=>{
+              if(await sdk.confirm({title:'迁移故事库',message:'将备份原库并升级稿件和正文结构。继续？',buttons:['取消','迁移'],cancelId:0,defaultId:0})!==1)return
+              setLoading(true)
+              try { await call('story.migrate',{path:dbPath},60000);await load() }
+              catch(e){setError(messageOf(e));setLoading(false)}
+            }}>迁移故事库</button>
+          </div>}
           {(error || pageError) && <div className="banner error">{error || pageError}</div>}
           {pageLoading && page !== 'overview' && <p className={page === 'tracks' || page === 'tasks' ? 'page-loading page-loading-float' : 'page-loading'} role="status">{t('正在读取记录…', 'Loading records…')}</p>}
+          {data && <Writing dbPath={dbPath} data={data} active={page==='writing'} annotationsPage={page==='annotations'}
+            onSources={setSources} destination={destination} show={()=>setPage('writing')} open={open} reload={load}/>}
           {page === 'annotations' && <AnnotationManager nodes={data?.nodes ?? []} locate={locate} open={open} />}
           {page === 'overview' && !pageError && <Overview stats={stats} onJump={navigate} />}
           <div className="graph-host" hidden={page !== 'graph'}>
@@ -331,7 +356,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
           <div hidden={page !== 'tasks'} className="story-tasks-host tasks-page">
             <header className="tasks-header"><h2>{t('创作助手', 'Writing Assistant')}</h2><TaskManagerButton /></header>
             <div className="tasks-workspace"><div className="tasks-card">
-              <GenerateStory dbPath={dbPath} drafts={rows.draft ?? []} jobId={generationJobId} onJob={setGenerationJobId}
+              <GenerateStory dbPath={dbPath} manuscripts={rows.manuscript ?? []} jobId={generationJobId} onJob={setGenerationJobId}
                 onLocate={(type, id) => open({ type, id })} nodes={data?.nodes ?? (loading ? undefined : [])} />
             </div></div>
           </div>
@@ -339,7 +364,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
           {page === 'raw' && <RawData key={JSON.stringify([rawTable, rawMatch])} dbPath={dbPath} table={rawTable} initialMatch={rawMatch} onDirty={onDirty} />}
         </main>
       </div>
-    </div></AnnotationProvider>
+    </div></References.Provider></AnnotationProvider>
   )
 }
 
@@ -354,9 +379,9 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
         {COUNT_LABELS.map(([key, label]) => (
           <button key={key} onClick={() => {
             if (key === 'beats') return onJump('beat')
-            if (['drafts', 'episodes', 'scenes', 'shots'].includes(key)) return onJump('arrange')
+            if (['manuscripts', 'episodes', 'scenes', 'shots'].includes(key)) return onJump('arrange')
             if (key === 'worldRules') return onJump('world_rule')
-            const type = { entities: 'entity', relations: 'relation', aliases: 'alias', facts: 'fact', knowledge: 'knowledge', stateChanges: 'state_change', foreshadows: 'foreshadow', openForeshadows: 'foreshadow', timelines: 'timeline', plotlines: 'plotline', themes: 'theme', drafts: 'draft', episodes: 'episode', scenes: 'scene', shots: 'shot' }[key]
+            const type = { entities: 'entity', relations: 'relation', aliases: 'alias', facts: 'fact', knowledge: 'knowledge', stateChanges: 'state_change', foreshadows: 'foreshadow', openForeshadows: 'foreshadow', timelines: 'timeline', plotlines: 'plotline', themes: 'theme', manuscripts: 'manuscript', episodes: 'episode', scenes: 'scene', shots: 'shot' }[key]
             if (type) onJump(`records:${type}`)
           }} className="stat">
             <b>{stats.counts[key] ?? 0}</b><span>{label}</span>
@@ -381,7 +406,7 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
       </section>
       <section className="overview-card wide">
         <h3>规模</h3>
-        <p className="muted">总字数 {stats.words?.draft ?? 0} · 总时长 {Math.round((stats.durationSec ?? 0) / 60)} 分钟 · 边 {stats.counts.edges ?? 0}</p>
+        <p className="muted">总字数 {stats.words?.manuscript ?? 0} · 总时长 {Math.round((stats.durationSec ?? 0) / 60)} 分钟 · 边 {stats.counts.edges ?? 0}</p>
       </section>
     </div>
   )
@@ -440,7 +465,7 @@ function BeatsPage({ rows, onOpen, onLocate, onCreate, onGenerate, onDelete }: {
           <tbody>
             {beats.map((row, index) => (
               <tr key={String(row.id)} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'beat', id: Number(row.id) })) }} onClick={() => onOpen({ type: 'beat', id: Number(row.id) })}>
-                <td><button className="record-title">{text(row.title)}</button><small>{text(row.story_time_text)}</small>{notesShown && <NodeAnnotations target={{ type: 'beat', id: Number(row.id) }} />}</td>
+                <td><button className="record-title">{text(row.title)}</button><Backlinks target={'beat:'+row.id}/><small>{text(row.story_time_text)}</small>{notesShown && <NodeAnnotations target={{ type: 'beat', id: Number(row.id) }} />}</td>
                 <td className="num">{text(row.id)}</td><td className="num">{text(row.ordinal)}</td>
                 <td>{timeline.get(row.timeline_id) ?? '—'}</td>
                 <td>{plots.get(Number(row.id))?.join('、') || '—'}</td>
@@ -479,8 +504,8 @@ function BeatTrend({ label, values, low, high }: { label: string; values: number
   </figure>
 }
 
-const ARRANGE_TYPES = ['draft', 'episode', 'scene', 'shot']
-const PARENT_FIELDS = ['draft_id', 'episode_id', 'scene_id']
+const ARRANGE_TYPES = ['manuscript', 'episode', 'scene', 'shot']
+const PARENT_FIELDS = ['manuscript_id', 'episode_id', 'scene_id']
 const DEFAULT_COLLAPSED = new Set(['scene'])
 
 function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
@@ -520,7 +545,7 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
     const nested = children[depth]?.get(id) ?? []
     const folded = collapsed.has(key) !== collapsed.has(type)
     const target = { type, id }
-    const label = type === 'draft' ? text(row.title) : type === 'episode' ? `第 ${text(row.no)} 章 ${text(row.title)}`
+    const label = type === 'manuscript' ? text(row.title) : type === 'episode' ? `第 ${text(row.no)} 章 ${text(row.title)}`
       : type === 'scene' ? text(row.slugline) || `第 ${text(row.ordinal)} 场` : `镜头 ${text(row.ordinal)}`
     const summary = type === 'shot'
       ? [row.shot_size, row.camera_mov, row.camera_angle, `${text(row.time_ms)} ms`].filter(Boolean).join(' · ')
@@ -540,8 +565,8 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
                 return next
               })
             }} /> : <span className="chevron leaf" aria-hidden="true" />}
-          <button className="record-title">{label || '未命名草稿'}</button>
-        </div>{notesShown && <NodeAnnotations target={target} />}</td>
+          <button className="record-title">{label || '未命名稿件'}</button>
+        </div><Backlinks target={type+':'+id}/>{notesShown && <NodeAnnotations target={target} />}</td>
         <td className="num">{id}</td><td>{nodeLabel(type)}</td><td className="tree-summary">{summary}</td>
       </tr>
       {!folded && nested.length > 0 && drawRows(nested, depth + 1)}
@@ -553,15 +578,15 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
   return (
     <div className="list-page" onClick={() => { if (menu) setMenu(null) }} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
       <header className="page-head"><h2>编排</h2><div className="list-tools">
-        <button onClick={() => onCreate('draft')}>新增草稿</button>
+        <button onClick={() => onCreate('manuscript')}>新增稿件</button>
         <button onClick={() => setCollapsed(new Set())}>展开全部</button>
-        <button onClick={() => setCollapsed(new Set(ARRANGE_TYPES))}>折叠全部</button><AnnotationToggle targets={visibleTargets(rows.draft ?? [], 0)} shown={notesShown} onChange={setNotesShown} />
+        <button onClick={() => setCollapsed(new Set(ARRANGE_TYPES))}>折叠全部</button><AnnotationToggle targets={visibleTargets(rows.manuscript ?? [], 0)} shown={notesShown} onChange={setNotesShown} />
       </div></header>
       <div className="table-wrap"><table className="story-table tree">
         <thead><tr><th>标题</th><th>ID</th><th>类型</th><th>摘要</th></tr></thead>
-        <tbody>{drawRows(rows.draft ?? [], 0)}</tbody>
+        <tbody>{drawRows(rows.manuscript ?? [], 0)}</tbody>
       </table></div>
-      {!rows.draft?.length && <p className="page-loading">暂无草稿</p>}
+      {!rows.manuscript?.length && <p className="page-loading">暂无稿件</p>}
       {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} onDelete={onDelete}
         onCreate={parentField ? () => onCreate(ARRANGE_TYPES[childIndex + 1]!, { [parentField]: menu.id }) : undefined} />}
     </div>
@@ -585,7 +610,7 @@ function WorldPage({ rows, onOpen, onLocate, onCreate, onDelete }: { rows: Recor
         <button onClick={onCreate}>新增世界观</button><AnnotationToggle targets={list.map((row) => ({ type: 'world_rule', id: Number(row.id) }))} shown={notesShown} onChange={setNotesShown} />
       </div></header>
       <div className="table-wrap"><table className="story-table"><thead><tr><th>标题</th><th>ID</th><th>类型</th><th>陈述</th><th>代价</th><th>限制</th></tr></thead><tbody>
-        {list.map((row) => <tr key={String(row.id)} onClick={() => onOpen({ type: 'world_rule', id: Number(row.id) })} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'world_rule', id: Number(row.id) })) }}><td><button className="record-title">{text(row.name)}</button>{notesShown && <NodeAnnotations target={{ type: 'world_rule', id: Number(row.id) }} />}</td><td className="num">{text(row.id)}</td><td>{text(row.kind)}</td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
+        {list.map((row) => <tr key={String(row.id)} onClick={() => onOpen({ type: 'world_rule', id: Number(row.id) })} onContextMenu={(event) => { setMenu(menuAt(event, { type: 'world_rule', id: Number(row.id) })) }}><td><button className="record-title">{text(row.name)}</button><Backlinks target={'world_rule:'+row.id}/>{notesShown && <NodeAnnotations target={{ type: 'world_rule', id: Number(row.id) }} />}</td><td className="num">{text(row.id)}</td><td>{text(row.kind)}</td><td>{text(row.statement)}</td><td>{text(row.cost)}</td><td>{text(row.limits)}</td></tr>)}
       </tbody></table></div>
       {menu && <RecordMenu menu={menu} onClose={() => setMenu(null)} onOpen={onOpen} onLocate={onLocate} onDelete={onDelete} />}
     </div>

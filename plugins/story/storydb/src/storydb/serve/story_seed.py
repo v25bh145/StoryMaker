@@ -34,8 +34,8 @@ def _scaffold(db, opening, form):
     summary = (opening.get("summary") or "").strip() or None
     db.execute("INSERT INTO T0_1_meta(id,title,kind) VALUES (1,?,?)", (title, form))
     db.execute("INSERT INTO T1_1_timeline(id,name,kind) VALUES (1,'主线','main')")
-    db.execute("INSERT INTO T3_5_draft(id,title,form) VALUES (1,?,?)", (title, form))
-    db.execute("INSERT INTO T3_1_episode(id,no,title,draft_id) VALUES (1,1,?,1)", (scene or title,))
+    db.execute("INSERT INTO T3_5_manuscript(id,title,form) VALUES (1,?,?)", (title, form))
+    db.execute("INSERT INTO T3_1_episode(id,no,title,manuscript_id) VALUES (1,1,?,1)", (scene or title,))
     db.execute("INSERT INTO T3_2_scene(id,episode_id,ordinal,slugline,summary) VALUES (1,1,1,?,?)",
                (scene, summary))
 
@@ -243,9 +243,9 @@ def apply(path: str, job, index, opening, *, jobs) -> dict:
                 for person in opening["characters"]:
                     cast.append(db.execute("INSERT INTO T1_2_entity(kind,name,description) VALUES ('character',?,?)",
                                (person["name"].strip(), person["description"].strip())).lastrowid)
-                draft = db.execute("INSERT INTO T3_5_draft(title,form) VALUES (?,?)", (opening["title"], kind)).lastrowid
-                episode = db.execute("INSERT INTO T3_1_episode(no,title,draft_id) VALUES (1,?,?)",
-                                     (opening["scene"], draft)).lastrowid
+                manuscript = db.execute("INSERT INTO T3_5_manuscript(title,form) VALUES (?,?)", (opening["title"], kind)).lastrowid
+                episode = db.execute("INSERT INTO T3_1_episode(no,title,manuscript_id) VALUES (1,?,?)",
+                                     (opening["scene"], manuscript)).lastrowid
                 scene = db.execute("INSERT INTO T3_2_scene(episode_id,ordinal,slugline,summary) VALUES (?,1,?,?)",
                                    (episode, opening["scene"], opening["summary"])).lastrowid
                 for ordinal, beat in enumerate(opening["beats"], 1):
@@ -283,6 +283,9 @@ def _apply_generated(target, original, form, opening, jobs):
             with create_db(scratch) as db, db.transaction():
                 _scaffold(db, heading, form)
                 _execute_opening(db, original["plan"], edits)
+                md = original.get("reply", "")
+                if md:
+                    db.execute("UPDATE T3_2_scene SET body_md=?,word_count=? WHERE id=1", (md, len("".join(md.split()))))
             fsync_file(scratch)
             os.link(scratch, target)
             fsync_dir(target.parent)

@@ -1,9 +1,9 @@
 ---
-task: video.merge_draft
+task: video.merge_manuscript
 version: 1
 ---
 
-你在为一部多集短剧维护 draft（整稿）级简介。输入是旧稿与新一集的 draft 字段、
+你在为一部多集短剧维护 manuscript（整稿）级简介。输入是旧稿与新一集的 manuscript 字段、
 两边的 episode 简介与标题。请把整稿的 logline / premise / theme_line 综合成
 覆盖全剧（已合并的所有集）的版本，而不是只写新一集。
 

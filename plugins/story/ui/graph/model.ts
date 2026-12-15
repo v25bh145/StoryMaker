@@ -26,7 +26,7 @@ export function nodeRadius(node: GraphNode): number {
   if (node.type === 'annotation') return 93
   const importance = Number(node.attrs?.importance)
   if (Number.isFinite(importance)) return 7 + Math.max(0, Math.min(5, importance)) * 1.6
-  if (node.type === 'draft') return 16
+  if (node.type === 'manuscript') return 16
   if (node.type === 'episode') return 13
   if (node.type === 'scene') return 9
   if (node.type === 'shot') return 5
@@ -51,7 +51,7 @@ export const NODE_COLORS: Record<string, string> = {
   shot: '#8b877d',
   scene: '#7f8fa6',
   episode: '#6a7fa8',
-  draft: '#4f6f9f',
+  manuscript: '#4f6f9f',
 }
 
 export const EDGE_COLORS: Record<string, string> = {
@@ -73,7 +73,7 @@ export const EDGE_COLORS: Record<string, string> = {
   shot_scene: '#9aa3b1',
   scene_beat: '#8f9caf',
   scene_episode: '#8193ad',
-  episode_draft: '#6a7fa8',
+  episode_manuscript: '#6a7fa8',
   beat_timeline: '#7a7f8c',
   beat_location: '#5f8f86',
   beat_pov: '#5f8f86',
@@ -82,7 +82,7 @@ export const EDGE_COLORS: Record<string, string> = {
   faction_leader: '#9a7b4f',
   faction_territory: '#9a7b4f',
   location_parent: '#7a8f7f',
-  draft_parent: '#5f6f8a',
+  manuscript_parent: '#5f6f8a',
 }
 
 export function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {

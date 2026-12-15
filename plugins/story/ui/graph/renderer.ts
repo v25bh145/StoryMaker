@@ -23,7 +23,7 @@ const EDGE_STYLE: Record<string, { width: number; dash: number[] }> = {
   fact_reveal: { width: 1.2, dash: [5, 4] },
   scene_beat: { width: 1.1, dash: [2, 4] },
   shot_scene: { width: 1, dash: [2, 3] },
-  episode_draft: { width: 1.5, dash: [] },
+  episode_manuscript: { width: 1.5, dash: [] },
   scene_episode: { width: 1.5, dash: [] },
 }
 
@@ -243,7 +243,7 @@ export class CanvasGraphRenderer {
         ctx.fill()
       }
       ctx.beginPath()
-      if (node.type === 'draft' || node.type === 'episode') {
+      if (node.type === 'manuscript' || node.type === 'episode') {
         ctx.roundRect(position.x - radius, position.y - radius * 0.7, radius * 2, radius * 1.4, 4)
       } else if (node.type === 'scene') {
         ctx.rect(position.x - radius, position.y - radius * 0.72, radius * 2, radius * 1.44)

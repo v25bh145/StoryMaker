@@ -17,7 +17,7 @@ from ..errors import SchemaError, StoryDBError
 from . import read as read_module
 from .jobs import JobBusy
 
-READONLY_TABLES = set()
+READONLY_TABLES = {"_story_body_note"}
 MAX_ROWS = 500
 DEFAULT_ROWS = 100
 FILTER_OPS = {
@@ -48,7 +48,7 @@ NODE_TYPES: dict[str, dict[str, str]] = {
     "shot": {"table": "T3_4_shot", "labelField": "id"},
     "scene": {"table": "T3_2_scene", "labelField": "slugline"},
     "episode": {"table": "T3_1_episode", "labelField": "title"},
-    "draft": {"table": "T3_5_draft", "labelField": "title"},
+    "manuscript": {"table": "T3_5_manuscript", "labelField": "title"},
 }
 
 
@@ -70,7 +70,7 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
 
 
 def _is_shadow(name: str) -> bool:
-    return name.startswith("sqlite_") or name in {"_story_annotation", "_story_annotation_purge"}
+    return name.startswith("sqlite_") or name in {"_story_annotation", "_story_annotation_purge", "_story_body_note"}
 
 
 def _objects(db: StoryDB) -> list[dict[str, Any]]:
@@ -113,9 +113,9 @@ def _parse_ranges(sql: str) -> dict[str, list[int]]:
 def _column_readonly(table: str, name: str) -> bool:
     if table in READONLY_TABLES:
         return True
-    if name in {"id", "created_at", "updated_at"}:
+    if name in {"body_md", "id", "created_at", "updated_at"}:
         return True
-    if table in {"T3_5_draft", "T3_1_episode", "T3_2_scene"} and name in {
+    if table in {"T3_5_manuscript", "T3_1_episode", "T3_2_scene"} and name in {
         "word_count",
         "duration_sec",
     }:
@@ -287,7 +287,7 @@ def rows_payload(
     if _col(meta, order_name) is None:
         raise read_module.InvalidError("排序列不在白名单", details={"order": order_name})
     sort = "DESC" if str(direction).lower() == "desc" else "ASC"
-    # Ordinals repeat across scene and draft parents. Break ties consistently across pages.
+    # Ordinals repeat across scene and manuscript parents. Break ties consistently across pages.
     order_columns = [order_name, *(key for key in meta["primaryKey"] if key != order_name)]
     order_sql = ", ".join(f"{_quote(column)} {sort}" for column in order_columns)
     where, params = _filter_sql(meta, _parse_filters(filters))
@@ -321,7 +321,7 @@ def _validate_values(meta: dict[str, Any], values: Any, *, insert: bool) -> dict
             raise read_module.InvalidError(
                 "列不在白名单", details={"table": table, "column": name}
             )
-        if insert and table in {"T3_5_draft", "T3_1_episode"} and name == "word_count":
+        if insert and table in {"T3_5_manuscript", "T3_1_episode"} and name == "word_count":
             if value not in (0, None):
                 raise read_module.InvalidError(
                     "word_count 插入时必须为 0",
@@ -376,7 +376,7 @@ def _insert_values(meta: dict[str, Any], values: dict[str, Any]) -> dict[str, An
     table = meta["name"]
     if table == "T0_1_meta":
         raise read_module.InvalidError("T0_1_meta 是单行元数据表，禁止新增")
-    if table in {"T3_5_draft", "T3_1_episode"}:
+    if table in {"T3_5_manuscript", "T3_1_episode"}:
         raw = values.get("word_count", 0)
         if raw not in (0, None):
             raise read_module.InvalidError(

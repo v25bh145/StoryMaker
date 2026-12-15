@@ -295,6 +295,11 @@ def analyze(job: dict, *, llm=None) -> dict:
     prompt = args.get("prompt", "")
     if not isinstance(prompt, str) or len(prompt) > 120_000 or not (prompt.strip() or observe.job_skills()):
         raise read.InvalidError("请输入创作提示或选择技能")
+    writing = args.get("writing")
+    if writing is not None and (not isinstance(writing, dict)
+                                or writing.get("purpose") not in ("assist", "organize")
+                                or type(writing.get("episode")) is not int):
+        raise read.InvalidError("无效的章节上下文")
     mode = args.get("mode", "auto")
     if mode not in ("auto", "reply"):
         raise read.InvalidError("无效的创作模式")
@@ -309,6 +314,10 @@ def analyze(job: dict, *, llm=None) -> dict:
         db = StoryDB(snapshot, path, readonly=False)
         revision = data.revision(db)
         context = memory.build(db, args)
+        if writing and writing.get("purpose") == "assist":
+            runner = TaskRunner(require_llm(llm), PromptRegistry(), BuildOptions())
+            response = runner.run("story.prose", {"用户要求": prompt, "节点上下文": context, "章节": writing})
+            return {"reply": response.get("reply"), "suggestions": response.get("suggestions", []), "memory": context}
         changes = []
         issues = []
         baseline = None
@@ -321,6 +330,8 @@ def analyze(job: dict, *, llm=None) -> dict:
                 operations = plan.get("operations", [])
                 if mode == "reply" and (operations or not (plan.get("reply") or "").strip()):
                     raise ValueError("仅回答模式需要提供 reply，并省略 operations 或使用空数组")
+                if writing and any(op["table"].startswith("T3_") and op["table"] != "T3_3_scene_beat" for op in operations):
+                    raise ValueError("场镜正文由创作者分配，不允许直接改写编排节点")
                 if operations and baseline is None:
                     baseline = continuity.rule_issues(db)
                 changes[:] = _execute(db, {"operations": operations})
@@ -358,7 +369,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                 tables[table] = table_spec(meta)
                 projection = ", ".join(
                     f"substr({quote(column['name'])}, 1, 600) AS {quote(column['name'])}"
-                    if column["type"] == "TEXT" else quote(column["name"]) for column in meta["columns"]
+                    if column["type"] == "TEXT" else quote(column["name"]) for column in meta["columns"] if column["name"] != "body_md"
                 )
                 kind = NODE_TABLES.get(table)
                 if kind:
@@ -399,6 +410,7 @@ def analyze(job: dict, *, llm=None) -> dict:
             observe.emit_phase("生成故事内容", done=1, total=3)
             runner = TaskRunner(require_llm(llm), ReplyPrompts() if mode == "reply" else PromptRegistry(), BuildOptions())
             payload = {
+                **({"章节增量及引用": writing} if writing else {}),
                 "用户要求": prompt, "输出方式": "仅回答" if mode == "reply" else "自动",
                 "显式引用": references, "引用的作者批注": author_notes.references(db, note_refs, context, args),
                 "本次故事记忆": context,
@@ -421,6 +433,8 @@ def analyze(job: dict, *, llm=None) -> dict:
 
 def apply(db_path, job, *, connections, jobs, edits=None, selected=None) -> dict:
     path = Path(db_path).resolve()
+    if getattr(job, "args", {}).get("writing"):
+        raise read.InvalidError("请在正文页确认整理入库")
     result = job.result or {}
     if job.kind != "story_generate" or job.state != "succeeded" or result.get("path") != str(path):
         raise read.InvalidError("该生成结果不属于当前故事库")

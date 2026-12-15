@@ -27,9 +27,9 @@ const TASKS = [
   ['continuity', '连续性校验', 'Check Continuity'],
 ] as const
 
-export function GenerateStory({ dbPath, jobId, onJob, nodes, drafts, onLocate }: {
+export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLocate }: {
   dbPath: string; jobId: string; onJob: (id: string) => void; nodes?: GraphNode[]
-  drafts: Record<string, unknown>[]; onLocate: (type: string, id: number) => void
+  manuscripts: Record<string, unknown>[]; onLocate: (type: string, id: number) => void
 }) {
   const t = useStoryLocale()
   const [mode, setMode] = useState<'auto' | 'reply'>('auto')
@@ -37,12 +37,12 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, drafts, onLocate }:
   const [taskId, setTaskId] = useState(0)
   const task = TASKS[taskId - 1]?.[0]
   const [format, setFormat] = useState<ArrangeFormat>('novel')
-  const [draft, setDraft] = useState('')
+  const [manuscript, setManuscript] = useState('')
   const [outputs, setOutputs] = useState({ render: '', template: '' })
   const outputKind = task === 'render' || task === 'template' ? task : undefined
-  const needsDraft = task === 'render' || task === 'video_add_episode'
-  const eligibleDrafts = task === 'video_add_episode' ? drafts.filter((item) => item.form === 'script') : drafts
-  const draftId = eligibleDrafts.some((item) => String(item.id) === draft) ? draft : ''
+  const needsManuscript = task === 'render' || task === 'video_add_episode'
+  const eligibleManuscripts = task === 'video_add_episode' ? manuscripts.filter((item) => item.form === 'script') : manuscripts
+  const manuscriptId = eligibleManuscripts.some((item) => String(item.id) === manuscript) ? manuscript : ''
   const [memory, setMemory] = useState<MemoryOptions>({})
   const [references, setReferences] = useState<SummaryReference[]>([])
   const [skills, setSkills] = useState<string[]>([])
@@ -80,7 +80,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, drafts, onLocate }:
     try {
       let args: Record<string, unknown> = { ...memoryArgs, memory, mode }
       if (task === 'arrange') args = { db_path: dbPath, prompt: prompt.trim(), ...arrangeArgs[format] }
-      if (task === 'render') args = { db_path: dbPath, draft_ids: [Number(draftId)], out_dir: outputs.render, prompt: prompt.trim() || '把这份草稿渲染成正文' }
+      if (task === 'render') args = { db_path: dbPath, manuscript_ids: [Number(manuscriptId)], out_dir: outputs.render, prompt: prompt.trim() || '把这份稿件渲染成正文' }
       if (task === 'template') args = { action: 'abstract', db_path: dbPath, out_db: outputs.template }
       if (task === 'continuity') args = { prompt: prompt.trim() }
       if (task === 'video_add_episode') {
@@ -90,7 +90,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, drafts, onLocate }:
         }, { timeoutMs: 5 * 60_000 })
         const source = files?.[0]
         if (!source) return
-        args = { db_path: dbPath, draft_id: Number(draftId), source }
+        args = { db_path: dbPath, manuscript_id: Number(manuscriptId), source }
       }
       const { job: started } = await call<{ job: { id: string } }>('story.jobs.start', {
         kind: task ?? 'story_generate', path: dbPath, args, skillPaths: skills,
@@ -138,10 +138,10 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, drafts, onLocate }:
       </select>
     </label></>}
     {task === 'arrange' && <ArrangeFormatPicker value={format} onChange={setFormat} disabled={busy || active} />}
-    {needsDraft && <label className="field"><span>{t('草稿', 'Draft')}</span>
-      <select value={draftId} disabled={busy || active} onChange={(event) => setDraft(event.target.value)}>
-        <option value="">{t('选择草稿', 'Choose a draft')}</option>
-        {eligibleDrafts.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.title ?? '')}</option>)}
+    {needsManuscript && <label className="field"><span>{t('稿件', 'Manuscript')}</span>
+      <select value={manuscriptId} disabled={busy || active} onChange={(event) => setManuscript(event.target.value)}>
+        <option value="">{t('选择稿件', 'Choose a manuscript')}</option>
+        {eligibleManuscripts.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.title ?? '')}</option>)}
       </select>
     </label>}
     {outputKind && <div className="project-file">
@@ -150,7 +150,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, drafts, onLocate }:
     </div>}
     <SkillPicker value={skills} onChange={setSkills} disabled={busy || active} />
     <div className="task-actions">
-      <button className="primary" disabled={((!task || task === 'arrange') && !prompt.trim() && !skills.length) || Boolean(needsDraft && !draftId) || Boolean(outputKind && !outputs[outputKind]) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{task ? t('提交任务', 'Start Task') : mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
+      <button className="primary" disabled={((!task || task === 'arrange') && !prompt.trim() && !skills.length) || Boolean(needsManuscript && !manuscriptId) || Boolean(outputKind && !outputs[outputKind]) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{task ? t('提交任务', 'Start Task') : mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
       {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消生成', 'Cancel Generation')}</button>}
     </div>
     <TaskProgress id={jobId} job={job} />

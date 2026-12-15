@@ -102,7 +102,7 @@ def build(db, args: dict) -> dict:
             """SELECT b.id FROM T2_1_beat b JOIN T3_3_scene_beat sb ON sb.beat_id=b.id
                JOIN T3_2_scene s ON s.id=sb.scene_id JOIN T3_1_episode e ON e.id=s.episode_id
                JOIN T3_2_scene target ON target.id=? JOIN T3_1_episode te ON te.id=target.episode_id
-               WHERE e.draft_id=te.draft_id AND (e.no<te.no OR (e.no=te.no AND s.ordinal<=target.ordinal))
+               WHERE e.manuscript_id=te.manuscript_id AND (e.no<te.no OR (e.no=te.no AND s.ordinal<=target.ordinal))
                ORDER BY e.no DESC,s.ordinal DESC,b.ordinal DESC LIMIT 1""", (scene_id,),
         ).fetchone()
         beat_id = found["id"] if found else None
@@ -166,7 +166,7 @@ def build(db, args: dict) -> dict:
         entries.setdefault(identity, {
             "key": identity, "type": kind, "id": row["id"], "label": label, "reason": reason,
             "details": {name: value[:450] if isinstance(value, str) and name not in changes else value for name, value in row.items()
-                        if value is not None and name not in ("created_at", "updated_at")},
+                        if value is not None and name not in ("created_at", "updated_at", "body_md")},
         })
 
     for row in db.execute("SELECT * FROM T2_1_beat WHERE ordinal<=? ORDER BY ordinal DESC LIMIT 8", (through,)):
@@ -249,6 +249,7 @@ def allows_context(kind: str, row: dict, memory: dict, args: dict) -> bool:
 
 
 def context_row(kind, row, result, args, *, display_label=False):
+    row = {key: value for key, value in row.items() if key != "body_md"}
     if not allows_context(kind, row, result, args):
         return None
     key = f"{kind}:{row['id']}"

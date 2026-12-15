@@ -18,7 +18,7 @@ export interface Overview {
   open_foreshadows: number
   facts: number
   knowledge_rows: number
-  drafts: number
+  manuscripts: number
   episodes: number
   scenes: number
 }
@@ -90,7 +90,7 @@ export interface PlotlineRow {
   beats: number
 }
 
-export interface DraftRow {
+export interface ManuscriptRow {
   id: number
   title: string
   logline: string | null
@@ -125,8 +125,8 @@ export interface EpisodeRow {
   scenes: SceneRow[]
 }
 
-export interface DraftDetail {
-  draft: DraftRow
+export interface ManuscriptDetail {
+  manuscript: ManuscriptRow
   episodes: EpisodeRow[]
 }
 
@@ -157,6 +157,6 @@ export interface StoryState {
   selectedId?: number | null
 }
 
-export type TabId = 'overview' | 'entities' | 'plotlines' | 'beats' | 'drafts' | 'review' | 'tasks'
+export type TabId = 'overview' | 'entities' | 'plotlines' | 'beats' | 'manuscripts' | 'review' | 'tasks'
 
-export type SelectionKind = 'entity' | 'beat' | 'draft' | 'review' | 'plotline'
+export type SelectionKind = 'entity' | 'beat' | 'manuscript' | 'review' | 'plotline'

@@ -217,7 +217,7 @@ class AliasEvent:
 
 
 @dataclass
-class DraftPlan:
+class ManuscriptPlan:
     volume_index: int
     title: str
     logline: str
@@ -275,7 +275,7 @@ class Prototype:
     foreshadow_events: list[ForeshadowEvent] = field(default_factory=list)
     relation_events: list[RelationEvent] = field(default_factory=list)
     alias_events: list[AliasEvent] = field(default_factory=list)
-    drafts: list[DraftPlan] = field(default_factory=list)
+    manuscripts: list[ManuscriptPlan] = field(default_factory=list)
     episodes: list[EpisodePlan] = field(default_factory=list)
     scenes: list[ScenePlan] = field(default_factory=list)
 
@@ -306,7 +306,7 @@ __all__ = [
     "ForeshadowEvent",
     "RelationEvent",
     "AliasEvent",
-    "DraftPlan",
+    "ManuscriptPlan",
     "EpisodePlan",
     "ScenePlan",
     "Prototype",

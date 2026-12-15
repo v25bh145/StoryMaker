@@ -16,7 +16,7 @@ from typing import Any, Mapping, Sequence
 from ..db import StoryDB
 from ..db.persist import persist
 from ..extract.journal import CallJournal
-from ..extract.model import DraftPlan, EpisodePlan, Prototype
+from ..extract.model import ManuscriptPlan, EpisodePlan, Prototype
 from ..extract.pipeline_v2 import ExtractionPipeline
 from ..errors import LLMError, PersistenceError
 from ..fsutil import atomic_write_text
@@ -185,18 +185,18 @@ def run_video_pipeline(
     beat_spans = _beat_stage(scene_spans, shots, evidences, runner, options, work=analysis_work, cues=cues)
     logger.info("拍 %d 个", len(beat_spans))
 
-    draft_title = options.draft_title or video_path.stem
+    manuscript_title = options.manuscript_title or video_path.stem
     observe.emit_phase("整理故事资料", done=6, total=8)
     if llm is not None and options.use_llm:
         entity_data = _entity_stage(beat_spans, scene_spans, shots, evidences, cues, runner, work=analysis_work, options=options)
         logger.info("实体图 %d 个实体 / %d 条关系", len(entity_data.get("entities") or []), len(entity_data.get("relations") or []))
         video_prototype, source, refine_warnings = _refine_stage(
-            entity_data, beat_spans, scene_spans, draft_title, options, llm, prompts
+            entity_data, beat_spans, scene_spans, manuscript_title, options, llm, prompts
         )
     else:
         entity_data = _heuristic_entity_graph(beat_spans, scene_spans, shots, evidences, cues)
         video_prototype, source, refine_warnings = _fallback_prototype(
-            entity_data, beat_spans, scene_spans, draft_title, options
+            entity_data, beat_spans, scene_spans, manuscript_title, options
         )
     observe.emit_phase("保存故事库", done=7, total=8)
     observe.begin_commit(str(db_target))
@@ -224,7 +224,7 @@ def run_video_pipeline(
     warnings = (*filter_warnings, *vision_warnings, *counts.get("warnings", ()), *refine_warnings)
     return VideoBuildResult(
         db_path=db_target,
-        draft_id=counts["draft_id"],
+        manuscript_id=counts["manuscript_id"],
         episode_id=counts["episode_id"],
         scenes=counts["scenes"],
         shots=counts["shots"],
@@ -1448,8 +1448,8 @@ def _fallback_chapters(prototype: Prototype, beats: Sequence[BeatSpan], title: s
     theme_line = str(beats[-1].outcome or beats[-1].value_to or first)[:120] if beats else logline
     hook = str(beats[0].goal or first)[:120] if beats else logline
     cliff = str(beats[-1].outcome or beats[-1].summary or first)[:120] if beats else logline
-    prototype.drafts.append(
-        DraftPlan(
+    prototype.manuscripts.append(
+        ManuscriptPlan(
             volume_index=0,
             title=title,
             logline=logline,
@@ -1497,7 +1497,7 @@ def _write_stage(
     *,
     prototype_only: bool = False,
 ) -> dict[str, Any]:
-    title = options.draft_title or video.stem
+    title = options.manuscript_title or video.stem
     apply_chapter_overrides(
         prototype,
         title=title,
@@ -1505,7 +1505,7 @@ def _write_stage(
         episode_title=f"第{options.episode_no}集",
     )
     result: dict[str, Any] = {
-        "draft_id": 0,
+        "manuscript_id": 0,
         "episode_id": 0,
         "scenes": 0,
         "shots": 0,
@@ -1518,13 +1518,13 @@ def _write_stage(
         return result
 
     def write_video_rows(db: StoryDB) -> None:
-        draft = db.execute("SELECT id FROM T3_5_draft ORDER BY id DESC LIMIT 1").fetchone()
-        if draft is None:
-            raise PersistenceError("视频导入缺少草稿")
-        draft_id = int(draft[0])
+        manuscript = db.execute("SELECT id FROM T3_5_manuscript ORDER BY id DESC LIMIT 1").fetchone()
+        if manuscript is None:
+            raise PersistenceError("视频导入缺少稿件")
+        manuscript_id = int(manuscript[0])
         episode = db.execute(
-            "SELECT id FROM T3_1_episode WHERE draft_id = ? ORDER BY no LIMIT 1",
-            (draft_id,),
+            "SELECT id FROM T3_1_episode WHERE manuscript_id = ? ORDER BY no LIMIT 1",
+            (manuscript_id,),
         ).fetchone()
         if episode is None:
             raise PersistenceError("视频导入缺少章节")
@@ -1569,7 +1569,7 @@ def _write_stage(
                     context={"scenes": unused[:10]},
                 )
             )
-        result.update(draft_id=draft_id, episode_id=episode_id, scenes=len(scene_ids), shots=shot_count)
+        result.update(manuscript_id=manuscript_id, episode_id=episode_id, scenes=len(scene_ids), shots=shot_count)
         logger.info(
             "写入完成：场 %d 镜头 %d 拍 %d 映射 %d",
             len(scene_ids), shot_count, len(prototype.beats), mapped,

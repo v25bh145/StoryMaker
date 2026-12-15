@@ -19,9 +19,9 @@ interface LinkDefinition {
 const LINKS: LinkDefinition[] = [
   { left: 'beat', right: 'timeline', label: '所属时间线', field: 'timeline_id' },
   { left: 'scene', right: 'episode', label: '所属章节', field: 'episode_id' },
-  { left: 'episode', right: 'draft', label: '所属草稿', field: 'draft_id' },
+  { left: 'episode', right: 'manuscript', label: '所属稿件', field: 'manuscript_id' },
   { left: 'shot', right: 'scene', label: '所属场景', field: 'scene_id' },
-  { left: 'draft', right: 'draft', label: '父草稿', field: 'parent_draft_id' },
+  { left: 'manuscript', right: 'manuscript', label: '父稿件', field: 'parent_manuscript_id' },
   { left: 'fact', right: 'entity', label: '事实涉及的实体', field: 'about_entity_id' },
   { left: 'fact', right: 'beat', label: '读者揭示拍', field: 'reader_reveal_beat_id' },
   { left: 'knowledge', right: 'fact', label: '知晓的事实', field: 'fact_id' },
@@ -46,7 +46,7 @@ const REMOVABLE_FIELDS: Record<string, { table: string; field: string; owner: 's
   faction_leader: { table: 'T1_6_faction_profile', field: 'leader_entity_id', owner: 'source' },
   faction_territory: { table: 'T1_6_faction_profile', field: 'territory_entity_id', owner: 'source' },
   location_parent: { table: 'T1_5_location_profile', field: 'parent_id', owner: 'source' },
-  draft_parent: { table: 'T3_5_draft', field: 'parent_draft_id', owner: 'source' },
+  manuscript_parent: { table: 'T3_5_manuscript', field: 'parent_manuscript_id', owner: 'source' },
 }
 
 function edgeRecord(edge: GraphEdge) {
@@ -321,7 +321,7 @@ export function useGraphActions(dbPath: string, data: GraphPayload | null, onCha
           </> : <p>选择如何处理这两个{nodeLabel(drop.source.type)}节点。</p>}
           {dialogError && <p role="alert">{dialogError}</p>}
           <footer><button disabled={working} onClick={() => { setDrop(null); setMerge(null) }}>取消</button>
-            {!merge && ['entity', 'beat', 'draft'].includes(drop.source.type) && <button disabled={working} onClick={() => {
+            {!merge && ['entity', 'beat', 'manuscript'].includes(drop.source.type) && <button disabled={working} onClick={() => {
               setDrop(null)
               void createConnection(drop.source, drop.target)
             }}>建立关联</button>}

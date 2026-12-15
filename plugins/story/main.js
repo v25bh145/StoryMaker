@@ -42,10 +42,11 @@ const FLUSH_MS = 150
 const SSE_RECONNECT_MS = 1_000
 const DETAIL_TYPES = new Set([
   'entity', 'beat', 'relation', 'alias', 'fact', 'knowledge', 'timeline',
-  'plotline', 'theme', 'world_rule', 'state_change', 'foreshadow', 'shot', 'scene', 'episode', 'draft',
+  'plotline', 'theme', 'world_rule', 'state_change', 'foreshadow', 'shot', 'scene', 'episode', 'manuscript',
 ])
 
 const WRITE_LABELS = {
+  'story.writeChapter': '保存稿件与正文',
   'story.mutateRows': '编辑故事数据',
   'story.deleteTableRow': '删除故事数据',
   'story.deleteTableRows': '批量删除故事数据',
@@ -630,7 +631,7 @@ module.exports = {
       const id = payload.id == null ? null : Number(payload.id)
       const draft = payload.draft === true
       if (!draft && (!Number.isInteger(id) || id < 0)) throw storyError('E_INVALID', '缺少节点 id')
-      const parentFields = { episode: 'draft_id', scene: 'episode_id', shot: 'scene_id' }
+      const parentFields = { episode: 'manuscript_id', scene: 'episode_id', shot: 'scene_id' }
       const parentId = payload.initial?.[parentFields[type]]
       const key = draft ? (Number.isInteger(parentId) ? `draft:${parentId}` : 'draft') : String(id)
       const groups = await ctx.bus.request('main', 'window.query', {
@@ -710,6 +711,43 @@ module.exports = {
         return fn(withHistory(api, WRITE_LABELS[topic], health.features), encoded, payload, target, health)
       })
 
+    // Workspace files stay outside SQLite. Serialise replacements so a slow write
+    // cannot supersede a newer edit, including when the tab is being closed.
+    const workspaceDir = path.join(serviceStateDir(), 'writing')
+    const workspaceFile = async payload => path.join(workspaceDir, createHash('sha256').update(await fs.realpath(projectPath(payload))).digest('hex') + '.json')
+    let writes = Promise.resolve()
+    handle('story.workspaceRead', async payload => {
+      await writes
+      try { return JSON.parse(await fs.readFile(await workspaceFile(payload), 'utf8')) }
+      catch (error) { if (error.code === 'ENOENT') return null; throw error }
+    })
+    handle('story.workspaceSave', payload => {
+      const next = writes.then(async () => {
+        const file = await workspaceFile(payload)
+        await fs.mkdir(workspaceDir, { recursive: true })
+        const temp = file + '.' + randomUUID()
+        try {
+          await fs.writeFile(temp, JSON.stringify(payload.workspace), { mode: 0o600 })
+          await fs.rename(temp, file)
+        } finally { await fs.rm(temp, { force: true }).catch(() => {}) }
+        return { ok: true }
+      })
+      writes = next.catch(() => {})
+      return next
+    })
+    handle('story.shortcuts', () => ctx.storage.get('writingShortcuts') ?? {})
+    handle('story.setShortcuts', ({ keys }) => {
+      ctx.storage.set('writingShortcuts', keys)
+      notifyWindows('story.shortcutsChanged', keys)
+      return keys
+    })
+    v2('story.library', (api, id) => api.get(`/api/projects/${id}/writing`))
+    v2('story.chapterRevision', (api, id) => api.post(`/api/projects/${id}/writing`, { action: 'preview' }))
+    v2('story.writeChapter', async (api, id, payload, target) => {
+      const result = await api.post(`/api/projects/${id}/writing`, payload.body)
+      broadcastDbChanged(target, [])
+      return result
+    })
     v2('story.schema', (api, id) => api.get(`/api/projects/${id}/schema`))
     v2('story.rows', (api, id, payload) =>
       api.get(`/api/projects/${id}/tables/${encodeURIComponent(String(payload.table || ''))}/rows`, {
@@ -934,10 +972,10 @@ module.exports = {
     read('story.beats', (api, id, payload) =>
       api.get(`/api/projects/${id}/beats`, { query: { after: payload.after, limit: payload.limit } }),
     )
-    read('story.drafts', (api, id) => api.get(`/api/projects/${id}/drafts`))
-    read('story.draft', (api, id, payload) => {
-      if (!Number.isInteger(payload.draftId)) throw storyError('E_INVALID', '缺少 draftId')
-      return api.get(`/api/projects/${id}/drafts/${payload.draftId}`)
+    read('story.manuscripts', (api, id) => api.get(`/api/projects/${id}/manuscripts`))
+    read('story.manuscript', (api, id, payload) => {
+      if (!Number.isInteger(payload.manuscriptId)) throw storyError('E_INVALID', '缺少 manuscriptId')
+      return api.get(`/api/projects/${id}/manuscripts/${payload.manuscriptId}`)
     })
     read('story.shots', (api, id, payload) =>
       api.get(`/api/projects/${id}/shots`, { query: { sceneId: payload.sceneId } }),
@@ -1151,15 +1189,15 @@ module.exports = {
       }
       const source = String(payload.source ?? '')
       if (!source) throw storyError('E_INVALID', '缺少视频文件')
-      if (kind === 'video_add_episode' && payload.draftId == null) {
-        throw storyError('E_INVALID', '追加一集要先选一本草稿')
+      if (kind === 'video_add_episode' && payload.manuscriptId == null) {
+        throw storyError('E_INVALID', '追加一集要先选一本稿件')
       }
       const args = {
         source,
         db_path: payload.dbPath,
         ...(payload.args ?? {}),
       }
-      if (kind === 'video_add_episode') args.draft_id = Number(payload.draftId)
+      if (kind === 'video_add_episode') args.manuscript_id = Number(payload.manuscriptId)
       return startJob({ kind, dbPath: payload.dbPath, args })
     })
 

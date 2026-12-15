@@ -351,9 +351,9 @@ def reject_template_markers(db_path: str | Path) -> None:
         kind = str(row["kind"]) if row else ""
         if kind != "template":
             _fail("不是模板 DB：meta.kind 必须是 template", details={"kind": kind})
-        count = db.execute("SELECT COUNT(*) FROM T3_5_draft").fetchone()[0]
+        count = db.execute("SELECT COUNT(*) FROM T3_5_manuscript").fetchone()[0]
         if count:
-            _fail("模板 DB 不能包含 T3 draft")
+            _fail("模板 DB 不能包含 T3 manuscript")
     finally:
         db.close()
 

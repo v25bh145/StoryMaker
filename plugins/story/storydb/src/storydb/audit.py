@@ -132,12 +132,12 @@ def audit(path: Path) -> list[tuple[int, str, bool, str]]:
     cols = _columns(conn, "T3_4_shot")
     add(17, "shot.keyframe_path 已删", "keyframe_path" not in cols, f"列数={len(cols)}")
 
-    d_total = _scalar(conn, "SELECT COUNT(*) FROM T3_5_draft")
+    d_total = _scalar(conn, "SELECT COUNT(*) FROM T3_5_manuscript")
     d_empty = _scalar(
         conn,
-        "SELECT COUNT(*) FROM T3_5_draft WHERE COALESCE(logline,'')='' OR COALESCE(premise,'')='' OR COALESCE(theme_line,'')=''",
+        "SELECT COUNT(*) FROM T3_5_manuscript WHERE COALESCE(logline,'')='' OR COALESCE(premise,'')='' OR COALESCE(theme_line,'')=''",
     )
-    add(18, "draft.logline/premise/theme_line", d_total > 0 and d_empty == 0, f"{d_total - d_empty}/{d_total} 非空")
+    add(18, "manuscript.logline/premise/theme_line", d_total > 0 and d_empty == 0, f"{d_total - d_empty}/{d_total} 非空")
 
     tl_total = _scalar(conn, "SELECT COUNT(*) FROM T1_1_timeline")
     tl_dup = _scalar(

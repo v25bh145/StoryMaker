@@ -16,8 +16,8 @@ afterAll(() => {
 
 it('lays out 10k nodes without sampling', () => {
   const nodes = Array.from({ length: 10_000 }, (_, index) => ({
-    id: index < 1000 ? `${index % 4 === 0 ? 'draft' : index % 4 === 1 ? 'episode' : index % 4 === 2 ? 'scene' : 'shot'}:${index}` : `entity:${index}`,
-    type: index < 1000 ? (index % 4 === 0 ? 'draft' : index % 4 === 1 ? 'episode' : index % 4 === 2 ? 'scene' : 'shot') : 'entity',
+    id: index < 1000 ? `${index % 4 === 0 ? 'manuscript' : index % 4 === 1 ? 'episode' : index % 4 === 2 ? 'scene' : 'shot'}:${index}` : `entity:${index}`,
+    type: index < 1000 ? (index % 4 === 0 ? 'manuscript' : index % 4 === 1 ? 'episode' : index % 4 === 2 ? 'scene' : 'shot') : 'entity',
     label: `节点 ${index}`,
   }))
   const edges = Array.from({ length: 5000 }, (_, index) => ({

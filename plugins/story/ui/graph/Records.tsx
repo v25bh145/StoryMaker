@@ -1,3 +1,4 @@
+import { Backlinks } from '../writing/Backlinks'
 import { useMemo, useState, type MouseEvent } from 'react'
 import { GRAPH_FIELDS, nodeLabel } from '../copy'
 import { AnnotationToggle, NodeAnnotations, useAnnotations } from '../Annotations'
@@ -62,7 +63,7 @@ export function RecordsPage({ type, nodes, onOpen, onLocate, onCreate, onDelete 
       <tbody>{pageRows.map((node) => {
         const target = { type, id: Number(node.id.split(':')[1]) }
         return <tr key={node.id} onContextMenu={(event) => setMenu(menuAt(event, target))} onClick={() => onOpen(target)}>
-          <td><button className="record-title">{node.label}</button>{notesShown && <NodeAnnotations target={target} />}</td>
+          <td><button className="record-title">{node.label}</button><Backlinks target={node.id}/>{notesShown && <NodeAnnotations target={target} />}</td>
           <td className="num">{target.id}</td>
           {columns.map((key) => <td key={key}>{String(node.attrs?.[key] ?? '—')}</td>)}
         </tr>

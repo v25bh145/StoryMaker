@@ -19,12 +19,12 @@ from ..prompts import PromptRegistry
 from ..types import (
     RenderOptions,
     RenderResult,
-    RenderedDraft,
+    RenderedManuscript,
     RenderedEpisode,
     Usage,
     Warning,
 )
-from .context import DraftRow, EpisodeRow, build_episode_payload, build_story_bible, load_drafts
+from .context import ManuscriptRow, EpisodeRow, build_episode_payload, build_story_bible, load_manuscripts
 from .text import count_units
 
 
@@ -278,10 +278,10 @@ def _storyboard_table(episode: EpisodeRow) -> str:
 
 
 def _prior_story_so_far(
-    draft: DraftRow, episode: EpisodeRow, summary_by_no: dict[int, str]
+    manuscript: ManuscriptRow, episode: EpisodeRow, summary_by_no: dict[int, str]
 ) -> str:
     entries: list[str] = []
-    for prior in draft.episodes:
+    for prior in manuscript.episodes:
         if prior.no >= episode.no:
             break
         summary = summary_by_no.get(prior.no) or prior.logline or prior.title
@@ -289,10 +289,10 @@ def _prior_story_so_far(
     return _story_so_far(entries)
 
 
-def _previous_tail(draft_dir: Path, episode: EpisodeRow) -> str:
+def _previous_tail(manuscript_dir: Path, episode: EpisodeRow) -> str:
     if episode.no <= 1:
         return ""
-    path = draft_dir / f"ep-{episode.no - 1:02d}.md"
+    path = manuscript_dir / f"ep-{episode.no - 1:02d}.md"
     if not path.exists():
         return ""
     try:
@@ -306,9 +306,9 @@ def _owns_render_dir(directory: Path, resume_id: str | None) -> bool:
     return bool(resume_id and marker.is_file() and marker.read_text(encoding="utf-8") == resume_id)
 
 
-def _render_draft(
+def _render_manuscript(
     db: StoryDB,
-    draft: DraftRow,
+    manuscript: ManuscriptRow,
     *,
     out_dir: Path,
     prompt: str,
@@ -316,55 +316,55 @@ def _render_draft(
     options: RenderOptions,
     story_bible: str,
     progress: tuple[int, int],
-) -> RenderedDraft:
-    draft_dir = out_dir / f"draft-{draft.id:04d}"
-    if not draft.episodes:
-        raise RenderError("draft 没有可渲染的集", details={"draft_id": draft.id})
+) -> RenderedManuscript:
+    manuscript_dir = out_dir / f"manuscript-{manuscript.id:04d}"
+    if not manuscript.episodes:
+        raise RenderError("manuscript 没有可渲染的集", details={"manuscript_id": manuscript.id})
 
-    selected: list[EpisodeRow] = list(draft.episodes)
+    selected: list[EpisodeRow] = list(manuscript.episodes)
     if options.episode_nos is not None:
         wanted = [int(no) for no in options.episode_nos]
         if len(wanted) != len(set(wanted)):
             raise RenderError("episode_nos 不能重复", details={"episode_nos": wanted})
-        missing = sorted(set(wanted) - {episode.no for episode in draft.episodes})
+        missing = sorted(set(wanted) - {episode.no for episode in manuscript.episodes})
         if missing:
             raise RenderError(
                 "指定的集不存在",
-                details={"draft_id": draft.id, "missing": missing},
+                details={"manuscript_id": manuscript.id, "missing": missing},
             )
         wanted_set = set(wanted)
-        selected = [episode for episode in draft.episodes if episode.no in wanted_set]
+        selected = [episode for episode in manuscript.episodes if episode.no in wanted_set]
     if not selected:
-        raise RenderError("没有可渲染的集", details={"draft_id": draft.id})
+        raise RenderError("没有可渲染的集", details={"manuscript_id": manuscript.id})
 
-    replay = _owns_render_dir(draft_dir, options.resume_id)
-    if draft_dir.exists() and options.episode_nos is None and not options.overwrite and not replay:
+    replay = _owns_render_dir(manuscript_dir, options.resume_id)
+    if manuscript_dir.exists() and options.episode_nos is None and not options.overwrite and not replay:
         raise RenderError(
             "目标目录已存在，使用 overwrite=True 重跑",
-            details={"dir": str(draft_dir)},
+            details={"dir": str(manuscript_dir)},
         )
-    draft_dir.mkdir(parents=True, exist_ok=True)
+    manuscript_dir.mkdir(parents=True, exist_ok=True)
 
     if options.overwrite:
         if options.episode_nos is None:
-            for path in draft_dir.glob("ep-*.md"):
+            for path in manuscript_dir.glob("ep-*.md"):
                 path.unlink()
-            (draft_dir / "manifest.json").unlink(missing_ok=True)
+            (manuscript_dir / "manifest.json").unlink(missing_ok=True)
         else:
             for episode in selected:
-                (draft_dir / f"ep-{episode.no:02d}.md").unlink(missing_ok=True)
+                (manuscript_dir / f"ep-{episode.no:02d}.md").unlink(missing_ok=True)
 
     for episode in selected:
-        path = draft_dir / f"ep-{episode.no:02d}.md"
+        path = manuscript_dir / f"ep-{episode.no:02d}.md"
         if path.exists() and not options.overwrite and not replay:
             raise RenderError(
                 "目标集文件已存在，使用 overwrite=True 重跑",
-                details={"dir": str(draft_dir), "episode_no": episode.no},
+                details={"dir": str(manuscript_dir), "episode_no": episode.no},
             )
 
     if options.resume_id and not replay:
-        atomic_write_text(draft_dir / ".storydb-job", options.resume_id)
-    existing = _load_manifest(draft_dir / "manifest.json")
+        atomic_write_text(manuscript_dir / ".storydb-job", options.resume_id)
+    existing = _load_manifest(manuscript_dir / "manifest.json")
     summary_by_no: dict[int, str] = {}
     manifest_episodes: dict[int, dict[str, Any]] = {}
     for item in existing.get("episodes", []):
@@ -392,16 +392,16 @@ def _render_draft(
 
     done, total = progress
     for index, episode in enumerate(selected, start=done):
-        observe.emit_phase("撰写章节正文", done=index, total=total, note=f"{draft.title} · 第 {episode.no} 章")
+        observe.emit_phase("撰写章节正文", done=index, total=total, note=f"{manuscript.title} · 第 {episode.no} 章")
         try:
             payload = build_episode_payload(
                 db,
-                draft,
+                manuscript,
                 episode,
                 user_prompt=prompt,
                 story_bible=story_bible,
-                story_so_far=_prior_story_so_far(draft, episode, summary_by_no),
-                previous_tail=_previous_tail(draft_dir, episode),
+                story_so_far=_prior_story_so_far(manuscript, episode, summary_by_no),
+                previous_tail=_previous_tail(manuscript_dir, episode),
                 target_words=options.target_words_per_episode,
             )
             data = _ask_episode(
@@ -428,7 +428,7 @@ def _render_draft(
                 table = _storyboard_table(episode)
                 if table:
                     body = body.rstrip() + "\n\n---\n\n" + table + "\n"
-            path = draft_dir / f"ep-{episode.no:02d}.md"
+            path = manuscript_dir / f"ep-{episode.no:02d}.md"
             atomic_write_text(path, body)
             _update_words(db, episode, text_by_id)
             summary = _summary(data)
@@ -463,26 +463,26 @@ def _render_draft(
     all_episodes = [manifest_episodes[no] for no in sorted(manifest_episodes)]
     manifest_total_words = sum(int(item.get("words") or 0) for item in all_episodes)
     manifest = {
-        "draft_id": draft.id,
-        "title": draft.title,
-        "form": draft.form,
+        "manuscript_id": manuscript.id,
+        "title": manuscript.title,
+        "form": manuscript.form,
         "prompt_hash": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
         "prompt_versions": dict(runner.prompt_versions or {}),
         "model": getattr(runner.llm, "model", None)
         or getattr(runner.llm, "model_override", None),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "status": status,
-        "complete": len(all_episodes) == len(draft.episodes),
+        "complete": len(all_episodes) == len(manuscript.episodes),
         "requested_episodes": [episode.no for episode in selected],
         "episodes": all_episodes,
         "total_words": manifest_total_words,
         "seam_checks": [seam_checks[no] for no in sorted(seam_checks)],
         "usage": runner.usage.to_dict(),
     }
-    _write_manifest(draft_dir / "manifest.json", manifest)
-    return RenderedDraft(
-        draft_id=draft.id,
-        dir=draft_dir,
+    _write_manifest(manuscript_dir / "manifest.json", manifest)
+    return RenderedManuscript(
+        manuscript_id=manuscript.id,
+        dir=manuscript_dir,
         status=status,  # type: ignore[arg-type]
         episodes=tuple(rendered),
         total_words=total_words,
@@ -492,7 +492,7 @@ def _render_draft(
 
 def render_db(
     db_path: str | Path,
-    draft_ids: Sequence[int],
+    manuscript_ids: Sequence[int],
     prompt: str,
     out_dir: str | Path,
     *,
@@ -502,15 +502,15 @@ def render_db(
 ) -> RenderResult:
     opts = options or RenderOptions()
     ids: list[int] = []
-    for value in draft_ids:
+    for value in manuscript_ids:
         try:
-            draft_id = int(value)
+            manuscript_id = int(value)
         except (TypeError, ValueError) as exc:
-            raise RenderError("draft_ids 必须是整数") from exc
-        if draft_id not in ids:
-            ids.append(draft_id)
+            raise RenderError("manuscript_ids 必须是整数") from exc
+        if manuscript_id not in ids:
+            ids.append(manuscript_id)
     if not ids:
-        raise RenderError("draft_ids 不能为空")
+        raise RenderError("manuscript_ids 不能为空")
 
     path = Path(db_path).expanduser()
     try:
@@ -526,37 +526,37 @@ def render_db(
 
     try:
         observe.emit_phase("读取章节编排和故事资料")
-        drafts = load_drafts(db, ids)
+        manuscripts = load_manuscripts(db, ids)
         story_bible = build_story_bible(db)
         runner = TaskRunner(
             llm=require_llm(llm),
             prompts=prompts or PromptRegistry(),
             options=opts,  # type: ignore[arg-type]
         )
-        for draft in drafts:
-            draft_dir = out / f"draft-{draft.id:04d}"
+        for manuscript in manuscripts:
+            manuscript_dir = out / f"manuscript-{manuscript.id:04d}"
             if (
-                draft_dir.exists()
+                manuscript_dir.exists()
                 and opts.episode_nos is None
                 and not opts.overwrite
-                and not _owns_render_dir(draft_dir, opts.resume_id)
+                and not _owns_render_dir(manuscript_dir, opts.resume_id)
             ):
                 raise RenderError(
                     "目标目录已存在，使用 overwrite=True 重跑",
-                    details={"dir": str(draft_dir)},
+                    details={"dir": str(manuscript_dir)},
                 )
-        rendered: list[RenderedDraft] = []
+        rendered: list[RenderedManuscript] = []
         warnings: list[Warning] = []
         wanted = {int(no) for no in opts.episode_nos} if opts.episode_nos is not None else None
-        sizes = [sum(wanted is None or episode.no in wanted for episode in draft.episodes) for draft in drafts]
+        sizes = [sum(wanted is None or episode.no in wanted for episode in manuscript.episodes) for manuscript in manuscripts]
         total = sum(sizes) + 1
         done = 1
-        for draft, size in zip(drafts, sizes):
+        for manuscript, size in zip(manuscripts, sizes):
             try:
                 rendered.append(
-                    _render_draft(
+                    _render_manuscript(
                         db,
-                        draft,
+                        manuscript,
                         out_dir=out,
                         prompt=prompt,
                         runner=runner,
@@ -570,12 +570,12 @@ def render_db(
             except Exception as exc:
                 if opts.fail_fast:
                     raise
-                draft_dir = out / f"draft-{draft.id:04d}"
-                draft_dir.mkdir(parents=True, exist_ok=True)
+                manuscript_dir = out / f"manuscript-{manuscript.id:04d}"
+                manuscript_dir.mkdir(parents=True, exist_ok=True)
                 rendered.append(
-                    RenderedDraft(
-                        draft_id=draft.id,
-                        dir=draft_dir,
+                    RenderedManuscript(
+                        manuscript_id=manuscript.id,
+                        dir=manuscript_dir,
                         status="failed",
                         episodes=(),
                         total_words=0,
@@ -584,15 +584,15 @@ def render_db(
                 )
                 warnings.append(
                     Warning(
-                        code="render.draft_failed",
-                        message=f"draft {draft.id} 渲染失败：{exc}",
-                        context={"draft_id": draft.id},
+                        code="render.manuscript_failed",
+                        message=f"manuscript {manuscript.id} 渲染失败：{exc}",
+                        context={"manuscript_id": manuscript.id},
                     )
                 )
             done += size
         return RenderResult(
             out_dir=out,
-            drafts=tuple(rendered),
+            manuscripts=tuple(rendered),
             warnings=tuple(warnings),
             usage=runner.usage,
         )

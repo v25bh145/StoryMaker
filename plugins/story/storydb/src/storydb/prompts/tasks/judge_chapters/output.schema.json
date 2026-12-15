@@ -1,7 +1,7 @@
 {
   "type": "object",
   "properties": {
-    "drafts": {
+    "manuscripts": {
       "type": "array",
       "items": {
         "type": "object",
@@ -65,7 +65,7 @@
     }
   },
   "required": [
-    "drafts",
+    "manuscripts",
     "chapters"
   ],
   "additionalProperties": true

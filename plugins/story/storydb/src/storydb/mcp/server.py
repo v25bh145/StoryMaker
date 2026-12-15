@@ -34,7 +34,7 @@ def _video_options(
     overwrite: bool,
     work_dir: str | None,
     reuse_cache: bool,
-    draft_title: str | None,
+    manuscript_title: str | None,
     episode_no: int,
     use_llm: bool,
     skip_ocr: bool,
@@ -44,7 +44,7 @@ def _video_options(
         overwrite=overwrite,
         work_dir=Path(work_dir).expanduser() if work_dir else None,
         reuse_cache=reuse_cache,
-        draft_title=draft_title,
+        manuscript_title=manuscript_title,
         episode_no=episode_no,
         use_llm=use_llm,
         skip_ocr=skip_ocr,
@@ -105,7 +105,7 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
         mode: str = "text",
         form: str | None = None,
     ) -> dict[str, Any]:
-        """在已有原型 DB 上追加一份编排 draft。"""
+        """在已有原型 DB 上追加一份编排 manuscript。"""
         config = checked_models(models)
         return _arrange(
             Path(db_path),
@@ -117,17 +117,17 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
     @server.tool()
     def render(
         db_path: str,
-        draft_ids: list[int],
+        manuscript_ids: list[int],
         prompt: str,
         out_dir: str,
         include_heading: bool = True,
         models: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """按 draft 逐集生成正文，每集一个 markdown 文件。"""
+        """按 manuscript 逐集生成正文，每集一个 markdown 文件。"""
         config = checked_models(models)
         return _render(
             Path(db_path),
-            draft_ids,
+            manuscript_ids,
             prompt,
             Path(out_dir),
             llm=text_model(config),
@@ -174,7 +174,7 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
         db_path: str | None = None,
         overwrite: bool = False,
         work_dir: str | None = None,
-        draft_title: str | None = None,
+        manuscript_title: str | None = None,
         episode_no: int = 1,
         use_llm: bool = True,
         skip_ocr: bool = False,
@@ -196,7 +196,7 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
                 overwrite=overwrite,
                 work_dir=work_dir,
                 reuse_cache=reuse_cache,
-                draft_title=draft_title,
+                manuscript_title=manuscript_title,
                 episode_no=episode_no,
                 use_llm=use_llm,
                 skip_ocr=skip_ocr,
@@ -210,7 +210,7 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
         db_path: str | None = None,
         overwrite: bool = False,
         work_dir: str | None = None,
-        draft_title: str | None = None,
+        manuscript_title: str | None = None,
         episode_no: int = 1,
         use_llm: bool = True,
         skip_ocr: bool = False,
@@ -229,7 +229,7 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
                 overwrite=overwrite,
                 work_dir=work_dir,
                 reuse_cache=reuse_cache,
-                draft_title=draft_title,
+                manuscript_title=manuscript_title,
                 episode_no=episode_no,
                 use_llm=use_llm,
                 skip_ocr=skip_ocr,
@@ -241,7 +241,7 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
     def video_add_episode(
         source: str,
         db_path: str,
-        draft_id: int,
+        manuscript_id: int,
         episode_no: int | None = None,
         work_dir: str | None = None,
         use_llm: bool = True,
@@ -252,12 +252,12 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
         keep_work_db: bool = True,
         models: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """把一集新视频并入已有 v22 库；``draft_id`` 必须是 ``form='script'`` 的 draft。"""
+        """把一集新视频并入已有 v22 库；``manuscript_id`` 必须是 ``form='script'`` 的 manuscript。"""
         config = checked_models(models)
         return _video_add_episode(
             Path(source),
             Path(db_path),
-            draft_id,
+            manuscript_id,
             llm=text_model(config),
             vlm=vision_model(config),
             options=AddEpisodeOptions(
@@ -268,7 +268,7 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> Any:
                     overwrite=False,
                     work_dir=work_dir,
                     reuse_cache=reuse_cache,
-                    draft_title=None,
+                    manuscript_title=None,
                     episode_no=episode_no or 1,
                     use_llm=use_llm,
                     skip_ocr=skip_ocr,

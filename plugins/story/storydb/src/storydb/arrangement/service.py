@@ -1,4 +1,4 @@
-"""工具 3：全局分集 + 逐场贪心，把原型拍编排成一份新 draft。"""
+"""工具 3：全局分集 + 逐场贪心，把原型拍编排成一份新 manuscript。"""
 from __future__ import annotations
 
 import json
@@ -90,7 +90,7 @@ def arrange_db(
     )
     observe.emit_phase("保存章节编排", done=total - 1, total=total)
     observe.begin_commit(str(db_path))
-    draft_id, episode_count, scene_count, shot_count = _persist(
+    manuscript_id, episode_count, scene_count, shot_count = _persist(
         snapshot, plan, scene_plans, opts
     )
     report_path = None
@@ -99,13 +99,13 @@ def arrange_db(
             snapshot,
             plan,
             scene_plans,
-            draft_id,
+            manuscript_id,
             opts,
         )
     warnings = list(plan.warnings)
     return ArrangeResult(
         db_path=Path(db_path),
-        draft_id=draft_id,
+        manuscript_id=manuscript_id,
         episode_count=episode_count,
         scene_count=scene_count,
         shot_count=shot_count,
@@ -225,10 +225,10 @@ def _normalize_plan(
 ) -> tuple[Plan | None, bool, list[str]]:
     errors: list[str] = []
     warnings: list[Warning] = []
-    draft = data.get("draft")
-    if not isinstance(draft, Mapping):
-        return None, True, ["缺少 draft 对象"]
-    form = draft.get("form")
+    manuscript = data.get("manuscript")
+    if not isinstance(manuscript, Mapping):
+        return None, True, ["缺少 manuscript 对象"]
+    form = manuscript.get("form")
     if form not in {"novel", "short_story", "script", "treatment", "synopsis", "outline"}:
         return None, True, [f"form 不合法：{form!r}"]
     form = str(form)
@@ -243,9 +243,9 @@ def _normalize_plan(
         form = "script"
     elif options.form:
         form = options.form
-    draft_title = str(draft.get("title") or "").strip()
-    if not draft_title:
-        return None, True, ["draft 缺少 title"]
+    manuscript_title = str(manuscript.get("title") or "").strip()
+    if not manuscript_title:
+        return None, True, ["manuscript 缺少 title"]
     raw_episodes = data.get("episodes")
     if not isinstance(raw_episodes, list) or not raw_episodes:
         return None, True, ["episodes 必须是非空数组"]
@@ -396,8 +396,8 @@ def _normalize_plan(
 
     # 缺拍是可通过一次修复解决的问题；返回 errors 让调用方重试，但 Plan 可用。
     plan = Plan(
-        title=draft_title,
-        logline=draft.get("logline"),
+        title=manuscript_title,
+        logline=manuscript.get("logline"),
         form=str(form),
         episodes=episodes,
         dropped=dropped,
@@ -1165,9 +1165,9 @@ def _persist(
         )
     try:
         with db.transaction():
-            draft_id = int(
+            manuscript_id = int(
                 db.execute(
-                    "INSERT INTO T3_5_draft (title, logline, form, word_count) VALUES (?, ?, ?, 0)",
+                    "INSERT INTO T3_5_manuscript (title, logline, form, word_count) VALUES (?, ?, ?, 0)",
                     (plan.title, plan.logline, plan.form),
                 ).lastrowid
             )
@@ -1181,7 +1181,7 @@ def _persist(
                         """
                         INSERT INTO T3_1_episode
                           (no, title, logline, hook, cliffhanger, reversal,
-                           duration_sec, word_count, draft_id)
+                           duration_sec, word_count, manuscript_id)
                         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
                         """,
                         (
@@ -1192,7 +1192,7 @@ def _persist(
                             episode.cliffhanger,
                             episode.reversal,
                             episode.duration_sec if timed else None,
-                            draft_id,
+                            manuscript_id,
                         ),
                     ).lastrowid
                 )
@@ -1260,7 +1260,7 @@ def _persist(
                                 ),
                             )
                             shot_count += 1
-        return draft_id, episode_count, scene_count, shot_count
+        return manuscript_id, episode_count, scene_count, shot_count
     finally:
         db.close()
 
@@ -1269,17 +1269,17 @@ def _write_report(
     snapshot: PrototypeSnapshot,
     plan: Plan,
     scene_plans: Sequence[tuple[PlanEpisode, list[dict[str, Any]]]],
-    draft_id: int,
+    manuscript_id: int,
     options: ArrangeOptions,
 ) -> Path:
     path = (
         Path(options.report_path).expanduser()
         if options.report_path is not None
-        else Path(f"{snapshot.db_path}.draft-{draft_id}.report.json")
+        else Path(f"{snapshot.db_path}.manuscript-{manuscript_id}.report.json")
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "draft_id": draft_id,
+        "manuscript_id": manuscript_id,
         "title": plan.title,
         "form": plan.form,
         "mode": options.mode,

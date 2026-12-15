@@ -114,15 +114,15 @@ def build_project_routes(
 
         return await guard(run)
 
-    # ------------------------------------------------------------ 草稿 / 镜头
-    async def drafts(request: Request) -> JSONResponse:
-        return await guard(lambda: read_module.drafts(connections.get(project_path(request))))
+    # ------------------------------------------------------------ 稿件 / 镜头
+    async def manuscripts(request: Request) -> JSONResponse:
+        return await guard(lambda: read_module.manuscripts(connections.get(project_path(request))))
 
-    async def draft_detail(request: Request) -> JSONResponse:
-        draft_id = int(request.path_params["draftId"])
+    async def manuscript_detail(request: Request) -> JSONResponse:
+        manuscript_id = int(request.path_params["manuscriptId"])
 
         def run():
-            return read_module.draft_detail(connections.get(project_path(request)), draft_id)
+            return read_module.manuscript_detail(connections.get(project_path(request)), manuscript_id)
 
         return await guard(run)
 
@@ -191,8 +191,8 @@ def build_project_routes(
         Route("/api/projects/{projectId}/relations", relations, methods=["GET"]),
         Route("/api/projects/{projectId}/plotlines", plotlines, methods=["GET"]),
         Route("/api/projects/{projectId}/beats", beats, methods=["GET"]),
-        Route("/api/projects/{projectId}/drafts", drafts, methods=["GET"]),
-        Route("/api/projects/{projectId}/drafts/{draftId:int}", draft_detail, methods=["GET"]),
+        Route("/api/projects/{projectId}/manuscripts", manuscripts, methods=["GET"]),
+        Route("/api/projects/{projectId}/manuscripts/{manuscriptId:int}", manuscript_detail, methods=["GET"]),
         Route("/api/projects/{projectId}/shots", shots, methods=["GET"]),
         Route("/api/projects/{projectId}/review", review, methods=["GET"]),
         Route("/api/projects/{projectId}/review", review_patch, methods=["PATCH"]),

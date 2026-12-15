@@ -1,3 +1,4 @@
+import { Backlinks } from './writing/Backlinks'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent } from 'react'
 import { call, messageOf, sdk } from './api'
 import { FIELD_LABELS, nodeLabel } from './copy'
@@ -240,7 +241,7 @@ export function AnnotationManager({ nodes, locate, open }: {
           <small>{note.field ? FIELD_LABELS[note.field] ?? note.field : t('整个节点', 'Whole record')}</small>
         </div>
         {note.quote && <blockquote>{note.quote}</blockquote>}
-        <p className="annotation-body">{note.body}</p>
+        <p className="annotation-body">{note.body}</p><Backlinks target={'annotation:'+note.id}/>
       </li>)}
     </ul>
     {!notes.length && <div className="annotation-empty">{search || scope !== 'all' ? t('没有匹配的批注', 'No matching annotations') : t('暂无批注', 'No annotations yet')}</div>}

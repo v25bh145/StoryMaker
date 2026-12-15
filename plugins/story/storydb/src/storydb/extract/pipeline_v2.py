@@ -22,7 +22,7 @@ from .model import (
     BeatEdge,
     BeatEntity,
     BeatPlotline,
-    DraftPlan,
+    ManuscriptPlan,
     Entity,
     EpisodePlan,
     Fact,
@@ -243,10 +243,10 @@ class ExtractionPipeline:
         self._stage("R2a merge beats", self._merge_beats)
         self.refine(story=self.story, scenes=True)
         logger.info(
-            "pipeline done beats=%d entities=%d drafts=%d episodes=%d scenes=%d elapsed=%.1fs",
+            "pipeline done beats=%d entities=%d manuscripts=%d episodes=%d scenes=%d elapsed=%.1fs",
             len(self.prototype.beats),
             len(self.prototype.entities),
-            len(self.prototype.drafts),
+            len(self.prototype.manuscripts),
             len(self.prototype.episodes),
             len(self.prototype.scenes),
             time.monotonic() - started,
@@ -1873,10 +1873,10 @@ class ExtractionPipeline:
 
     def _judge_chapters(self, items):
         def validate(data):
-            drafts = {item["volume_index"]: item for item in data["drafts"]}
+            manuscripts = {item["volume_index"]: item for item in data["manuscripts"]}
             for volume in items:
                 index = volume["volume_index"]
-                if index not in drafts or not all(_text(drafts[index].get(field)) for field in ("premise", "theme_line")):
+                if index not in manuscripts or not all(_text(manuscripts[index].get(field)) for field in ("premise", "theme_line")):
                     raise ValueError(f"卷 {index} 缺少合法的稿信息。请使用输入编号并填写 premise 和 theme_line")
 
         payload = {"volumes": items}
@@ -1901,28 +1901,28 @@ class ExtractionPipeline:
             if len(items) > 1:
                 middle = len(items) // 2
                 left, right = self._judge_chapters(items[:middle]), self._judge_chapters(items[middle:])
-                return {key: left[key] + right[key] for key in ("drafts", "chapters")}
+                return {key: left[key] + right[key] for key in ("manuscripts", "chapters")}
             volume = items[0]
             chapters = volume["chapters"]
             if len(chapters) < 2:
                 self._warn("extract.chapters", "整理章节失败，使用原文标题和已提取的情节",
                            volume=volume["volume_index"])
-                return {"drafts": [], "chapters": []}
+                return {"manuscripts": [], "chapters": []}
             middle = len(chapters) // 2
             left, right = (self._judge_chapters([{**volume, "chapters": part}]) for part in (chapters[:middle], chapters[middle:]))
-            return {"drafts": left["drafts"] or right["drafts"], "chapters": left["chapters"] + right["chapters"]}
+            return {"manuscripts": left["manuscripts"] or right["manuscripts"], "chapters": left["chapters"] + right["chapters"]}
 
     def _apply_chapters(self, responses) -> None:
         volumes = self.source.volumes or ()
         beats_by_chapter = {}
         for beat in sorted(self.prototype.beats, key=lambda item: item.ordinal):
             beats_by_chapter.setdefault(beat.chapter_index, []).append(beat)
-        data = {key: [row for response in responses for row in response[key]] for key in ("drafts", "chapters")}
-        drafts: dict[int, list[dict[str, Any]]] = {}
-        for item in data["drafts"]:
-            drafts.setdefault(item["volume_index"], []).append(item)
+        data = {key: [row for response in responses for row in response[key]] for key in ("manuscripts", "chapters")}
+        manuscripts: dict[int, list[dict[str, Any]]] = {}
+        for item in data["manuscripts"]:
+            manuscripts.setdefault(item["volume_index"], []).append(item)
         for volume in volumes:
-            notes = drafts.get(volume.index, [])
+            notes = manuscripts.get(volume.index, [])
             raw = notes[0] if notes else {}
             summaries = [beat.summary for chapter in volume.chapters for beat in beats_by_chapter.get(chapter.index, [])]
             premise = _text(raw.get("premise")) or "；".join(summaries[:3])[:400] or volume.title
@@ -1932,8 +1932,8 @@ class ExtractionPipeline:
                 premise = "；".join(dict.fromkeys(_text(row.get("premise"))[:130] for row in sample))
                 theme_line = "；".join(dict.fromkeys(_text(row.get("theme_line"))[:60] for row in sample))
             form = _enum(raw.get("form"), {"novel", "short_story", "script", "treatment", "synopsis", "outline"}, self._kind())
-            self.prototype.drafts.append(
-                DraftPlan(
+            self.prototype.manuscripts.append(
+                ManuscriptPlan(
                     volume_index=volume.index,
                     title=_text(raw.get("title")) or volume.title or self.source.title,
                     logline=_text(raw.get("logline")) or volume.title or self.source.title,

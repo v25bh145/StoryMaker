@@ -64,7 +64,7 @@ class Counts(_ResultMixin):
     beats: int = 0
     facts: int = 0
     foreshadows: int = 0
-    drafts: int = 0
+    manuscripts: int = 0
     episodes: int = 0
     scenes: int = 0
     shots: int = 0
@@ -155,7 +155,7 @@ class RenderOptions(_ResultMixin):
     scene_separator: str = "\n\n"
     max_repair_attempts: int = 2
     seam_check: bool = True
-    #: 只渲染这些集号；None = 整个 draft。支持在已有输出目录追加单集。
+    #: 只渲染这些集号；None = 整个 manuscript。支持在已有输出目录追加单集。
     episode_nos: tuple[int, ...] | None = None
     #: 有 T3_4_shot 时，在正文后追加 Markdown 分镜表。
     include_storyboard: bool = True
@@ -180,7 +180,7 @@ class BuildResult(_ResultMixin):
     db_path: Path
     mode: Literal["prototype", "story"]
     counts: Counts
-    draft_ids: tuple[int, ...]
+    manuscript_ids: tuple[int, ...]
     warnings: tuple[Warning, ...]
     usage: Usage
     prompt_versions: Mapping[str, int]
@@ -207,7 +207,7 @@ class VideoBuildOptions(PassOptions):
     vlm_model: str | None = None
     vlm_base_url: str | None = None
     glm_api_key: str | None = None
-    draft_title: str | None = None
+    manuscript_title: str | None = None
     episode_no: int = 1
     scene_batch: int = 12
     beat_batch: int = 10
@@ -216,7 +216,7 @@ class VideoBuildOptions(PassOptions):
 @dataclass(frozen=True)
 class VideoBuildResult(_ResultMixin):
     db_path: Path
-    draft_id: int
+    manuscript_id: int
     episode_id: int
     scenes: int
     shots: int
@@ -241,7 +241,7 @@ class AddEpisodeOptions(_ResultMixin):
 @dataclass(frozen=True)
 class MergeResult(_ResultMixin):
     db_path: Path
-    draft_id: int
+    manuscript_id: int
     episode_id: int
     episode_no: int
     new_db_path: Path
@@ -259,7 +259,7 @@ class MergeResult(_ResultMixin):
 @dataclass(frozen=True)
 class ArrangeResult(_ResultMixin):
     db_path: Path
-    draft_id: int
+    manuscript_id: int
     episode_count: int
     scene_count: int
     assigned_beats: int
@@ -281,8 +281,8 @@ class RenderedEpisode(_ResultMixin):
 
 
 @dataclass(frozen=True)
-class RenderedDraft(_ResultMixin):
-    draft_id: int
+class RenderedManuscript(_ResultMixin):
+    manuscript_id: int
     dir: Path
     status: Literal["ok", "partial", "failed"]
     episodes: tuple[RenderedEpisode, ...]
@@ -293,7 +293,7 @@ class RenderedDraft(_ResultMixin):
 @dataclass(frozen=True)
 class RenderResult(_ResultMixin):
     out_dir: Path
-    drafts: tuple[RenderedDraft, ...]
+    manuscripts: tuple[RenderedManuscript, ...]
     warnings: tuple[Warning, ...]
     usage: Usage
 
@@ -331,7 +331,7 @@ __all__ = [
     "BuildResult",
     "ArrangeResult",
     "RenderedEpisode",
-    "RenderedDraft",
+    "RenderedManuscript",
     "RenderResult",
     "TemplateResult",
     "InstantiateResult",

@@ -1,6 +1,6 @@
 """作业执行体：把作业参数翻译成公共函数调用，并把结果裁成事件友好的形状。
 
-裁剪规则来自票 05：只留 `counts` / `draft_ids` / `warnings`(前 5 条) / `usage` /
+裁剪规则来自票 05：只留 `counts` / `manuscript_ids` / `warnings`(前 5 条) / `usage` /
 `elapsed_sec` 与各类型的少量摘要键；`prompt_versions`、`artifacts`、逐集明细一律不出去
 ——它们动辄几十 KB，会把 agent 的上下文和 SSE 帧一起撑爆。
 """
@@ -50,10 +50,10 @@ COMMON_KEYS = ("db_path", "warnings", "usage", "elapsed_sec")
 
 #: 各类型额外的摘要键（`render` 的逐集明细单独处理）。
 EXTRA_KEYS: dict[str, tuple[str, ...]] = {
-    "build_text": ("mode", "counts", "draft_ids", "cache_hits", "cache_misses"),
-    "build_video": ("draft_id", "episode_id", "scenes", "shots", "beats", "entities", "cues", "cue_source"),
+    "build_text": ("mode", "counts", "manuscript_ids", "cache_hits", "cache_misses"),
+    "build_video": ("manuscript_id", "episode_id", "scenes", "shots", "beats", "entities", "cues", "cue_source"),
     "video_add_episode": (
-        "draft_id",
+        "manuscript_id",
         "episode_id",
         "episode_no",
         "new_db_path",
@@ -64,7 +64,7 @@ EXTRA_KEYS: dict[str, tuple[str, ...]] = {
         "scenes",
         "shots",
     ),
-    "arrange": ("draft_id", "episode_count", "scene_count", "assigned_beats", "shot_count", "report_path"),
+    "arrange": ("manuscript_id", "episode_count", "scene_count", "assigned_beats", "shot_count", "report_path"),
     "render": ("out_dir",),
     "template": ("template_db", "beat_count", "character_count", "role_counts"),
     "instantiate": ("counts",),
@@ -93,19 +93,19 @@ def trim_result(kind: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         kept["warnings"] = trim_warnings(payload.get("warnings"))
     if kind == "render":
         files = [
-            episode["path"] for draft in payload.get("drafts") or ()
-            for episode in draft.get("episodes") or () if episode.get("path")
+            episode["path"] for manuscript in payload.get("manuscripts") or ()
+            for episode in manuscript.get("episodes") or () if episode.get("path")
         ]
         if files:
             kept["files"] = files
-        kept["drafts"] = [
+        kept["manuscripts"] = [
             {
-                "draft_id": draft.get("draft_id"),
-                "status": draft.get("status"),
-                "total_words": draft.get("total_words"),
-                "episodes": len(draft.get("episodes") or ()),
+                "manuscript_id": manuscript.get("manuscript_id"),
+                "status": manuscript.get("status"),
+                "total_words": manuscript.get("total_words"),
+                "episodes": len(manuscript.get("episodes") or ()),
             }
-            for draft in payload.get("drafts") or ()
+            for manuscript in payload.get("manuscripts") or ()
         ]
     return kept
 
@@ -126,7 +126,7 @@ def _video_options(args: Mapping[str, Any]) -> VideoBuildOptions:
     return VideoBuildOptions(
         overwrite=bool(args.get("overwrite", False)),
         work_dir=_path(args.get("work_dir")),
-        draft_title=args.get("draft_title"),
+        manuscript_title=args.get("manuscript_title"),
         episode_no=int(args.get("episode_no", 1)),
         skip_ocr=bool(args.get("skip_ocr", False)),
         skip_vlm=bool(args.get("skip_vlm", False)),
@@ -162,7 +162,7 @@ def run_video_add_episode(job: Mapping[str, Any]) -> dict[str, Any]:
     result = video_add_episode(
         Path(args["source"]),
         Path(args["db_path"]),
-        int(args["draft_id"]),
+        int(args["manuscript_id"]),
         llm=text_model(job.get("models", {})),
         vlm=vision_model(job.get("models", {})),
         options=options,
@@ -186,14 +186,14 @@ def run_render(job: Mapping[str, Any]) -> dict[str, Any]:
     args = job["args"]
     result = render(
         Path(args["db_path"]),
-        [int(value) for value in args["draft_ids"]],
+        [int(value) for value in args["manuscript_ids"]],
         str(args["prompt"]),
         Path(args["out_dir"]),
         llm=text_model(job.get("models", {})),
         options=RenderOptions(include_heading=bool(args.get("include_heading", True)), resume_id=job.get("id")),
     )
-    if result.drafts and all(draft.status == "failed" for draft in result.drafts):
-        raise RenderError(result.drafts[0].error or "没有生成可用的渲染结果")
+    if result.manuscripts and all(manuscript.status == "failed" for manuscript in result.manuscripts):
+        raise RenderError(result.manuscripts[0].error or "没有生成可用的渲染结果")
     return trim_result("render", result.to_dict())
 
 

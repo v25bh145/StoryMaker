@@ -15,7 +15,7 @@ SELECT (SELECT title FROM T0_1_meta WHERE id = 1)     AS title,
                               AND x.status IN ('paid','subverted'))) AS open_foreshadows,
        (SELECT COUNT(*) FROM T2_5_fact)               AS facts,
        (SELECT COUNT(*) FROM T2_6_knowledge)          AS knowledge_rows,
-       (SELECT COUNT(*) FROM T3_5_draft)              AS drafts,
+       (SELECT COUNT(*) FROM T3_5_manuscript)              AS manuscripts,
        (SELECT COUNT(*) FROM T3_1_episode)            AS episodes,
        (SELECT COUNT(*) FROM T3_2_scene)              AS scenes
 """

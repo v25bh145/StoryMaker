@@ -52,13 +52,13 @@ export const quickStart: Lesson[] = [
           outcome: ['开场方案可先编辑，确认后才会写入故事库。', 'You can edit the opening before confirming and saving it to the library.'],
         },
         {
-          id: 'text', label: ['已有文稿', 'A draft'],
+          id: 'text', label: ['已有文稿', 'A manuscript'],
           steps: [
             ['先保存文本模型配置，然后在「新建故事库」中选「导入文本」。', 'Save your text model settings, then choose Import Text in New Story Library.'],
             ['选择 .txt、.md 或 .epub 文件，选好体裁和保存位置，再点「创建故事库」。', 'Choose a .txt, .md, or .epub file, select a genre and save location, then select Create Story Library.'],
             ['打开生成的库，从「审阅」核对导入结果。', 'Open the resulting library and use Review to check the import.'],
           ],
-          outcome: ['导入会把文稿整理为人物、情节、关系等可引用的记录。', 'The import turns the draft into records you can reference, such as characters, events, and relationships.'],
+          outcome: ['导入会把文稿整理为人物、情节、关系等可引用的记录。', 'The import turns the manuscript into records you can reference, such as characters, events, and relationships.'],
         },
         {
           id: 'video', label: ['已有视频', 'A video'],
@@ -94,7 +94,7 @@ export const quickStart: Lesson[] = [
     instructions: {
       title: ['试着找到一条记录', 'Find a story record'],
       steps: [
-        ['打开已有的故事库 .db 文件，在左侧选「全图」。', 'Open a story library .db file and choose Graph in the sidebar.'],
+        ['打开已有的故事库 .db 文件，在左侧选「图谱」。', 'Open a story library .db file and choose Graph in the sidebar.'],
         ['搜索一个人物或事件，再按节点类型缩小范围。双击节点打开详情。', 'Search for a character or event and narrow the results by record type. Double-click a node to open its details.'],
         ['到「拍」里打开一条记录。在摘要中输入 /，选择要引用的人物、事件或批注。', 'Go to Beats and open a record. Type / in its summary to reference a character, event, or annotation.'],
       ],
@@ -184,8 +184,8 @@ export const reference: Lesson[] = [
     },
     tip: {
       title: ['已有第一集？', 'Already have the first episode?'],
-      text: ['在同一个库打开「创作助手」，输入 # 选择「追加一集」，选中要追加到的草稿后再提交。',
-        'In the same library, open Writing Assistant, type # to select Import Another Episode, and choose the draft to append it to before starting the task.'],
+      text: ['在同一个库打开「创作助手」，输入 # 选择「追加一集」，选中要追加到的稿件后再提交。',
+        'In the same library, open Writing Assistant, type # to select Import Another Episode, and choose the manuscript to append it to before starting the task.'],
     },
     related: { id: 'models', label: ['配置视觉模型', 'Set up a vision model'] },
   },
@@ -193,17 +193,17 @@ export const reference: Lesson[] = [
     id: 'arrange',
     nav: ['编排与导出', 'Arrange and export'],
     title: ['把故事排成可交付的稿件', 'Arrange your story into a manuscript'],
-    intro: ['编排把已有故事记录组织成一份草稿，渲染再把选中的草稿写成 Markdown。',
-      'Arranging organizes story records into a draft. Rendering turns the selected draft into Markdown.'],
-    keywords: ['编排 渲染 小说 短剧 章节 导出 Markdown 正文 草稿 模板 连续性',
-      'arrange render novel screenplay short drama chapter export Markdown manuscript draft template continuity'],
+    intro: ['编排把已有故事记录组织成一份稿件，渲染再把选中的稿件写成 Markdown。',
+      'Arranging organizes story records into a manuscript. Rendering turns the selected manuscript into Markdown.'],
+    keywords: ['编排 渲染 小说 短剧 章节 导出 Markdown 正文 稿件 模板 连续性',
+      'arrange render novel screenplay short drama chapter export Markdown manuscript template continuity'],
     action: 'assistant',
     instructions: {
       title: ['先编排，再生成正文', 'Arrange the story, then write the manuscript'],
       steps: [
         ['在「创作助手」输入 #，选「编排」。选择体裁并填写意图，例如「前三场逐步揭开主角的动机」，再提交任务。', 'In Writing Assistant, type # and choose Arrange. Choose a format and describe your goal, such as “Reveal the protagonist’s motive over the first three scenes.” Start the task.'],
-        ['在左侧「编排」检查生成的草稿，核对章节、场景或镜头顺序。', 'Open Arrangements in the sidebar to review the draft and check the order of chapters, scenes, or shots.'],
-        ['回到「创作助手」，输入 # 选「渲染」，选择草稿和输出目录。任务完成后查看输出的 Markdown 文件。', 'Return to Writing Assistant, type # and choose Write Chapters, then select the draft and output folder. Open the Markdown output when the task finishes.'],
+        ['在左侧「编排」检查生成的稿件，核对章节、场景或镜头顺序。', 'Open Arrangements in the sidebar to review the manuscript and check the order of chapters, scenes, or shots.'],
+        ['回到「创作助手」，输入 # 选「渲染」，选择稿件和输出目录。任务完成后查看输出的 Markdown 文件。', 'Return to Writing Assistant, type # and choose Write Chapters, then select the manuscript and output folder. Open the Markdown output when the task finishes.'],
       ],
     },
     tip: {

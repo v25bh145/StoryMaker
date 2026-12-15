@@ -437,6 +437,8 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
               onClick={() => shellRuntime.selectSettingsSection('system', settingsRoot.id)}>{t('系统', 'System')}</button>
             <button aria-current={settingsSection === 'appearance' ? 'page' : undefined}
               onClick={() => shellRuntime.selectSettingsSection('appearance', settingsRoot.id)}>{t('外观', 'Appearance')}</button>
+            <button aria-current={settingsSection === 'shortcuts' ? 'page' : undefined}
+              onClick={() => shellRuntime.selectSettingsSection('shortcuts', settingsRoot.id)}>{t('快捷键', 'Shortcuts')}</button>
           </nav>
           <div className="settings-panels" ref={settingsPanels}>
             {panels.map((tab) => (

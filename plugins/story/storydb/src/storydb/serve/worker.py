@@ -125,7 +125,7 @@ def run_fake_video(job: dict[str, Any]) -> None:
     kind = str(job.get("kind") or "build_video")
     base = {
         "db_path": job.get("db_path"),
-        "draft_id": int(args.get("draft_id", 1)),
+        "manuscript_id": int(args.get("manuscript_id", 1)),
         "episode_id": 1,
         "episode_no": int(args.get("episode_no", 1)),
         "beats": 20,

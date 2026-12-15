@@ -18,7 +18,7 @@ from ..extract.model import Entity, Prototype
 
 @dataclass
 class Persisted:
-    draft_ids: tuple[int, ...]
+    manuscript_ids: tuple[int, ...]
     counts: Counts
 
 
@@ -60,7 +60,7 @@ def persist(
             _write_world_rules(db, prototype)
             _write_themes(db, prototype)
             _write_beat_links(db, prototype, entity_ids, beat_ids, plotline_ids, relation_ids, alias_ids)
-            draft_ids = (
+            manuscript_ids = (
                 _write_faithful_t3(db, prototype, source, entity_ids, beat_ids)
                 if story and source is not None
                 else ()
@@ -88,7 +88,7 @@ def persist(
             os.link(tmp, target_path)
         fsync_dir(target_path.parent)
         counts = _counts(target_path)
-        return Persisted(draft_ids=draft_ids, counts=counts)
+        return Persisted(manuscript_ids=manuscript_ids, counts=counts)
     except PersistenceError:
         raise
     except (sqlite3.Error, OSError) as exc:
@@ -529,36 +529,36 @@ def _write_faithful_t3(
     beat_ids: dict[str, int],
 ) -> tuple[int, ...]:
     """按 R6.1/R6.2 的结果写 T3；word_count 由 T3_2 触发器逐级汇总。"""
-    if not prototype.drafts:
+    if not prototype.manuscripts:
         raise PersistenceError("build_story 缺少 T3_5 稿信息")
     if not prototype.episodes:
         raise PersistenceError("build_story 缺少 T3_1 章节信息")
 
-    draft_ids: dict[int, int] = {}
+    manuscript_ids: dict[int, int] = {}
     episode_ids: dict[int, int] = {}
-    draft_order: list[int] = []
-    for draft in sorted(prototype.drafts, key=lambda item: item.volume_index):
-        form = draft.form
+    manuscript_order: list[int] = []
+    for manuscript in sorted(prototype.manuscripts, key=lambda item: item.volume_index):
+        form = manuscript.form
         if form not in {"novel", "short_story", "script", "treatment", "synopsis", "outline"}:
             form = "novel"
-        draft_id = _insert(
+        manuscript_id = _insert(
             db,
-            """INSERT INTO T3_5_draft (title, logline, premise, theme_line, form, word_count)
+            """INSERT INTO T3_5_manuscript (title, logline, premise, theme_line, form, word_count)
                VALUES (?, ?, ?, ?, ?, 0)""",
-            (draft.title or source.title, draft.logline, draft.premise, draft.theme_line, form),
+            (manuscript.title or source.title, manuscript.logline, manuscript.premise, manuscript.theme_line, form),
         )
-        draft_ids[draft.volume_index] = draft_id
-        draft_order.append(draft_id)
+        manuscript_ids[manuscript.volume_index] = manuscript_id
+        manuscript_order.append(manuscript_id)
 
     for episode in sorted(prototype.episodes, key=lambda item: (item.volume_index, item.chapter_index)):
-        draft_id = draft_ids.get(episode.volume_index)
-        if draft_id is None:
+        manuscript_id = manuscript_ids.get(episode.volume_index)
+        if manuscript_id is None:
             continue
         episode_id = _insert(
             db,
             """
             INSERT INTO T3_1_episode
-              (no, title, logline, hook, cliffhanger, word_count, draft_id)
+              (no, title, logline, hook, cliffhanger, word_count, manuscript_id)
             VALUES (?, ?, ?, ?, ?, 0, ?)
             """,
             (
@@ -567,18 +567,34 @@ def _write_faithful_t3(
                 episode.logline,
                 episode.hook,
                 episode.cliffhanger,
-                draft_id,
+                manuscript_id,
             ),
         )
         episode_ids[episode.chapter_index] = episode_id
 
-    for scene in sorted(prototype.scenes, key=lambda item: (item.chapter_index, item.ordinal)):
+    # Preserve all chapter text, including whitespace between adjacent beat spans.
+    starts = {beat.key: beat.source_start for beat in prototype.beats}
+    chapters = {chapter.index: chapter for chapter in source.chapters}
+    scenes = sorted((s for s in prototype.scenes if s.beat_key in beat_ids),
+                    key=lambda item: (item.chapter_index, item.ordinal))
+    offsets = {}
+    for index, scene in enumerate(scenes):
         episode_id = episode_ids.get(scene.chapter_index)
         if episode_id is None:
             continue
         beat_id = beat_ids.get(scene.beat_key)
         if beat_id is None:
             continue
+        chapter = chapters.get(scene.chapter_index)
+        body = ""
+        if chapter:
+            start = offsets.get(scene.chapter_index, 0)
+            end = len(chapter.text)
+            if index + 1 < len(scenes) and scenes[index + 1].chapter_index == scene.chapter_index:
+                boundary = starts[scenes[index + 1].beat_key] - chapter.start
+                end = min(end, max(start, boundary))
+            body = chapter.text[start:end]
+            offsets[scene.chapter_index] = end
         location_id = entity_ids.get(scene.location_key or "")
         pov_id = entity_ids.get(scene.pov_key or "")
         scene_id = _insert(
@@ -586,8 +602,8 @@ def _write_faithful_t3(
             """
             INSERT INTO T3_2_scene
               (episode_id, ordinal, slugline, int_ext, location_entity_id,
-               time_of_day, story_time_text, summary, word_count, pov_entity_id, bgm)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               time_of_day, story_time_text, summary, word_count, pov_entity_id, bgm, body_md)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 episode_id,
@@ -601,6 +617,7 @@ def _write_faithful_t3(
                 max(0, int(scene.word_count)),
                 pov_id,
                 scene.bgm,
+                body,
             ),
         )
         db.execute(
@@ -608,7 +625,7 @@ def _write_faithful_t3(
             (scene_id, beat_id),
         )
 
-    return tuple(draft_order)
+    return tuple(manuscript_order)
 
 
 def _counts(path: Path) -> Counts:
@@ -628,7 +645,7 @@ def _counts(path: Path) -> Counts:
             beats=count("T2_1_beat"),
             facts=count("T2_5_fact"),
             foreshadows=count("T2_4_foreshadow"),
-            drafts=count("T3_5_draft"),
+            manuscripts=count("T3_5_manuscript"),
             episodes=count("T3_1_episode"),
             scenes=count("T3_2_scene"),
         )

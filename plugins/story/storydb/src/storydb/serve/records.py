@@ -48,7 +48,7 @@ RELATED: dict[str, tuple[str, ...]] = {
     "foreshadow": ("T2_8_foreshadow_beat",),
     "scene": ("T3_3_scene_beat", "T3_4_shot"),
     "episode": ("T3_2_scene",),
-    "draft": ("T3_1_episode",),
+    "manuscript": ("T3_1_episode",),
     "knowledge": (),
     "timeline": ("T2_1_beat",),
     "plotline": ("T2_11_beat_plotline",),
@@ -59,7 +59,7 @@ RELATED: dict[str, tuple[str, ...]] = {
 
 PARENT_FK: dict[str, dict[str, str]] = {
     "scene": {"episode": "episode_id"},
-    "episode": {"draft": "draft_id"},
+    "episode": {"manuscript": "manuscript_id"},
     "shot": {"scene": "scene_id"},
     "beat": {"timeline": "timeline_id"},
 }
@@ -259,8 +259,8 @@ def _fill_related_fk(db, node_kind: str, node_row: dict[str, Any], table: str, r
             continue
         if fk["table"] == node_table:
             row[name] = node_row["id"]
-        elif fk["table"] == "T3_5_draft" and node_row.get("draft_id") is not None:
-            row[name] = node_row["draft_id"]
+        elif fk["table"] == "T3_5_manuscript" and node_row.get("manuscript_id") is not None:
+            row[name] = node_row["manuscript_id"]
 
 
 def _related_anchor(meta, node_table, row, node_id):
@@ -352,7 +352,7 @@ def _apply_related(db, node_kind: str, node_row: dict[str, Any], related: Iterab
 
 ORDER_FIELDS = {
     "beat": ("ordinal", None),
-    "episode": ("no", "draft_id"),
+    "episode": ("no", "manuscript_id"),
     "scene": ("ordinal", "episode_id"),
     "shot": ("ordinal", "scene_id"),
 }

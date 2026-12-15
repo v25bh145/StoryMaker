@@ -8,7 +8,7 @@ from typing import Any, Iterator
 
 from storydb.errors import SchemaError
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 

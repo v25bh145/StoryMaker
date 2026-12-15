@@ -67,7 +67,7 @@ function OpeningGraph({ graph, opening, schema, disabled, update }: {
   const [expanded, setExpanded] = useState(false)
   const nodes = [
     { id: 'timeline:1', type: 'timeline', label: t('主线', 'Main timeline') },
-    { id: 'draft:1', type: 'draft', label: opening.title },
+    { id: 'manuscript:1', type: 'manuscript', label: opening.title },
     { id: 'episode:1', type: 'episode', label: graph.scene || opening.title },
     { id: 'scene:1', type: 'scene', label: graph.scene || t('首场', 'First scene') },
   ]

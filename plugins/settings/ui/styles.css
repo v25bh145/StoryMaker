@@ -17,3 +17,8 @@ input { accent-color: light-dark(#2563c5, #8bb5ff); }
 .language { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .language select { font: inherit; padding: 5px 8px; border-radius: 6px; }
 html[data-settings-panel] { overflow: hidden; }
+.shortcuts > div { display:flex; gap:8px; align-items:center; margin:10px 0 }
+.shortcuts > div label { flex:1 }
+.shortcuts small { display:block; opacity:.68 }
+.shortcuts input,.shortcuts button { font:inherit; padding:5px; max-width:155px }
+.shortcuts > p[role=alert] { color:#bc4939 }

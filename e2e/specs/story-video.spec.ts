@@ -134,7 +134,7 @@ test.describe('story 视频链路', () => {
       await graph.getByRole('button', { name: '创作助手', exact: true }).click()
       await graph.getByRole('textbox', { name: '创作提示' }).fill('#追加一集')
       await graph.getByRole('button', { name: '追加一集 任务', exact: true }).click()
-      await graph.getByLabel('草稿').selectOption('1')
+      await graph.getByLabel('稿件').selectOption('1')
       await graph.getByRole('button', { name: '提交任务', exact: true }).click()
       await expect(graph.getByText('任务已完成')).toBeVisible()
       const { jobs } = await sm.request<{ jobs: Array<{ id: string; kind: string }> }>('plugin:story', 'story.jobs.list')
