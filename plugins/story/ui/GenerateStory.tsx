@@ -1,3 +1,4 @@
+import { StoryReply } from './ResultMarkdown'
 import { useStoryLocale } from './locale'
 import { useEffect, useRef, useState } from 'react'
 import { call, messageOf, sdk } from './api'
@@ -153,7 +154,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, drafts, onLocate }:
       {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消生成', 'Cancel Generation')}</button>}
     </div>
     <TaskProgress id={jobId} job={job} />
-    {job?.state === 'succeeded' && job.result?.reply && <article className="generate-reply" aria-label={t('助手回答', 'Assistant reply')}>{job.result.reply}</article>}
+    {job?.state === 'succeeded' && job.result?.reply && <StoryReply text={job.result.reply} label={t('助手回答', 'Assistant reply')} />}
     <JobOutputs paths={job?.outputs} />
     {job?.state === 'succeeded' && job.kind === 'continuity' && job.result?.issues && job.result.findings &&
       <Continuity result={{ issues: job.result.issues, findings: job.result.findings, warnings: job.result.warnings }}

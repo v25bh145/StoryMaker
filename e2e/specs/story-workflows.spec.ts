@@ -125,6 +125,8 @@ test('从拍列表生成，拖入文本技能，确认写入，再从列表删�
     expect(fs.readFileSync(secondSkill, 'utf8')).toBe('集中写等待的动作。')
     await frame.getByRole('button', { name: '发送', exact: true }).click()
     await expect(frame.getByRole('heading', { name: '核对 3 项变更' })).toBeVisible({ timeout: 25_000 })
+    await expect(frame.getByRole('region', { name: '节点', exact: true }).getByText('新增拍', { exact: true })).toBeVisible()
+    await expect(frame.getByRole('region', { name: '关联', exact: true }).getByText('新增出场与参与', { exact: true })).toBeVisible()
     const submitted = JSON.parse(modelInput)
     expect(submitted['显式引用']).toEqual([{ type: 'timeline', id: 1, label: '任务中的主线' }])
     expect(submitted['本次故事记忆'].entries).toContainEqual(expect.objectContaining({
@@ -432,22 +434,37 @@ with sqlite3.connect(sys.argv[1]) as db:
   }
 })
 
-test('一句话开场可编辑后落库，任务检查提供证据并可预览删除', async () => {
+test('一句话创建支持 16 个开场和完整图谱，落库后可继续校验与改稿', async () => {
   test.skip(!fs.existsSync(python), '缺少 storyDB Python')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-creative-'))
   const db = path.join(userDataDir, '雾港.db')
   const skill = path.join(userDataDir, '开场.md')
   fs.writeFileSync(skill, '用一封信驱动冲突。')
   const calls: Array<Record<string, unknown>> = []
-  const model = await fakeModel((_system, input) => {
+  const titles = Array.from({ length: 16 }, (_, index) => `码头方案 ${index + 1}`)
+  const model = await fakeModel((system, input) => {
     const body = JSON.parse(input)
     calls.push(body)
-    if (body['创作设想']) return {
-      openings: ['雾中的信', '迟来的信'].map((title) => ({
-        title, scene: '码头', summary: `${title}改变了送信人的计划。`,
-        characters: [{ name: '林遥', description: '寻找寄信人的邮差' }],
-        beats: [{ title: '取信', description: '地址被抹去，邮差发现寄信人的线索。' }],
-      })),
+    if (body['方案序号']) {
+      expect(system).toContain('你是故事创作助手')
+      const title = titles[body['方案序号'] - 1]
+      const detailed = title === titles.at(-1)
+      const needsRecovery = title === titles.at(-2)
+      return {
+        title,
+        reply: `**${title}**：林遥撬开错装的箱子。\n\n- 箱里只有一封信。`,
+        beats: [['发现线索', '**清点货物**时发现异常。', [1]]],
+        entities: [['character', '林遥', '码头调度员']],
+        ...(detailed ? { extra: [
+          { table: 'T1_2_entity', values: { kind: 'character', name: '吴双' }, ref: 'witness' },
+          { table: 'T1_7_relation', values: { from_entity_id: '@e1', to_entity_id: '@witness', kind: '同事' }, ref: 'relation' },
+          { table: 'T2_9_relation_beat', values: { relation_id: '@relation', beat_id: '@b1', status: 'start' } },
+          ...Array.from({ length: 81 }, (_, index) => ({ table: 'T1_2_entity', values: { kind: 'item', name: `货物 ${index + 1}` } })),
+        ] } : {}),
+        ...(needsRecovery ? { extra: [
+          { table: 'T3_3_scene_beat', values: { scene_id: 1, beat_id: '@missing' } },
+        ] } : {}),
+      }
     }
     if (body['待检查拍']) return {
       findings: [{ kind: 'timeline_conflict', beatId: 1, evidenceBeatIds: [1], detail: '时间未交代', suggestion: '明确何时取信' }],
@@ -468,7 +485,8 @@ test('一句话开场可编辑后落库，任务检查提供证据并可预览�
     await seedMode.press('Enter')
     await expect(seedMode).toHaveAttribute('aria-pressed', 'true')
     await seed.getByLabel('一句话设想').fill('邮差在码头捡到一封寄给明天的信。')
-    await seed.getByLabel('开场方案数量').selectOption('2')
+    await expect(seed.getByLabel('开场方案数量')).toHaveValue('3')
+    await seed.getByLabel('开场方案数量').selectOption('16')
     await seed.getByText('提示技能', { exact: true }).click()
     const picker = seed.getByRole('button', { name: '选择技能文件…' })
     const box = (await picker.boundingBox())!
@@ -477,20 +495,49 @@ test('一句话开场可编辑后落库，任务检查提供证据并可预览�
     await seed.getByRole('button', { name: '生成开场方案' }).click()
     await expect(seed.getByRole('heading', { name: '选择并编辑开场' })).toBeVisible()
     expect(calls[0]?.['用户选用的技能']).toContain('用一封信驱动冲突')
-    expect(calls[0]?.['开场数量']).toBe(2)
+    expect(calls[0]?.['开场数量']).toBe(16)
+    expect(calls).toHaveLength(17)
+    expect(new Set(calls.map((input) => input['方案序号'])).size).toBe(16)
+    expect(calls.filter((input) => input['方案序号'] === 15)).toHaveLength(2)
+    await expect(seed.locator('.opening-preview button[aria-pressed]')).toHaveCount(16)
+    await seed.getByRole('button', { name: '码头方案 15', exact: true }).click()
+    await expect(seed.getByRole('status').filter({ hasText: '部分补充节点或关联未通过校验' })).toBeVisible()
     expect(fs.existsSync(db)).toBe(false)
     await seed.getByLabel('一句话设想').fill('修改设想，保留已有开场')
     await expect(seed.getByRole('heading', { name: '选择并编辑开场' })).toBeVisible()
     await seed.getByRole('button', { name: '空白故事库' }).click()
     await seedMode.click()
     await expect(seed.getByRole('heading', { name: '选择并编辑开场' })).toBeVisible()
-    await seed.getByRole('button', { name: '迟来的信' }).click()
-    await seed.getByLabel('故事标题').fill('改稿后的信')
-    await expect(seed.getByLabel('拍摘要')).toHaveValue('地址被抹去，邮差发现寄信人的线索。')
-    await seed.getByLabel('目标', { exact: true }).fill(' ')
+    await seed.getByRole('button', { name: '码头方案 16', exact: true }).click()
+    await seed.getByLabel('故事标题').fill('改稿后的码头故事')
+    await expect(seed.getByLabel('首场标题')).toHaveCount(0)
+    await expect(seed.getByLabel('首场摘要')).toHaveCount(0)
+    const reply = seed.getByRole('article', { name: '助手回答' })
+    await expect(reply.locator('strong')).toHaveText('码头方案 16')
+    await expect(reply.getByRole('listitem')).toHaveText('箱里只有一封信。')
+    await seed.getByText('查看或编辑 88 项节点和关联').click()
+    const nodes = seed.getByRole('region', { name: '节点', exact: true })
+    const links = seed.getByRole('region', { name: '关联', exact: true })
+    await expect(links.getByRole('heading', { name: '关系事件 1' })).toBeVisible()
+    await expect(links.getByRole('heading', { name: '场景中的拍 1' })).toBeVisible()
+    await nodes.getByText('新增拍', { exact: true }).click()
+    const summary = nodes.getByLabel('修改摘要', { exact: true })
+    await expect(summary).toHaveValue('**清点货物**时发现异常。')
+    const diff = nodes.locator('.summary-diff').filter({ has: seed.getByLabel('修改摘要', { exact: true }) })
+    await diff.getByText('Markdown 预览', { exact: true }).click()
+    await expect(diff.locator('.result-markdown strong')).toHaveText('清点货物')
+    await summary.fill('清点时发现一箱货物被调包。')
     await seed.getByRole('button', { name: '保存位置…' }).click()
     await seed.getByRole('button', { name: '确认开场并创建故事库' }).click()
     await expect(seed.getByText('故事库已创建')).toBeVisible()
+    const rows = async (table: string) => (await sm.request<{ rows: Array<Record<string, unknown>> }>(
+      'plugin:story', 'story.rows', { path: db, table, limit: 100 },
+    )).rows
+    expect(await rows('T1_2_entity')).toHaveLength(83)
+    expect(await rows('T1_7_relation')).toMatchObject([{ from_entity_id: 1, to_entity_id: 2 }])
+    expect(await rows('T2_9_relation_beat')).toMatchObject([{ relation_id: 1, beat_id: 1 }])
+    expect(await rows('T3_3_scene_beat')).toMatchObject([{ scene_id: 1, beat_id: 1 }])
+    expect(await rows('T2_1_beat')).toMatchObject([{ summary: '清点时发现一箱货物被调包。' }])
     const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
     const frame = sm.frame(groupId)
     await frame.getByRole('button', { name: '创作助手', exact: true }).click()
@@ -513,7 +560,7 @@ test('一句话开场可编辑后落库，任务检查提供证据并可预览�
     await frame.getByRole('button', { name: '确认并写入' }).click()
     await expect(frame.getByText('已写入 1 项变更')).toBeVisible()
     const data = await sm.request<{ rows: Array<{ title: string }> }>('plugin:story', 'story.rows', { path: db, table: 'T0_1_meta' })
-    expect(data.rows[0]?.title).toBe('改稿后的信')
+    expect(data.rows[0]?.title).toBe('改稿后的码头故事')
   } finally {
     await sm.dispose()
     model.close()
@@ -535,7 +582,7 @@ with open_db(sys.argv[1]) as db, db.transaction():
   let modelInput = ''
   const model = await fakeModel((_system, input) => {
     modelInput = input
-    return { reply: '迷雾呼应少年失去方向的处境。' }
+    return { reply: '**迷雾**呼应少年失去方向的处境。' }
   })
   const sm = await StoryMakerApp.launch({ userDataDir, env })
   try {
@@ -615,7 +662,9 @@ with open_db(sys.argv[1]) as db, db.transaction():
     await graphFrame.getByRole('group', { name: '引用故事节点或批注' }).getByRole('button', { name: '迷雾对应少年的困惑 批注' }).click()
     await graphFrame.getByLabel('输出方式').selectOption('reply')
     await graphFrame.getByRole('button', { name: '发送问题' }).click()
-    await expect(graphFrame.getByLabel('助手回答')).toHaveText('迷雾呼应少年失去方向的处境。')
+    const reply = graphFrame.getByLabel('助手回答')
+    await expect(reply).toHaveText('迷雾呼应少年失去方向的处境。')
+    await expect(reply.locator('strong')).toHaveText('迷雾')
     const request = JSON.parse(modelInput)
     expect(request['用户要求']).toBe('如何用环境呼应失忆？')
     expect(request['引用的作者批注']).toEqual([

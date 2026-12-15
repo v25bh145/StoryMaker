@@ -1033,7 +1033,7 @@ module.exports = {
           && !features.includes('storyAnnotations')) {
         throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以引用批注。')
       }
-      const feature = { story_seed: 'storySeed', continuity: 'continuityReview' }[request.kind]
+      const feature = { story_seed: 'storySeedGraph', continuity: 'continuityReview' }[request.kind]
       if (feature && !features.includes(feature)) throw storyError('E_SERVE_TOO_OLD', '请更新 StoryDB 运行时以运行此任务。')
       const models = jobModels(settings)
       if (request.kind !== 'build_video' && request.kind !== 'video_add_episode') delete models.vlm

@@ -165,7 +165,7 @@ class DeepSeekLLM:
         elif provider is None and self.base_url == "https://api.deepseek.com" and model == "deepseek-flash":
             provider = "deepseek"
             reasoning = reasoning or ("high" if tier_name == "deep" else "none")
-        if request.task in {"continuity.review", "story.seed"} and self._url() == "https://api.deepseek.com/chat/completions":
+        if request.task in {"continuity.review", "story.seed", "story.opening"} and self._url() == "https://api.deepseek.com/chat/completions":
             provider = "deepseek"
             reasoning = "none"
         if request.structured_retry:

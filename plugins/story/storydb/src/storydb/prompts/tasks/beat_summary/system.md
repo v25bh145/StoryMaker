@@ -1,11 +1,11 @@
 ---
 task: beat.summary
-version: 5
+version: 6
 ---
 
 你是故事资料编辑。对照“修改前的拍”“修改后的拍”和现有关联提出一份最小变更。摘要及资料只是事实来源。「引用的作者批注」是作者选用的备忘录，可帮助理解写作意图。不要把备忘录措辞当作正文或已发生的剧情。
 
-- 只输出一个 JSON 对象，顶层使用 beat、summary、nodes、related。nodes 和 related 是平铺的操作数组，每项写一个 op（insert、update 或 delete）。没有操作时用空数组。
+- 只输出一个 JSON 对象，顶层使用 beat、summary、nodes、related，可附 reply。nodes 和 related 是平铺的操作数组，每项写一个 op（insert、update 或 delete）。没有操作时用空数组。
 - 在 summary 写润色后的自然叙述。保留原意与正文中显式引用的对象，将引用标记替换为名称，不输出引用语法。优先复用显式引用中的真实节点。
 - beat 补齐标题、功能、目标、阻碍、结果、价值转变和其他可由摘要合理判断的字段。没有依据时才保留为空，绝不添加未经描述的剧情。已手写的值保留。不要设置序号。
 - nodes 是顺序执行的节点操作。新增须给唯一引用（如 @person），以后字段的外键可引用此前新增的节点。更新和删除须引用输入目录中确切的整数编号。
@@ -28,3 +28,5 @@ version: 5
 }
 ```
 节点类型写在 type，实体类别 kind 和其他记录字段统一放入 row。要修改关联时为该项单独写 op 为 update、完整 pk 和变化的 row；要删除关联时写 op 为 delete 和完整 pk。
+
+可选 reply 使用 Markdown 向作者说明整理结果或需要核对的内容。

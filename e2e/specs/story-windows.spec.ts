@@ -1152,6 +1152,7 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
   const result = {
     beat: { title: '送来的信' },
     summary: '[[entity:1|叶小舟]]拆开了信。',
+    reply: '**整理完成**，请核对出场人物。',
     nodes: [{ op: 'create', ref: '@person', entity: { name, kind: 'character' } }],
     related: [{ table: 'T2_2_beat_entity', create: [{ entity_id: '@person' }], update: [], delete: [] }],
   }
@@ -1244,6 +1245,9 @@ test('摘要分析显示阶段、兼容模型的包装格式，并在确认后�
     await expect(analysis.getByRole('status')).toContainText('分析摘要')
     const apply = analysis.getByRole('button', { name: '应用变更…' })
     await expect(apply).toBeVisible()
+    await expect(analysis.getByRole('article', { name: '助手回答' }).locator('strong')).toHaveText('整理完成')
+    await expect(analysis.getByRole('region', { name: '节点', exact: true }).getByText('新增实体')).toBeVisible()
+    await expect(analysis.getByRole('region', { name: '关联', exact: true }).getByText('新增出场与参与')).toBeVisible()
     expect(JSON.parse(modelInput)['本次故事记忆'].entries).toContainEqual(expect.objectContaining({
       type: 'beat', label: '仅本次分析使用的拍名',
     }))

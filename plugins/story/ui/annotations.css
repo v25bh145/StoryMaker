@@ -16,7 +16,7 @@
 .annotation-field.wide { grid-column: 1 / -1; }
 .track-annotations { padding: 8px 12px; }
 .track-annotations section { margin-bottom: 8px; }
-.generate-reply { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--task-line); border-radius: 6px; }
+.generate-reply { padding: 12px; border: 1px solid var(--task-line, var(--line)); border-radius: 6px; }
 .annotation-field-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow: auto; font-size: 12px; margin-top: 4px; padding: 4px 0; }
 
 .annotation-toggle { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
@@ -77,3 +77,12 @@
 .graph-annotation-content mark { background:light-dark(#f9e8bd, #684d2d); color:inherit; }
 .graph-annotation-content p { margin:4px 0 0; line-height:1.4; }
 .graph-stage { overflow:hidden; }
+
+.result-markdown { white-space: normal; overflow-wrap: anywhere; }
+.result-markdown > :first-child { margin-top: 0; }
+.result-markdown > :last-child { margin-bottom: 0; }
+.result-markdown p { white-space: pre-line; }
+.result-markdown pre { overflow-x: auto; }
+.result-markdown blockquote { margin-inline: 0; padding-inline-start: 10px; border-inline-start: 3px solid var(--task-line, var(--line)); }
+.result-markdown table { border-collapse: collapse; }
+.result-markdown :is(th, td) { border: 1px solid var(--task-line, var(--line)); padding: 3px 6px; }

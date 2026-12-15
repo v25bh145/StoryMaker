@@ -410,7 +410,8 @@ def analyze(job: dict, *, llm=None) -> dict:
         )
         plan = {**plan, "related": resolved_related}
         observe.emit_phase("生成变更预览", done=3, total=3)
-    return {"revision": revision, "path": str(path), "changes": changes, "plan": plan, "summary": summary, "memory": context["本次故事记忆"]}
+    return {"revision": revision, "path": str(path), "changes": changes, "plan": plan, "summary": summary,
+            "memory": context["本次故事记忆"], **({"reply": plan["reply"]} if "reply" in plan else {})}
 
 
 def _checked_edits(result, edits):

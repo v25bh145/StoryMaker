@@ -34,7 +34,7 @@ When you create a library, choose 从一句话创建 (Start from a sentence) and
 
 > At the Mid-Autumn dinner, the mother-in-law demands that her newlywed daughter-in-law hand over the household accounts.
 
-Pick a writing skill, for example, short drama. StoryMaker returns three openings that go in different directions. Open one and you'll find a title, a synopsis, characters, and the first few beats. Change what doesn't work, then keep that version.
+Pick a writing skill, such as short drama, then choose how many openings to generate. The default is three, and you can request up to sixteen. Each opening includes an editable story title, a Markdown reply, and graph changes grouped by record and link type. Review one opening before saving it to a library.
 
 Skills are optional `.md` or `.txt` prompt files. You can select up to eight at once. You can generate without one. If you switch creation modes, you can return to the openings and continue editing.
 

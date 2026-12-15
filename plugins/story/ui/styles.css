@@ -717,6 +717,8 @@ button.ghost {
 .preview-selection { display: flex; gap: 7px; align-items: center; margin: 4px 0 8px; }
 .opening-preview { display: grid; gap: 12px; }
 .opening-preview h2 { margin: 4px 0 0; font-size: 17px; }
+.opening-preview .project-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.opening-preview .project-modes button { overflow-wrap: anywhere; }
 .opening-preview fieldset { display: grid; gap: 7px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; }
 .opening-preview > button, .opening-preview fieldset button { justify-self: start; }
 

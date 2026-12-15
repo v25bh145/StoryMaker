@@ -30,6 +30,7 @@ def health_payload() -> dict[str, Any]:
             "storyMemory",
             "storyMemoryEdits",
             "storySeed",
+            "storySeedGraph",
             "continuityReview",
             "jobModelConfig",
             "jobLogs",

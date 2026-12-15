@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { call, messageOf, sdk } from './api'
 import { JobOutputs } from './JobOutputs'
-import { OpeningPreview, type Opening } from './OpeningPreview'
+import { OpeningPreview, type Opening, type OpeningDraft, type OpeningSchema } from './OpeningPreview'
 import { SkillPicker } from './Skills'
 import { isStoryJobActive, useStoryJob, type StoryJob } from './useStoryJob'
 import { useStoryLocale } from './locale'
 import { TaskProgress } from './TaskProgress'
 
 type Mode = 'blank' | 'seed' | 'text' | 'video' | 'template'
-type SeedEdit = { index: number; opening: Opening }
+const MAX_OPENINGS = 16
+type SeedEdit = { index: number; opening: OpeningDraft }
 type SeedSession = { output: string; jobId: string; created: string; edit?: SeedEdit }
 const basename = (path: string) => path.split(/[\\/]/).pop() || path
 const stem = (path: string) => basename(path).replace(/\.[^.]+$/, '')
@@ -49,7 +50,7 @@ export function NewProject() {
         setTitle(saved.title ?? '')
         setKind(saved.kind ?? 'novel')
         setPrompt(saved.prompt ?? '')
-        if (saved.openingCount && saved.openingCount >= 1 && saved.openingCount <= 6) setOpeningCount(saved.openingCount)
+        if (saved.openingCount && Number.isInteger(saved.openingCount) && saved.openingCount >= 1 && saved.openingCount <= MAX_OPENINGS) setOpeningCount(saved.openingCount)
         setSkills(saved.skills ?? [])
         setOutput(saved.output ?? '')
         setJobId(saved.jobId ?? '')
@@ -71,8 +72,9 @@ export function NewProject() {
     if (restored) sdk.saveState({ mode, source, title, kind, prompt, openingCount, skills, output, jobId, requestId, created, seedEdit, seedSession })
   }, [restored, mode, source, title, kind, prompt, openingCount, skills, output, jobId, requestId, created, seedEdit, seedSession])
   const { job, error: pollError, retry } = useStoryJob<{
-    openings?: Opening[]; db_path?: string; warnings?: { code: string; message: string }[]
+    openings?: Opening[]; schema?: OpeningSchema; db_path?: string; warnings?: { code: string; message: string }[]
   }>(jobId)
+  const openings = job?.result?.openings
   const running = Boolean(jobId && isStoryJobActive(job))
   const disabled = !restored || submitting || running
   const pickSource = async () => {
@@ -111,7 +113,7 @@ export function NewProject() {
     } catch (cause) { setError(messageOf(cause)) }
     finally { setSubmitting(false); setRequestId('') }
   }
-  const confirmOpening = async (index: number, opening: Opening) => {
+  const confirmOpening = async (index: number, opening: OpeningDraft) => {
     if (submitting || created || !output) return
     setSubmitting(true)
     setError('')
@@ -147,11 +149,11 @@ export function NewProject() {
         {(mode === 'blank' || mode === 'text' || mode === 'seed') && <label className="field"><span>{t('体裁', 'Genre')}</span><select disabled={disabled} value={kind} onChange={(event) => setKind(event.target.value)}>{kinds.map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>}
         {(mode === 'blank' || mode === 'video') && <label className="field"><span>{mode === 'blank' ? t('故事标题', 'Story title') : t('草稿标题（可选）', 'Draft title (optional)')}</span><input disabled={disabled} value={title} onChange={(event) => setTitle(event.target.value)} /></label>}
         {(mode === 'template' || mode === 'seed') && <>
-          <label className="field"><span>{mode === 'seed' ? t('一句话设想', 'Premise in one sentence') : t('创作要求', 'Writing instructions')}</span><textarea rows={4} maxLength={12000} disabled={disabled} placeholder={mode === 'seed' ? t('例如：收废品的少年捡到一封明天才会寄出的信。', 'For example, a boy finds a letter that will only be mailed tomorrow.') : undefined} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
+          <label className="field"><span>{mode === 'seed' ? t('一句话设想', 'Premise in one sentence') : t('创作要求', 'Writing instructions')}</span><textarea rows={4} maxLength={12000} disabled={disabled} placeholder={mode === 'seed' ? t('写下角色遇到的麻烦，或故事开始时发生的变化。', 'Describe the trouble a character faces or what changes at the start of the story.') : undefined} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
         </>}
         {mode === 'seed' && <label className="field"><span>{t('开场方案数量', 'Number of openings')}</span>
           <select value={openingCount} disabled={disabled} onChange={(event) => setOpeningCount(Number(event.target.value))}>
-            {[1, 2, 3, 4, 5, 6].map((count) => <option key={count} value={count}>{count}</option>)}
+            {Array.from({ length: MAX_OPENINGS }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
           </select>
         </label>}
         {mode !== 'blank' && <SkillPicker value={skills} onChange={setSkills} disabled={disabled} />}
@@ -164,7 +166,7 @@ export function NewProject() {
             void sdk.request('main', 'settings.open', { section: 'story-settings' }).catch((cause) => setError(messageOf(cause)))
           }}>{t('打开模型设置', 'Open Model Settings')}</button>}
         </div>
-        {mode === 'seed' && !created && job?.state === 'succeeded' && job.result?.openings && <OpeningPreview key={jobId} openings={job.result.openings} disabled={submitting} canConfirm={Boolean(output)} initialEdit={seedEdit}
+        {mode === 'seed' && !created && job?.state === 'succeeded' && openings && openings.length > 0 && <OpeningPreview key={jobId} openings={openings} schema={job.result?.schema} disabled={submitting} canConfirm={Boolean(output)} initialEdit={seedEdit}
               onEdit={setSeedEdit} onConfirm={(index, opening) => void confirmOpening(index, opening)} />}
         {visionWarning && <p className="banner">{visionWarning.message}</p>}
         <JobOutputs paths={job?.outputs} />

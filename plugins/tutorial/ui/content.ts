@@ -36,7 +36,7 @@ export const quickStart: Lesson[] = [
         {
           id: 'blank', label: ['从零开始', 'Nothing yet'],
           steps: [
-            ['在「新建故事库」中选「空白故事库」，填写故事标题和体裁。练习时可以用《午夜来信》。', 'In New Story Library, choose Blank Library and enter a title and genre. For practice, try The Midnight Letter.'],
+            ['在「新建故事库」中选「空白故事库」，填写故事标题和体裁。', 'In New Story Library, choose Blank Library and enter a title and genre.'],
             ['点「保存位置…」选一个新文件，再点「创建故事库」。', 'Choose a new file under Save Location, then select Create Story Library.'],
             ['看到「故事库已创建」后，点「打开故事库」。', 'When creation is complete, select Open Story Library.'],
           ],
@@ -46,8 +46,8 @@ export const quickStart: Lesson[] = [
           id: 'premise', label: ['一句话设想', 'A premise'],
           steps: [
             ['先保存文本模型配置。在「新建故事库」中选「从一句话创建」。', 'Save your text model settings first. In New Story Library, choose Start from a Premise.'],
-            ['写一句带冲突的设想，例如「邮差收到一封来自明天的信，寄件人是他自己」。选择体裁和开场方案数量，再点「生成开场方案」。', 'Enter a premise with a conflict. Try “A postman gets a letter from tomorrow, addressed to him in his own handwriting.” Choose a genre and number of openings, then select Generate Openings.'],
-            ['选一个方案，核对标题、人物和开场情节。选择保存位置，再点「确认开场并创建故事库」。', 'Pick an opening and review the title, characters, and opening beats. Choose where to save the library, then confirm the opening and create it.'],
+            ['写一句带冲突的设想。选择体裁和开场方案数量（默认 3 个，最多 16 个），再点「生成开场方案」。', 'Enter a premise with a conflict. Choose a genre and the number of openings (3 by default, up to 16), then select Generate Openings.'],
+            ['选一个方案，核对故事标题、开场正文以及生成的节点和关联。选择保存位置，再点「确认开场并创建故事库」。', 'Pick an opening and review the title, opening text, and generated records and links. Choose where to save the library, then confirm the opening and create it.'],
           ],
           outcome: ['开场方案可先编辑，确认后才会写入故事库。', 'You can edit the opening before confirming and saving it to the library.'],
         },
@@ -101,8 +101,8 @@ export const quickStart: Lesson[] = [
     },
     tip: {
       title: ['打开的是空白库？', 'Working in a blank library?'],
-      text: ['从左侧「拍」点「新增拍」。可以先写下「邮差认出信封上的笔迹」，保存后回到全图查看这条记录。',
-        'Go to Beats and add a beat. Try writing “The postman recognizes the handwriting on the envelope.” Save it, then return to the graph to find the new record.'],
+      text: ['从左侧「拍」点「新增拍」。写下一次改变局面的行动，保存后回到全图查看这条记录。',
+        'Go to Beats and add a beat. Describe an action that changes the situation, then save it and find the new record in the graph.'],
     },
   },
   {
@@ -130,7 +130,7 @@ export const quickStart: Lesson[] = [
           id: 'revise', label: ['预览改稿', 'Preview a revision'],
           steps: [
             ['在「输出方式」选「自动」，输入 / 引用要改的拍。', 'Set Response mode to Automatic and type / to reference the beat you want to revise.'],
-            ['写下具体改法，例如「让邮差到最后才认出笔迹，保留收到信的事实」，再点「发送」。', 'Describe the change, for example “Have the postman recognize the handwriting only at the end. Keep the fact that he received the letter.” Select Send.'],
+            ['写下要改的行动，并说明哪些事实要保留，再点「发送」。', 'Describe the action you want to change and which facts to keep, then select Send.'],
             ['如果生成了变更预览，核对原文、建议和连续性提示，勾选想保留的改动，再点「确认并写入」。', 'If you receive a change preview, compare the original and proposed edits, check continuity notices, select the changes you want, and choose Confirm and Save.'],
           ],
           outcome: ['确认时只会应用你选中的变更。', 'Confirmation applies the changes you selected.'],
@@ -201,7 +201,7 @@ export const reference: Lesson[] = [
     instructions: {
       title: ['先编排，再生成正文', 'Arrange the story, then write the manuscript'],
       steps: [
-        ['在「创作助手」输入 #，选「编排」。选择体裁并填写意图，例如「前三场逐步揭开信件来源」，再提交任务。', 'In Writing Assistant, type # and choose Arrange. Choose a format and describe your goal, such as “Reveal where the letter came from over the first three scenes.” Start the task.'],
+        ['在「创作助手」输入 #，选「编排」。选择体裁并填写意图，例如「前三场逐步揭开主角的动机」，再提交任务。', 'In Writing Assistant, type # and choose Arrange. Choose a format and describe your goal, such as “Reveal the protagonist’s motive over the first three scenes.” Start the task.'],
         ['在左侧「编排」检查生成的草稿，核对章节、场景或镜头顺序。', 'Open Arrangements in the sidebar to review the draft and check the order of chapters, scenes, or shots.'],
         ['回到「创作助手」，输入 # 选「渲染」，选择草稿和输出目录。任务完成后查看输出的 Markdown 文件。', 'Return to Writing Assistant, type # and choose Write Chapters, then select the draft and output folder. Open the Markdown output when the task finishes.'],
       ],

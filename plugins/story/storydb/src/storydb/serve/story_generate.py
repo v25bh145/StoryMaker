@@ -20,6 +20,12 @@ TABLES = sorted(set(NODE_TABLES).union(*records.RELATED.values()) - set(records.
 quote = data._quote
 
 
+def table_spec(meta: dict) -> dict:
+    return {"primaryKey": meta["primaryKey"], "writable": [
+        column for column in meta["columns"] if not column["readonly"]
+    ]}
+
+
 FORESHADOW_EVENTS = "T2_8_foreshadow_beat"
 TERMINAL = ("paid", "subverted")
 
@@ -81,6 +87,7 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
     proposed_endings = {}
     deleted_knowledge_ids = set()
     changes = []
+    metadata = {}
     for index, operation in enumerate(plan["operations"]):
         key = f"operation:{index}"
         if selected is not None and key not in selected:
@@ -88,7 +95,9 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None) -> list[dict]:
         table = operation["table"]
         if table not in TABLES:
             raise read.InvalidError(f"不支持写入表 {table}")
-        meta = data.table_meta(db, table)
+        if table not in metadata:
+            metadata[table] = data.table_meta(db, table)
+        meta = metadata[table]
         if operation["op"] == "delete":
             pk = records._parse_pk(meta, operation["pk"])
             before = data._fetch_row(db, meta, pk)
@@ -346,9 +355,7 @@ def analyze(job: dict, *, llm=None) -> dict:
             tables = {}
             for table in (TABLES if mode != "reply" else ()):
                 meta = data.table_meta(db, table)
-                tables[table] = {"primaryKey": meta["primaryKey"], "writable": [
-                    column for column in meta["columns"] if not column["readonly"]
-                ]}
+                tables[table] = table_spec(meta)
                 projection = ", ".join(
                     f"substr({quote(column['name'])}, 1, 600) AS {quote(column['name'])}"
                     if column["type"] == "TEXT" else quote(column["name"]) for column in meta["columns"]

@@ -2,6 +2,7 @@ import { useStoryLocale } from '../locale'
 import { useState } from 'react'
 import { call, messageOf, sdk } from '../api'
 import { ChangePreview, type Change } from './ChangePreview'
+import { StoryReply } from '../ResultMarkdown'
 import { StoryMemory, type MemoryOptions, type MemoryResult } from '../StoryMemory'
 import { SkillPicker } from '../Skills'
 import { isStoryJobActive, useStoryJob } from '../useStoryJob'
@@ -10,7 +11,7 @@ import type { Fields, TableMeta } from './Related'
 import type { GraphNode } from '../graph/model'
 import type { SummaryReference } from './SummaryInput'
 
-interface SummaryResult { changes: Change[]; memory?: MemoryResult }
+interface SummaryResult { changes: Change[]; memory?: MemoryResult; reply?: string }
 
 export function BeatSummary({ dbPath, id, summary, fields, beforeFields, labels, nodes, references: selectedReferences, tables, nodeTypes, position, atEnd, track, sceneLink, hasContext, disabled, draftRelations, onApplied }: {
   dbPath: string
@@ -105,6 +106,7 @@ export function BeatSummary({ dbPath, id, summary, fields, beforeFields, labels,
     </div>}
     {job?.state === 'failed' && <div role="alert" className="summary-failed"><strong>{t('分析失败', 'Analysis failed')}</strong><p>{job.error?.message || t('请重新分析。', 'Run the analysis again.')}</p></div>}
     {job?.state === 'succeeded' && !changes.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
+    {job?.state === 'succeeded' && job.result?.reply && <StoryReply text={job.result.reply} label={t('助手回答', 'Assistant reply')} />}
     {changes.length > 0 && <>
       <header className="summary-actions"><strong>待确认变更 · {changes.length} 项</strong>
         <button className="primary" disabled={busy || disabled || stale} onClick={() => void apply()}>{t('应用变更…', 'Apply Changes…')}</button></header>

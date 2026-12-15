@@ -69,6 +69,8 @@ const phases: Record<string, string> = {
   校验完成: 'Continuity check complete',
   '校验结束，部分 AI 结果不可用': 'Check complete. Some AI results were unavailable.',
   构思开场方案: 'Drafting openings',
+  生成开场故事图谱: 'Building opening story graphs',
+  生成开场和故事图谱: 'Generating openings and story graphs',
   构思三个开场: 'Drafting three openings',
   读取故事库: 'Reading the story library',
   生成故事内容: 'Generating story content',
