@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -208,6 +209,9 @@ def _check_seam(
     if not rewritten:
         info["status"] = "duplicate_no_rewrite"
         return info
+    if first.shots and _shot_label_error(episode, {**text_by_id, first.id: rewritten}):
+        info["status"] = "duplicate_no_rewrite"
+        return info
     text_by_id[first.id] = rewritten
     info["status"] = "rewritten"
     return info
@@ -391,73 +395,83 @@ def _render_manuscript(
     error: str | None = None
 
     done, total = progress
-    for index, episode in enumerate(selected, start=done):
-        observe.emit_phase("撰写章节正文", done=index, total=total, note=f"{manuscript.title} · 第 {episode.no} 章")
-        try:
-            payload = build_episode_payload(
-                db,
-                manuscript,
-                episode,
-                user_prompt=prompt,
-                story_bible=story_bible,
-                story_so_far=_prior_story_so_far(manuscript, episode, summary_by_no),
-                previous_tail=_previous_tail(manuscript_dir, episode),
-                target_words=options.target_words_per_episode,
-            )
-            data = _ask_episode(
-                runner,
-                payload,
-                episode,
-                max_repair_attempts=options.max_repair_attempts,
-            )
-            text_by_id = {
-                int(item["scene_id"]): str(item["text"]).strip()
-                for item in data["scenes"]
-            }
-            if options.seam_check and payload["previous_tail"]:
-                seam = _check_seam(runner, episode, text_by_id, payload["previous_tail"])
-                if seam is not None:
-                    seam_checks[episode.no] = seam
-            scene_texts = [text_by_id[scene.id] for scene in episode.scenes]
-            scene_words = sum(count_units(text) for text in scene_texts)
-            body = options.scene_separator.join(scene_texts)
-            if options.include_heading:
-                body = f"# 第{episode.no}集 {episode.title}\n\n{body}"
-            body = body.rstrip() + "\n"
-            if options.include_storyboard:
-                table = _storyboard_table(episode)
-                if table:
-                    body = body.rstrip() + "\n\n---\n\n" + table + "\n"
-            path = manuscript_dir / f"ep-{episode.no:02d}.md"
-            atomic_write_text(path, body)
-            _update_words(db, episode, text_by_id)
-            summary = _summary(data)
-            summary_by_no[episode.no] = summary
-            manifest_episodes[episode.no] = {
-                "no": episode.no,
-                "title": episode.title,
-                "file": path.name,
-                "words": scene_words,
-                "scenes": len(episode.scenes),
-                "summary": summary,
-            }
-            rendered.append(
-                RenderedEpisode(
-                    no=episode.no,
-                    title=episode.title,
-                    path=path,
-                    words=scene_words,
-                    scene_count=len(episode.scenes),
+    # Prepare SQL context on the owning thread. Only the model calls run in
+    # parallel. Publish in order and check each seam against the actual file.
+    width = max(1, min(options.max_workers, len(selected)))
+    with ThreadPoolExecutor(max_workers=width) as pool:
+        pending = {}
+        for offset, episode in enumerate(selected):
+            observe.emit_phase("撰写章节正文", done=done + offset, total=total,
+                               note=f"{manuscript.title} · 第 {episode.no} 章")
+            try:
+                if not pending:
+                    for upcoming in selected[offset:offset + width]:
+                        prior = pending.get(upcoming.no - 1)
+                        previous_tail = "" if prior else _previous_tail(manuscript_dir, upcoming)
+                        payload = build_episode_payload(
+                            db, manuscript, upcoming, user_prompt=prompt, story_bible=story_bible,
+                            story_so_far=_prior_story_so_far(manuscript, upcoming, summary_by_no),
+                            previous_tail=previous_tail, target_words=options.target_words_per_episode,
+                        )
+                        if prior:
+                            preceding = prior[0]
+                            payload["上章收尾计划"] = {
+                                "悬念": preceding.cliffhanger,
+                                "末场": [scene.summary for scene in preceding.scenes[-2:]],
+                            }
+                        pending[upcoming.no] = (upcoming, pool.submit(
+                            _ask_episode, runner, payload, upcoming, max_repair_attempts=options.max_repair_attempts,
+                        ))
+                data = pending.pop(episode.no)[1].result()
+                text_by_id = {
+                    int(item["scene_id"]): str(item["text"]).strip()
+                    for item in data["scenes"]
+                }
+                previous_tail = _previous_tail(manuscript_dir, episode) if options.seam_check else ""
+                if previous_tail:
+                    seam = _check_seam(runner, episode, text_by_id, previous_tail)
+                    if seam is not None:
+                        seam_checks[episode.no] = seam
+                scene_texts = [text_by_id[scene.id] for scene in episode.scenes]
+                scene_words = sum(count_units(text) for text in scene_texts)
+                body = options.scene_separator.join(scene_texts)
+                if options.include_heading:
+                    body = f"# 第{episode.no}集 {episode.title}\n\n{body}"
+                body = body.rstrip() + "\n"
+                if options.include_storyboard:
+                    table = _storyboard_table(episode)
+                    if table:
+                        body = body.rstrip() + "\n\n---\n\n" + table + "\n"
+                path = manuscript_dir / f"ep-{episode.no:02d}.md"
+                atomic_write_text(path, body)
+                _update_words(db, episode, text_by_id)
+                summary = _summary(data)
+                summary_by_no[episode.no] = summary
+                manifest_episodes[episode.no] = {
+                    "no": episode.no,
+                    "title": episode.title,
+                    "file": path.name,
+                    "words": scene_words,
+                    "scenes": len(episode.scenes),
+                    "summary": summary,
+                }
+                rendered.append(
+                    RenderedEpisode(
+                        no=episode.no,
+                        title=episode.title,
+                        path=path,
+                        words=scene_words,
+                        scene_count=len(episode.scenes),
+                    )
                 )
-            )
-        except observe.Cancelled:
-            raise
-        except Exception as exc:
-            if options.fail_fast:
+            except observe.Cancelled:
                 raise
-            status = "partial" if rendered else "failed"
-            error = str(exc)
-            break
+            except Exception as exc:
+                if options.fail_fast:
+                    raise
+                status = "partial" if rendered else "failed"
+                error = str(exc)
+                break
 
     total_words = sum(item.words for item in rendered)
     all_episodes = [manifest_episodes[no] for no in sorted(manifest_episodes)]

@@ -16,6 +16,7 @@ import {
   chapterName,
   baseFor,
 } from './model'
+import { updateWork } from './changes'
 import { Page } from './Page'
 import './writing.css'
 
@@ -194,7 +195,14 @@ export function Writing({
     if (!id || locked.has(id)) return
     const entry = current.current!.work[id]
     sdk.recordHistory(label, scope(dbPath, id), entry.value, value, group)
-    setWork(id, { ...entry, value, dirty: true })
+    setWork(
+      id,
+      updateWork(
+        entry,
+        value,
+        lib!.notes.filter((n) => n.episode_id === id)
+      )
+    )
   }
   useEffect(
     () =>
@@ -204,7 +212,14 @@ export function Writing({
         if (kind !== 'writing' || path !== dbPath) return
         const prior = current.current?.work[key]
         if (!prior || locked.has(key)) throw new Error('请先解锁正文并确认章节仍存在')
-        setWork(key, { ...prior, value: entry.value, dirty: true })
+        setWork(
+          key,
+          updateWork(
+            prior,
+            entry.value,
+            lib!.notes.filter((n) => n.episode_id === key)
+          )
+        )
         jump({ id: key })
         return { applied: true }
       }),
@@ -341,14 +356,26 @@ export function Writing({
   )
   const bar = book && lib && (
     <div className="crumbs">
-      <strong title={book.title}>{book.title || '稿件 ' + book.id}</strong>
+      <button className="crumb-title" title={book.title} onClick={() => open({ type: 'manuscript', id: book.id })}>
+        {book.title || '稿件 ' + book.id}
+      </button>
       <button aria-label="切换稿件" onClick={() => setMenu(menu === 'book' ? undefined : 'book')}>
         ⌄
       </button>
       <span>/</span>
-      <strong title={episode?.title}>
+      <button
+        className={'crumb-title' + (work?.dirty ? ' modified' : '')}
+        title={episode?.title}
+        disabled={!episode}
+        onClick={() => episode && open({ type: 'episode', id: episode.id })}
+      >
         {episode ? '第 ' + episode.no + (book.form === 'script' ? ' 集 ' : ' 章 ') + (episode.title || '') : '尚无章节'}
-      </strong>
+      </button>
+      {work?.dirty && (
+        <b className="modified" title="未整理入库">
+          M
+        </b>
+      )}
       <button aria-label="切换章节" onClick={() => setMenu(menu === 'chapter' ? undefined : 'chapter')}>
         ⌄
       </button>
@@ -434,7 +461,7 @@ export function Writing({
               timer.current = window.setTimeout(persist, 450)
             }}
             committed={async (value) => {
-              setWork(id, { ...work, base: '', original: value.blocks, value, dirty: false })
+              setWork(id, { ...work, times: {}, base: '', original: value.blocks, value, dirty: false })
               await persist()
               await reload()
             }}

@@ -74,6 +74,40 @@ def resolve_db(db_path: str | Path) -> str:
     return str(Path(db_path).expanduser().resolve())
 
 
+# Subtasks report local counts. Only successful worker finalization owns 100%.
+_TEXT_STAGES = {
+    "读取原文并筛选非正文": (0, 2), "R1 parse": (2, 48),
+    "R1b coalesce short beats": (48, 49), "R2a merge beats": (49, 54),
+    "R2b merge entities": (54, 64), "R2c dedupe entities by name": (64, 65),
+    "R3 resolve locations": (65, 66), "R5 global passes": (66, 67),
+    "叙事结构判定": (67, 96), "保存故事库": (97, 99),
+}
+_VIDEO_STAGES = {
+    "读取视频": (0, 2), "提取台词": (2, 14), "筛选非剧情字幕": (14, 15),
+    "识别镜头": (15, 16), "分析画面内容": (16, 55), "划分场景": (55, 63),
+    "提取关键情节": (63, 70), "整理故事资料": (70, 76),
+    "R2b merge entities": (76, 80), "R2c dedupe entities by name": (80, 81),
+    "R3 resolve locations": (81, 82), "R5 global passes": (82, 83),
+    "叙事结构判定": (83, 96), "保存故事库": (97, 99),
+}
+
+
+def _progress(kind, event, previous):
+    result = {k: event[k] for k in ("done", "total", "note") if k in event}
+    stage = event.get("stage")
+    total, done = result.get("total"), result.get("done")
+    fraction = done / total if total and total > 0 and done is not None else 0
+    if kind in ("build_text", "build_video"):
+        stages = _TEXT_STAGES if kind == "build_text" else _VIDEO_STAGES
+        start, end = stages.get(stage, (0, 0))
+        if stage in ("R1 parse", "R2a merge beats", "R2b merge entities", "叙事结构判定", "分析画面内容", "整理故事资料"):
+            start += (end - start) * fraction
+        result["percent"] = min(99, max(previous.get("percent", 0), int(start)))
+    elif kind == "story_generate":
+        result["percent"] = min(99, max(previous.get("percent", 0), int(100 * fraction)))
+    return result
+
+
 @dataclass
 class Job:
     id: str
@@ -510,7 +544,7 @@ class JobManager:
         with self._lock:
             if kind == "phase":
                 job.phase = str(payload.get("label") or payload.get("stage", ""))
-                job.progress = {k: payload[k] for k in ("done", "total", "note") if k in payload}
+                job.progress = _progress(job.kind, payload, job.progress)
                 job.activity = str(payload.get("note") or job.phase)
             elif kind == "warning":
                 job.warnings.append(payload)

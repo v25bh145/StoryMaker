@@ -227,6 +227,10 @@ print(json.dumps(data))
     expect(generationCalls).toBe(3)
     const importance = execFileSync(python, ['-c', 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT importance FROM T2_4_foreshadow").fetchone()[0])', output], { encoding: 'utf8' })
     expect(importance.trim()).toBe('3')
+    const body = execFileSync(python, [
+      '-c', 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT sum(length(body_md)) FROM T3_2_scene").fetchone()[0])', output,
+    ], { encoding: 'utf8' })
+    expect(Number(body.trim())).toBeGreaterThan(0)
   } finally {
     release()
     await sm.dispose()

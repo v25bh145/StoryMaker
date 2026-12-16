@@ -1439,6 +1439,7 @@ test('空故事库可从轨道新建稿件、章节、场景、镜头与拍', as
       await expect(detail.locator('.detail-foot')).toContainText('已保存')
     }
     await create('manuscript', '稿件', 'title')
+    await expect(frame.getByLabel('轨道稿件').locator('option:checked')).toHaveText(/轨道稿件/)
     await create('episode', '章节', 'title')
     await expect(frame.getByLabel('轨道章节').locator('option:checked')).toHaveText(/轨道章节/)
     await create('scene', '场景', 'slugline')
@@ -1572,5 +1573,31 @@ test('后台建库完成后可以撤销和重做', async () => {
     expect(fs.existsSync(db)).toBeFalsy()
     await sm.command('app.redo')
     expect(fs.existsSync(db)).toBeTruthy()
+  } finally { await sm.dispose() }
+})
+
+test('故事页导航和侧边栏可按顺序撤销及重做', async ({ tmpDir }) => {
+  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
+  const db = path.join(tmpDir, 'navigation.db')
+  fs.copyFileSync(currentDb, db)
+  const sm = await StoryMakerApp.launch({ env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
+  try {
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    const nav = frame.getByRole('navigation', { name: '故事页面' })
+    const current = nav.locator('button[aria-current=page]')
+    await nav.getByText('概览', { exact: true }).click()
+    await nav.getByText('图谱', { exact: true }).click()
+    await nav.getByText('图谱', { exact: true }).click()
+    await frame.getByLabel('隐藏侧边栏').click()
+    await expect(nav).toBeHidden()
+    await sm.command('app.undo')
+    await expect(current).toHaveText('图谱')
+    await sm.command('app.undo')
+    await expect(current).toHaveText('概览')
+    await sm.command('app.redo')
+    await expect(current).toHaveText('图谱')
+    await sm.command('app.redo')
+    await expect(nav).toBeHidden()
   } finally { await sm.dispose() }
 })

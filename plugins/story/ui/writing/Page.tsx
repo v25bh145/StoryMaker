@@ -1,5 +1,7 @@
+import { Compare } from './Compare'
+import { lineChanges, patchBlocks } from './changes'
 import { Find } from './Find'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -47,9 +49,10 @@ type Props = {
   reset: () => void
   persist: () => Promise<boolean>
 }
-type Tool = 'note' | 'link' | 'assistant' | 'review'
+type Tool = 'compare' | 'note' | 'link' | 'assistant' | 'review'
 const key = new PluginKey('writing')
 const symbols = {
+  compare: 'M4 3h16v18H4z M12 3v18 M6 9h4 M14 15h4m-2-2v4',
   lock: 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4',
   unlock: 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0',
   assistant: 'M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9ZM19 2v6m-3-3h6',
@@ -106,7 +109,8 @@ export function Page(props: Props) {
   const annotations = useAnnotations()
   const [find, setFind] = useState<{ replace: boolean }>()
   const [composition, setComposition] = useState(0)
-  const frozen = locked || tool === 'review' || tool === 'note' || tool === 'link'
+  const rows = useMemo(() => lineChanges(work.original, blocks), [work.original, blocks])
+  const frozen = tool === 'compare' || locked || tool === 'review' || tool === 'note' || tool === 'link'
   const editor = useEditor({
     extensions: markdownEngine('在这里开始写作…'),
     editable: !frozen,
@@ -189,6 +193,23 @@ export function Page(props: Props) {
     latest.current = value
     const doc = editor.state.doc
     const decorations: Decoration[] = []
+    const lines = new Map<number, string>()
+    const deleted = new Set<number>()
+    for (const row of rows) {
+      if (row.kind === 'remove') deleted.add(row.index)
+      else if (row.kind) lines.set(row.index, row.kind)
+    }
+    doc.forEach((node, pos, i) => {
+      const removal =
+        (deleted.has(i) ? ' deleted-above' : '') +
+        (i === blocks.length - 1 && deleted.has(i + 1) ? ' deleted-below' : '')
+      decorations.push(
+        Decoration.node(pos, pos + node.nodeSize, {
+          class: 'writing-line ' + (lines.get(i) ?? '') + removal,
+          'data-line': String(i + 1),
+        })
+      )
+    })
     for (const a of [...notes, ...links]) {
       if (
         a.start < 0 ||
@@ -204,7 +225,7 @@ export function Page(props: Props) {
     markers.current = decorations
     editor.view.dispatch(editor.state.tr.setMeta(key, true))
     measure()
-  }, [editor, value, lib, composition])
+  }, [editor, value, lib, composition, rows])
   useEffect(() => {
     editor?.setEditable(!frozen, false)
   }, [editor, frozen])
@@ -239,9 +260,14 @@ export function Page(props: Props) {
   function command(cmd: string) {
     if (!editor) return
     if (cmd === 'find' || cmd === 'replace') {
-      if (tool === 'review' || tool === 'note' || tool === 'link') return
+      if (tool === 'compare' || tool === 'review' || tool === 'note' || tool === 'link') return
       document.querySelector<HTMLTextAreaElement>('.chapter-find textarea')?.select()
       setFind({ replace: cmd === 'replace' })
+      return
+    }
+    if (cmd === 'compare') {
+      setFind(undefined)
+      setTool('compare')
       return
     }
     if (cmd === 'lock') {
@@ -312,7 +338,7 @@ export function Page(props: Props) {
       title={label + (keys[cmd] ? ' · ' + keys[cmd] : '')}
       aria-label={label}
       onMouseDown={(e) => e.preventDefault()}
-      disabled={frozen && !['lock', 'assistant', 'copy'].includes(cmd)}
+      disabled={frozen && !['compare', 'lock', 'assistant', 'copy'].includes(cmd)}
       onClick={() => {
         setMenu(undefined)
         command(cmd)
@@ -380,6 +406,7 @@ export function Page(props: Props) {
         <small title="保存到工作空间不会修改故事库，引用只保存在本机">
           {props.saving ? '保存中…' : work.dirty ? '' : '已入库'}
         </small>
+        {button('compare', '查看对比改动', <Icon name="compare" />)}
         {button('lock', locked ? '解除锁定' : '锁定编辑', <Icon name={locked ? 'lock' : 'unlock'} />)}
         {button('assistant', '创作助手', <Icon name="assistant" />)}
         {button('review', '整理入库', <Icon name="review" />)}
@@ -612,6 +639,20 @@ export function Page(props: Props) {
             </>
           )}
         </div>
+      )}
+      {tool === 'compare' && (
+        <Compare
+          {...{ work, rows, close }}
+          disabled={locked || props.stale}
+          revert={({ index, before, after }) =>
+            patchBlocks(
+              editor,
+              blocks,
+              [{ index, count: after ? 1 : 0, insert: before ? [before] : [] }],
+              '撤销单处正文改动'
+            )
+          }
+        />
       )}
       {tool === 'assistant' && <Assistant {...{ dbPath, nodes, id, work, editor, anchor, locate, locked, close }} />}
       {tool === 'review' && (

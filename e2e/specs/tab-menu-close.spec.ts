@@ -148,3 +148,38 @@ test.describe('标签菜单与组关闭', () => {
     }
   })
 })
+
+test('关闭 D 返回最近使用的 B，撤销和重做保持切页顺序', async ({ tmpDir }) => {
+  const names = ['a.txt', 'b.txt', 'c.txt', 'd.txt']
+  const { root, workspace } = seed(tmpDir, names)
+  const sm = await StoryMakerApp.launch({
+    prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify(workspace)),
+  })
+  try {
+    const editor = await open(sm, root, names)
+    const [a, b, c, d] = editor.tabs.map((tab) => tab.id)
+    const tab = (id: string) => sm.page.locator(`.window-tab[data-tab-id="${id}"]`)
+    const active = () => expect.poll(async () => (await sm.windowById(editor.id))?.activeTabId)
+    await tab(b!).click()
+    await tab(d!).click()
+    await tab(d!).click()
+    await tab(d!).locator('.window-tab-close').click()
+    await active().toBe(b)
+    await sm.command('app.undo')
+    await active().toBe(d)
+    await sm.command('app.undo')
+    await active().toBe(b)
+    await sm.command('app.redo')
+    await active().toBe(d)
+    await sm.command('app.redo')
+    await active().toBe(b)
+    await sm.focusWindow(a!)
+    await sm.focusWindow(c!)
+    await sm.closeWindow(a!)
+    await active().toBe(c)
+    await sm.closeWindow(c!)
+    await active().toBe(b)
+  } finally {
+    await sm.dispose()
+  }
+})

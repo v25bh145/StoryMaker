@@ -41,6 +41,7 @@ from .model import (
     WorldRule,
     AliasEvent,
 )
+from .compact import expand_judgment, expand_parse, judgment_input
 from .runner import TaskRunner, is_batch_error, is_length_error, parallel_map
 
 logger = logging.getLogger("storydb.extract")
@@ -124,6 +125,12 @@ def _dedupe(items: Iterable[Any], key) -> list[Any]:
         seen.add(marker)
         result.append(item)
     return result
+
+
+def _merge_defaults(data):
+    if isinstance(data, dict) and isinstance(data.get("clusters"), list):
+        data.setdefault("relations", [])
+    return data
 
 
 def _normalize_parse(data: Any) -> Any:
@@ -290,6 +297,8 @@ class ExtractionPipeline:
         if isinstance(beats, list) and beats:
             first = beats[0].get("key", "?") if isinstance(beats[0], dict) else "?"
             last = beats[-1].get("key", "?") if isinstance(beats[-1], dict) else "?"
+            if isinstance(beats[0], list) and beats[0] and beats[-1]:
+                first, last = beats[0][0], beats[-1][0]
             bits.append(f"beats={first}..{last}")
         return " ".join(bits)
 
@@ -343,6 +352,8 @@ class ExtractionPipeline:
                 ],
                 "mode": "story" if self.story else "prototype",
             }
+            if self.options.compact_import:
+                payload["sentences"] = "\n".join(f"{i} {self._sentence_by_index[i].text}" for i in range(start, end + 1))
             if split:
                 payload.update(window_start=start, window_end=end)
 
@@ -362,13 +373,22 @@ class ExtractionPipeline:
             try:
                 data = self._timed_call(
                     "extract.parse", payload, validate=validate,
-                    normalize=_normalize_parse, retry_truncated=start == end,
+                    normalize=lambda raw: _normalize_parse(expand_parse(raw, text=self.options.compact_import)), retry_truncated=start == end,
+                    max_repair_output_chars=3000 if self.options.compact_import else 24000,
                     continue_truncated=start == end,
                 )
                 return [(partition, data)]
             except LLMError as exc:
                 can_split = is_length_error(exc) or (self.options.max_repair_attempts > 0 and is_batch_error(exc))
-                if not can_split or start == end:
+                if not can_split:
+                    raise
+                if self.options.compact_import and (start == end or (split and partition.end - partition.start < 700)):
+                    # A persistently malformed fragment must not fan out into one retry per sentence.
+                    self._warn("extract.fragment", "部分段落未能解析，已按原文保留，建议复核", start=start, end=end)
+                    text = self._sentence_by_index[start].text.strip()
+                    return [(partition, {"beats": [{"key": "b1", "sentence_start": start, "sentence_end": end,
+                                                    "title": text[:24], "summary": text[:96]}]})]
+                if start == end:
                     raise
                 middle = (start + end) // 2
                 left = replace(partition, sentence_end=middle, end=self._sentence_by_index[middle].end)
@@ -780,17 +800,32 @@ class ExtractionPipeline:
                         "extract.beat_merge",
                         {
                             "chapter_index": chapter_index,
-                            "left": digests[left.key],
-                            "right": digests[right.key],
+                            "left": left.summary if self.options.compact_import else digests[left.key],
+                            "right": right.summary if self.options.compact_import else digests[right.key],
                         },
                     )
                 )
                 pairs.append((left, right))
-        responses = self._call_many(
-            jobs, on_batch_error=lambda payload: self._warn(
-                "extract.beat_merge", "保留未能判断是否重复的相邻情节", chapter=payload["chapter_index"],
-            ),
-        )
+        if self.options.compact_import and len(jobs) > 1:
+            def decide(batch):
+                rows = [[i, pair["left"], pair["right"]] for i, (_, pair) in enumerate(batch)]
+                try:
+                    indices = self._timed_call("extract.beat_merge", {"pairs": rows})["indices"]
+                except LLMError as exc:
+                    if not is_batch_error(exc):
+                        raise
+                    self._warn("extract.beat_merge", "已保留未能确定的拍边界", count=len(rows))
+                    indices = []
+                return [{"merge": i in indices} for i in range(len(rows))]
+
+            batches = [jobs[i:i + 16] for i in range(0, len(jobs), 16)]
+            responses = [item for batch in self._map_calls(decide, batches, "拍边界") for item in batch]
+        else:
+            responses = self._call_many(
+                jobs, on_batch_error=lambda payload: self._warn(
+                    "extract.beat_merge", "保留未能判断是否重复的相邻情节", chapter=payload["chapter_index"],
+                ),
+            )
         owners: dict[str, Beat] = {}
         for (left, right), data in zip(pairs, responses):
             if not _bool(data.get("merge"), False):
@@ -816,6 +851,8 @@ class ExtractionPipeline:
     def _merge_entities(self) -> None:
         if len(self.prototype.entities) < 2:
             return
+        if self.options.compact_import:
+            self._dedupe_entities_by_name()
         groups = [
             self._partitions[index:index + self.options.merge_group]
             for index in range(0, len(self._partitions), self.options.merge_group)
@@ -904,13 +941,22 @@ class ExtractionPipeline:
                 for relation in relations
             ],
         }
+        if self.options.compact_import:
+            # Same-name entities have already been folded. Only identity evidence
+            # is needed to resolve the remaining cross-partition aliases.
+            payload["entities"] = [
+                {k: v for k, v in row.items() if v and k != "importance"}
+                for row in payload["entities"]
+            ]
+            payload["relations"] = [{k: v for k, v in row.items() if v} for row in payload["relations"]]
         try:
             data = self.runner.run(
                 "merge.entities", payload,
+                normalize=_merge_defaults if self.options.compact_import else None,
                 scope=self._job_label("merge.entities", {"partitions": list(partitions)}),
                 compact_payload=lambda: {
                     **payload,
-                    "entities": [{**row, "description": row["description"][:100]} for row in payload["entities"]],
+                    "entities": [{**row, "description": row.get("description", "")[:100]} for row in payload["entities"]],
                     "relations": [{**row, "description": row["description"][:80]} for row in payload["relations"]],
                 },
             )
@@ -1158,29 +1204,46 @@ class ExtractionPipeline:
             ("judge.facts", 24, {"entities": entities}),
             ("judge.cast", max(1, self.options.cast_window), {"entities": entities}),
         )
+        companions = {}
+        if self.options.compact_import:
+            companions = {"judge.facts": "judge.causality", "judge.timeline": "judge.plotlines"}
+            windows = [
+                (task, {"judge.timeline": 32, "judge.facts": 16, "judge.foreshadow": 72}.get(task, size),
+                 {"entities": entities} if task == "judge.timeline" else extras)
+                for task, size, extras in windows if task not in companions.values()
+            ]
         jobs = [
             (task, {"beats": beats[index:index + size], **extras})
             for task, size, extras in windows
             for index in range(0, len(beats), size)
         ]
+        if self.options.compact_import:
+            # R1 (or video evidence) already provides the cast and scene attributes.
+            # Only ask again for beats without cast evidence.
+            jobs = [(task, payload) for task, payload in jobs if task != "judge.cast"]
+            missing = [beat for beat in beats if not beat["cast"]]
+            jobs.extend(("judge.cast", {"beats": missing[i:i+20], "entities": entities})
+                        for i in range(0, len(missing), 20))
         # All judgments use the same resolved beat/entity snapshot. Keep a
         # single concurrency budget and apply results only after the reads.
         if story:
             for volumes in self._chapter_groups():
                 jobs.append(("judge.chapters", {"volumes": volumes}))
-            if scenes:
+            if scenes and not self.options.compact_import:
                 jobs.extend(("judge.scenes", {"beats": beats[i:i + 20], "entities": entities, "mode": "story"})
                             for i in range(0, len(beats), 20))
 
         def judge(job):
             if job[0] == "judge.chapters":
                 return [self._judge_chapters(job[1]["volumes"])]
-            return self._call_beat_window(job)
+            return self._call_beat_window(job, companion=companions.get(job[0]))
 
         responses = self._map_calls(judge, jobs, "叙事结构判定")
         by_task: dict[str, list[dict[str, Any]]] = {}
         for (task, _), chunks in zip(jobs, responses):
             by_task.setdefault(task, []).extend(chunks)
+            if task in companions:
+                by_task.setdefault(companions[task], []).extend(chunks)
         self._apply_relation_alias(self._merge_judgments(by_task.get("judge.relation_alias", [])))
         self._apply_plotlines(self._merge_judgments(
             by_task.get("judge.plotlines", []), ("plotlines", "beat_plotlines", "plotline"), ("themes", "", ""),
@@ -1236,23 +1299,34 @@ class ExtractionPipeline:
                 merged.setdefault(field, []).extend(values)
         return merged
 
-    def _call_beat_window(self, job: tuple[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    def _call_beat_window(self, job: tuple[str, Mapping[str, Any]], *, companion: str | None = None) -> list[dict[str, Any]]:
         task, original = job
         payload = dict(original)
         beats = payload["beats"]
         relevant = {entry["entity"] for beat in beats for entry in beat["cast"]}
         for beat in beats:
             relevant.update((beat["location"], beat["pov"]))
-        if len(payload.get("entities", ())) > 180:
+        compact = self.options.compact_import
+        if compact:
+            evidence = "\n".join(f"{beat['title']} {beat['summary']}" for beat in beats).casefold()
+            relevant.update(e.key for e in self.prototype.entities if e.name and e.name.casefold() in evidence)
+            relevant.update(a.entity_key for a in self.prototype.aliases if a.alias and a.alias.casefold() in evidence)
+        limit = 0 if compact else 180
+        if len(payload.get("entities", ())) > limit:
             payload["entities"] = [row for row in payload["entities"] if row["key"] in relevant]
-        if len(payload.get("relations", ())) > 180:
+        if len(payload.get("relations", ())) > limit:
             payload["relations"] = [row for row in payload["relations"] if row["from"] in relevant and row["to"] in relevant]
-        if len(payload.get("aliases", ())) > 180:
+        if len(payload.get("aliases", ())) > limit:
             evidence = "\n".join(f"{beat['title']} {beat['summary']}" for beat in beats).casefold()
             payload["aliases"] = [
                 row for row in payload["aliases"]
                 if row["entity"] in relevant and row["alias"].casefold() in evidence
             ]
+
+        if compact and task == "judge.relation_alias" and not payload["relations"] and not payload["aliases"]:
+            return []
+        if compact and "entities" in payload:
+            payload["entities"] = [{k: row[k] for k in ("key", "kind", "name")} for row in payload["entities"]]
 
         def validate(data):
             if task == "judge.facts":
@@ -1275,20 +1349,36 @@ class ExtractionPipeline:
                 "judge.causality": ("beat_edges",),
                 "judge.foreshadow": ("foreshadow_events",),
                 "judge.relation_alias": ("relation_events", "alias_events"),
-            }.get(task, ()):
+            }.get(companion or task, ()):
                 for row in data.get(field, ()):
                     if not any(_text(row.get(name)) for name in ("description", "meaning", "note")):
                         raise ValueError(f"{field} 的事件必须说明本拍中发生的变化。没有证据的条目可省略")
 
+        def normalize(data):
+            if compact:
+                data = expand_judgment(data)
+            return self._ground_facts(payload, data) if task == "judge.facts" else data
+
         try:
             return [self._timed_call(
-                task, payload, retry_truncated=len(beats) <= 1, continue_truncated=len(beats) <= 1,
-                normalize=(lambda data: self._ground_facts(payload, data)) if task == "judge.facts" else None,
+                task, judgment_input(task, payload) if compact else payload, companion=companion,
+                retry_truncated=len(beats) <= 1, continue_truncated=not companion and len(beats) <= 1,
+                normalize=normalize,
                 validate=validate,
             )]
         except LLMError as exc:
             if not is_batch_error(exc):
                 raise
+            if companion:
+                primary = self._call_beat_window((task, payload))
+                extra = self._call_beat_window((companion, payload))
+                # Extra keys are permitted by the individual schemas. Never apply
+                # unvalidated rows from the other half of a failed combined request.
+                return [{k: v for k, v in part.items() if k in self.runner.prompts.get(name).schema["properties"]}
+                        for name, parts in ((task, primary), (companion, extra)) for part in parts]
+            if self.options.compact_import and len(beats) <= 6 and not is_length_error(exc):
+                self._warn("extract.judgment", f"{task} 未能补充当前窗口，已保留原有抽取结果", beats=len(beats))
+                return []
             if len(beats) > 1:
                 middle = len(beats) // 2
                 return (
@@ -1851,9 +1941,10 @@ class ExtractionPipeline:
         volumes = self.source.volumes or ()
         beats_by_chapter: dict[int, list[dict[str, Any]]] = {}
         for beat in sorted(self.prototype.beats, key=lambda item: item.ordinal):
-            beats_by_chapter.setdefault(beat.chapter_index, []).append({
-                "key": beat.key, "title": beat.title, "summary": beat.summary[:self.options.beat_summary_chars],
-            })
+            digest = {"key": beat.key, "title": beat.title, "summary": beat.summary[:self.options.beat_summary_chars]}
+            if self.options.compact_import:
+                digest = {"summary": beat.summary or beat.title}
+            beats_by_chapter.setdefault(beat.chapter_index, []).append(digest)
         payload_volumes = [
             {"volume_index": volume.index, "title": volume.title, "chapters": [
                 {"chapter_index": chapter.index, "no": chapter.number, "title": chapter.title,
@@ -1887,7 +1978,7 @@ class ExtractionPipeline:
                 compact_payload=lambda: {"volumes": [
                     {**volume, "chapters": [
                         {**chapter, "beats": [
-                            {"key": beat["key"], "title": beat["title"], "summary": beat["summary"][:80]}
+                            {**beat, "summary": beat["summary"][:60]}
                             for beat in chapter["beats"]
                         ]}
                         for chapter in volume["chapters"]

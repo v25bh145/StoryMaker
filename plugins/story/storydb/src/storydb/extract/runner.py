@@ -144,6 +144,7 @@ class TaskRunner:
         continue_truncated: bool = True,
         compact_payload: Callable[[], Mapping[str, Any]] | None = None,
         recover_partial: Callable[[str], Any] | None = None,
+        companion: str | None = None,
     ) -> dict[str, Any]:
         """跑一次任务；有 journal 时先查缓存，再决定是否真的调用模型。
 
@@ -156,12 +157,27 @@ class TaskRunner:
         ``retry_truncated`` 控制输出为空时是否重试。可切分输入的任务可关闭 ``continue_truncated``。
         ``compact_payload`` 只在上下文超限时调用，由业务决定可缩减的辅助输入。
         ``recover_partial`` 可恢复批次中的完整记录，由调用方重新请求缺失项。
+        ``companion`` 将同一窗口的两项判定合并请求，并分别校验输出。
         """
         prompt = self.prompts.get(task)
         with self._lock:
             assert self.prompt_versions is not None
             self.prompt_versions[task] = prompt.version
+            if companion:
+                other = self.prompts.get(companion)
+                self.prompt_versions[companion] = other.version
+                prompt = replace(prompt, system=prompt.system + "\n" + other.system +
+                                 "\n以上两项合并返回一个 JSON 对象，包含两项的所有数组。",
+                                 schema={"type": "object", "allOf": [prompt.schema, other.schema]},
+                                 hash=prompt.hash + other.hash)
 
+        if task == "extract.beat_merge" and "pairs" in payload:
+            prompt = replace(prompt, system=(
+                '判断每组相邻两拍是否应合并。pairs 每行是 [序号,左拍摘要,右拍摘要]。'
+                '只有拆断同一场景的连续动作时才合并。只输出 JSON {"indices":[需要合并的序号]}，没有则用空数组。'
+            ), schema={"type": "object", "required": ["indices"], "properties": {
+                "indices": {"type": "array", "items": {"type": "integer", "minimum": 0,
+                                                       "maximum": len(payload["pairs"]) - 1}}}})
         if include_schema_requirements:
             payload = {**payload, "输出对象必填字段": _required_fields(prompt.schema)}
         restricted = payload.get("本次故事记忆", {}).get("scope", {}).get("view") in ("character", "reader")
@@ -169,6 +185,7 @@ class TaskRunner:
         user_content: Any = json.dumps(
             {**payload, "用户选用的技能": instructions} if instructions else payload,
             ensure_ascii=False,
+            separators=(",", ":"),
         )
         if images:
             parts: list[dict[str, Any]] = [{"type": "text", "text": user_content}]
@@ -177,8 +194,23 @@ class TaskRunner:
                 for attachment in images
             )
             user_content = parts
+        system = prompt.system
+        if getattr(self.options, "compact_import", False):
+            if task in {"extract.parse", "video.entities"}:
+                from .compact import PARSE_PROMPT, VIDEO_ENTITIES_PROMPT
+                system = PARSE_PROMPT if task == "extract.parse" else VIDEO_ENTITIES_PROMPT
+            elif task == "video.shot_batch":
+                from .compact import SHOT_PROMPT
+                system = SHOT_PROMPT
+            elif task.startswith("judge."):
+                from .compact import judgment_instructions
+                system += judgment_instructions(prompt.schema)
+            elif task == "video.scene_attributes":
+                system += "\nshots 各行依次为画面、人物、地点、景别。"
+            else:
+                system += "\n用紧凑 JSON，描述用短句，只输出有证据的变化，省略无依据的可选字段。"
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": prompt.system},
+            {"role": "system", "content": system},
             {"role": "user", "content": user_content},
         ]
         messages.extend({"role": str(m["role"]), "content": m["content"]} for m in history)
@@ -214,7 +246,8 @@ class TaskRunner:
         base_messages = list(messages)
         continuation_base = base_messages
         last_error: Exception | None = None
-        attempts = max(0, self.options.max_repair_attempts) + 1
+        # A rejected joint request is retried as two smaller independently validated tasks.
+        attempts = 1 if companion else max(0, self.options.max_repair_attempts) + 1
         output_limit = getattr(self.llm, "max_tokens_for", None)
         requested_tokens = max_tokens or (output_limit(task) if callable(output_limit) else None)
         retry_tokens = requested_tokens

@@ -8,7 +8,7 @@
 .story-sidebar .story-data-nav {
   border: 0;
   padding: 0;
-  margin: 0 0 28px;
+  margin: 0;
 }
 .story-sidebar .story-node-group + .story-node-group {
   border: 0;
@@ -557,4 +557,171 @@ button[aria-label]:hover:not(:disabled) {
   .writing .review-body > footer button {
     padding: 6px;
   }
+}
+
+.crumbs > button.crumb-title {
+  min-width: 0;
+  flex-shrink: 1;
+  font-size: 14px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+}
+.crumbs > .modified,
+.crumbs > button.crumb-title.modified {
+  color: light-dark(#a57100, #edc459);
+}
+.crumbs b.modified {
+  font:
+    600 12px ui-monospace,
+    monospace;
+}
+.writing-text {
+  padding-left: 44px;
+}
+.writing-editor > .writing-line {
+  position: relative;
+}
+.writing-line::after {
+  content: attr(data-line);
+  position: absolute;
+  left: -58px;
+  top: 0;
+  bottom: 0;
+  width: 32px;
+  padding: 0 7px 0 0;
+  border-right: 3px solid transparent;
+  text-align: right;
+  font:
+    12px/35px ui-monospace,
+    monospace;
+  color: var(--muted);
+  user-select: none;
+  pointer-events: none;
+}
+.writing-line.add::after {
+  border-color: #2ea043;
+}
+.writing-line.modify::after {
+  border-color: #3484df;
+}
+.writing-line.deleted-above::after {
+  --above: #e05252;
+}
+.writing-line.deleted-below::after {
+  --below: #e05252;
+}
+.writing-line:is(.deleted-above, .deleted-below)::after {
+  background-image:
+    linear-gradient(to top right, var(--above, transparent) 49%, transparent 51%),
+    linear-gradient(to bottom right, var(--above, transparent) 49%, transparent 51%),
+    linear-gradient(to top right, var(--below, transparent) 49%, transparent 51%),
+    linear-gradient(to bottom right, var(--below, transparent) 49%, transparent 51%);
+  background-position:
+    right top,
+    right 0 top 5px,
+    right 0 bottom 5px,
+    right bottom;
+  background-size: 7px 5px;
+  background-repeat: no-repeat;
+}
+.review-progress {
+  flex: 1 0 100%;
+  text-align: left;
+}
+.writing-panel.compare {
+  width: min(960px, 94vw);
+}
+.compare header {
+  position: sticky;
+  top: -20px;
+  padding-top: 18px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  z-index: 1;
+}
+.compare-row {
+  display: grid;
+  grid-template-columns: 46px 46px 22px 1fr;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.compare-row small {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.compare-row.minus {
+  background: #e0525220;
+}
+.compare-row.plus {
+  background: #29ad6421;
+}
+.compare-row mark {
+  background: #e052523b;
+  color: inherit;
+}
+.compare-row.plus mark {
+  background: #29ad6444;
+}
+.compare-action,
+.suggestion-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-block: 10px;
+}
+.compare-action {
+  justify-content: flex-end;
+}
+.writing .writing-action,
+.writing .compare-action button,
+.writing .suggestion-actions button:not(.primary),
+.writing .task-manager-link button {
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  padding: 5px 10px;
+}
+.writing-panel article.ignored {
+  color: var(--muted);
+  background: var(--bg);
+}
+.writing-panel article.ignored > :not(.suggestion-actions) {
+  opacity: 0.65;
+  filter: grayscale(1);
+}
+.writing-panel article.accepted {
+  border-left: 3px solid var(--accent);
+}
+.writing .story-task-progress {
+  margin-block: 12px;
+}
+.writing .story-task-progress progress {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  accent-color: var(--accent);
+}
+:is(.list-menu, .graph-menu, .annotation-menu) button > [data-symbol] {
+  width: 18px;
+  text-align: center;
+}
+.writing .list-menu {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  column-gap: 8px;
+}
+.writing .list-menu button {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+}
+.writing .list-menu kbd {
+  margin: 0;
+  text-align: left;
 }

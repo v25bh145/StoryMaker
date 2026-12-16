@@ -376,7 +376,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
         {selectedClip && <select aria-label="新增位置" value={insertion} onChange={(event) => setInsertion(event.target.value as typeof insertion)}>
           <option value="before">所选前</option><option value="after">所选后</option><option value="end">末尾</option>
         </select>}
-        <NewNodeSelect types={creationTypes} label="轨道新增节点" disabled={busy || (loading && !rows.manuscript)} onSelect={(type) => void create(type)} />
+        <NewNodeSelect types={creationTypes} label="轨道新增节点" disabled={busy || loading} onSelect={(type) => void create(type)} />
       </div>
     </header>
     {error && <div className="banner error" role="alert">{error}</div>}

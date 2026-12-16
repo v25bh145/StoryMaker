@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Editor } from '@tiptap/core'
 import type { GraphNode } from '../graph/model'
+import { TaskProgress } from '../TaskProgress'
+import { patchBlocks, type Patch } from './changes'
 import { SkillPicker } from '../Skills'
 import { StoryMemory, type MemoryResult, type MemoryOptions } from '../StoryMemory'
 import { StoryReply } from '../ResultMarkdown'
@@ -12,6 +14,7 @@ import { reviewIssueLabel } from '../panels'
 import type { ReviewRow } from '../types'
 import { ChangePreview, type Change } from '../detail/ChangePreview'
 import {
+  type Block,
   type Work,
   type Chapter,
   type Anchor,
@@ -66,15 +69,16 @@ function useGeneration(dbPath: string) {
   const problem = error || pollError || job?.error?.message
   const status = (
     <>
-      {busy && (
-        <p role="status">
-          {job?.phase || '正在分析…'}{' '}
-          {id && (
-            <button onClick={() => void call('story.tasks.cancel', { id }).catch((e) => setError(messageOf(e)))}>
-              取消分析
-            </button>
-          )}
-        </p>
+      {starting && <p role="status">正在提交…</p>}
+      <TaskProgress id={id} job={job} label="分析进度" />
+      {id && busy && (
+        <button
+          className="writing-action"
+          disabled={job?.cancelRequested}
+          onClick={() => void call('story.tasks.cancel', { id }).catch((e) => setError(messageOf(e)))}
+        >
+          {job?.cancelRequested ? '正在取消…' : '取消分析'}
+        </button>
       )}
       {problem && (
         <p role="alert" className="error-text">
@@ -141,7 +145,9 @@ export function Assistant({
   const [prompt, setPrompt] = useState('')
   const [memory, setMemory] = useState<MemoryOptions>({})
   const [snapshot, setSnapshot] = useState(work.value.blocks)
-  const [done, setDone] = useState<number[]>([])
+  type Acceptance = { original: Block; inserted: Block[]; removed: boolean; order: number }
+  const [accepted, setAccepted] = useState<Record<number, Acceptance>>({})
+  const [ignored, setIgnored] = useState<number[]>([])
   const [skills, setSkills] = useState<string[]>([])
   const [mode, setMode] = useState('auto')
   const { start, busy, status, result } = useGeneration(dbPath)
@@ -151,40 +157,68 @@ export function Assistant({
     episode: id,
     selection: anchor?.quote,
     position: anchor?.start,
-    original: work.original.map((b) => b.md),
     delta: delta(work.original, blocks),
     current: blocks.map((b, i) => ({ paragraph: i + 1, md: b.md })),
   }
   const send = () => {
     setSnapshot(blocks)
-    setDone([])
+    setAccepted({})
+    setIgnored([])
     void start({ prompt, memory, writing, mode }, skills)
   }
-  const apply = (s: Suggestion, i: number, n: number) => {
-    if (locked || i < 0 || blocks[i].md !== s.original) return
-    const doc = editor.state.doc
-    const pos = doc.resolve(0).posAtIndex(i, 0)
-    const end = pos + doc.child(i).nodeSize
-    const from = s.op === 'after' ? end : pos
-    const to = s.op === 'before' ? pos : end
-    const content = s.op === 'delete' ? [] : (editor.markdown!.parse(s.text).content ?? [])
-    if (s.op !== 'delete' && !content.length) return
-    editor
-      .chain()
-      .focus()
-      .command(({ tr }) => {
-        tr.setMeta('writingHistory', '采纳创作建议')
-        if (s.op === 'replace') tr.setMeta('writingReplacement', i)
-        tr.replaceWith(
-          from,
-          to,
-          content.map((node) => editor.schema.nodeFromJSON(node))
-        )
-        return true
-      })
-      .scrollIntoView()
-      .run()
-    setDone([...done, n])
+  const suggestions = result?.suggestions ?? []
+  const indexOf = (s: Suggestion) => {
+    const original = snapshot[s.paragraph - 1]
+    return original?.md === s.original ? blocks.findIndex((b) => b.id === original.id && b.md === s.original) : -1
+  }
+  const available = suggestions
+    .map((_, n) => n)
+    .filter((n) => !accepted[n] && !ignored.includes(n) && indexOf(suggestions[n]) >= 0)
+  const apply = (indices: number[]) => {
+    if (locked) return
+    const patches: Patch[] = []
+    const next = { ...accepted }
+    const used = new Set<number>()
+    for (const n of indices) {
+      const s = suggestions[n]
+      const i = indexOf(s)
+      if (i < 0 || used.has(i) || ignored.includes(n) || accepted[n]) continue
+      const original = blocks[i]
+      const removed = s.op === 'delete' || s.op === 'replace'
+      const inserted = s.op === 'delete' ? [] : parseBlocks(editor, s.text, original.owner)
+      if (s.op !== 'delete' && !s.text.trim()) continue
+      if (s.op === 'replace') inserted[0].id = original.id
+      patches.push({ index: i + Number(s.op === 'after'), count: Number(removed), insert: inserted })
+      next[n] = { original, inserted, removed, order: s.paragraph - 1 }
+      used.add(i)
+    }
+    // ProseMirror always keeps one editable paragraph.
+    if (patches.length === blocks.length && patches.every((p) => p.count && !p.insert.length))
+      patches[0].insert.push(...parseBlocks(editor, '', blocks[patches[0].index].owner))
+    if (patchBlocks(editor, blocks, patches, '采纳创作建议')) setAccepted(next)
+  }
+  const inverse = (a: Acceptance): Patch | undefined => {
+    let index = blocks.findIndex((b) => b.id === a.inserted[0]?.id)
+    if (a.inserted.length) {
+      if (index < 0 || !a.inserted.every((b, j) => blocks[index + j]?.id === b.id && blocks[index + j].md === b.md))
+        return
+    } else {
+      // Adjacent deletions may be undone in any order.
+      if (blocks.some((b) => b.id === a.original.id)) return
+      const following = new Set(snapshot.slice(a.order + 1).map((b) => b.id))
+      for (const entry of Object.values(accepted)) {
+        if (entry.order > a.order) entry.inserted.forEach((b) => following.add(b.id))
+      }
+      index = blocks.findIndex((b) => following.has(b.id))
+      if (index < 0) index = blocks.length
+    }
+    return { index, count: a.inserted.length, insert: a.removed ? [a.original] : [] }
+  }
+  const undo = (n: number, patch: Patch) => {
+    if (locked || !patchBlocks(editor, blocks, [patch], '取消采纳创作建议')) return
+    const next = { ...accepted }
+    delete next[n]
+    setAccepted(next)
   }
   return (
     <section className="writing-panel" role="dialog" aria-label="页内创作助手">
@@ -220,39 +254,57 @@ export function Assistant({
         <summary>正文增量改动 · {writing.delta.changed.length + writing.delta.removed.length} 段</summary>
         <Changes work={work} />
       </details>
-      <details>
-        <summary>随请求发送本章原文与增量</summary>
-        <p>视角限制适用于节点。本章原文与改动会完整发送。</p>
-        <pre>{writing.original.join('\n\n')}</pre>
-      </details>
       <button className="primary" disabled={(!prompt.trim() && !skills.length) || busy} onClick={send}>
         {mode === 'reply' ? '发送问题' : '发送'}
       </button>
       {status}
       {result?.reply && <StoryReply text={result.reply} label="助手回答" />}
-      {result?.suggestions?.map((s, n) => {
-        const original = snapshot[s.paragraph - 1]
-        const i = blocks.findIndex((b) => b.id === original?.id)
-        const valid = i >= 0 && original?.md === s.original && blocks[i].md === s.original
-        return done.includes(n) ? null : (
-          <article key={n}>
+      {!!suggestions.length && (
+        <div className="suggestion-actions">
+          <button className="primary" disabled={locked || !available.length} onClick={() => apply(available)}>
+            全部采纳
+          </button>
+          <small>已忽略 {ignored.length} 条</small>
+        </div>
+      )}
+      {suggestions.map((s, n) => {
+        const done = accepted[n]
+        const skipped = ignored.includes(n)
+        const patch = done && inverse(done)
+        const i = done ? (patch?.index ?? -1) : indexOf(s)
+        const valid = i >= 0
+        return (
+          <article key={n} className={skipped ? 'ignored' : done ? 'accepted' : ''}>
             <b>
               第 {s.paragraph} 段 · {{ before: '段前插入', after: '段后插入', replace: '替换', delete: '删除' }[s.op]}
             </b>
             <p>{s.reason}</p>
             <blockquote>{s.original}</blockquote>
             {s.op !== 'delete' && <pre>{s.text}</pre>}
-            {!valid && <p role="alert">目标已变化或无法定位，请重新生成。</p>}
-            <button disabled={!valid} onClick={() => locate(i)}>
-              定位
-            </button>
-            <button disabled={locked || !valid} onClick={() => apply(s, i, n)}>
-              采纳
-            </button>
-            <button onClick={() => setDone([...done, n])}>忽略</button>
+            {!valid && <p role="alert">目标已变化，请核对正文后重新生成。</p>}
+            <div className="suggestion-actions">
+              <button disabled={!valid} onClick={() => locate(Math.min(i, blocks.length - 1))}>
+                定位
+              </button>
+              <button
+                disabled={locked || !valid || skipped}
+                onClick={() => (done ? patch && undo(n, patch) : apply([n]))}
+              >
+                {done ? '取消采纳' : '采纳'}
+              </button>
+              <button
+                disabled={!!done}
+                onClick={() => setIgnored(skipped ? ignored.filter((j) => j !== n) : [...ignored, n])}
+              >
+                {skipped ? '取消忽略' : '忽略'}
+              </button>
+            </div>
           </article>
         )
       })}
+      <button className="writing-action" onClick={(e) => e.currentTarget.closest('section')?.scrollTo({ top: 0 })}>
+        ↑ 回到顶部
+      </button>
     </section>
   )
 }
@@ -322,6 +374,21 @@ export function Review({
     const references = snapshot.value.links
       .filter((l) => l.start >= 0 && targets.has(l.target))
       .map((l) => ({ source: l.quote, target: targets.get(l.target), key: l.target }))
+    const changed = new Set(diff.changed.map((c) => c.after.paragraph))
+    const affected = new Set([...changed, ...diff.removed.map((b) => b.paragraph)])
+    const excerpt = blocks.flatMap((b, i) => {
+      const paragraph = i + 1
+      if (![i, paragraph, i + 2].some((n) => affected.has(n))) return []
+      return [
+        {
+          paragraph,
+          md: changed.has(paragraph) ? '' : b.md.slice(0, 120),
+          owner: b.owner.startsWith('new:') ? null : b.owner,
+        },
+      ]
+    })
+    const removedOwners = diff.removed.map((b) => snapshot.original[b.paragraph - 1].owner)
+    const relevant = new Set([...excerpt.map((b) => b.owner), ...removedOwners])
     void generation.start(
       {
         prompt,
@@ -330,15 +397,12 @@ export function Review({
           episode: id,
           purpose: 'organize',
           delta: diff,
+          removedOwners,
           references,
           owners: owners
-            .filter((o) => !o.key.startsWith('new:'))
+            .filter((o) => relevant.has(o.key) && !o.key.startsWith('new:'))
             .map((o) => ({ key: o.key, title: o.title, scene: o.scene })),
-          blocks: blocks.map((b, i) => ({
-            paragraph: i + 1,
-            md: b.md,
-            owner: b.owner.startsWith('new:') ? null : b.owner,
-          })),
+          blocks: excerpt,
         },
       },
       skills
@@ -422,7 +486,7 @@ export function Review({
               sent={generation.result?.memory}
             />
             <SkillPicker value={skills} onChange={setSkills} disabled={generation.busy || saving} />
-            {generation.status}
+            {!generation.busy && generation.status}
             {generation.result && <h3>节点与关联</h3>}
             {generation.result?.reply && <p>{generation.result.reply}</p>}
             {generation.result && !changes.length && <p>没有节点或关联变更。</p>}
@@ -456,6 +520,7 @@ export function Review({
             )}
             {stale && <p className="error-text">预览已过期，请重新整理。</p>}
             <footer>
+              {generation.busy && <div className="review-progress">{generation.status}</div>}
               {!!changes.length && (
                 <small>
                   已选 {selected.length} / {changes.length} 项

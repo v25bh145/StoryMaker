@@ -128,3 +128,18 @@ test('自定义 API 模型可以从服务列表选择或自行填写', async () 
     await new Promise<void>((resolve) => api.close(() => resolve()))
   }
 })
+
+test('设置分类切换可撤销和重做，重复点选不产生历史', async () => {
+  const sm = await StoryMakerApp.launch()
+  try {
+    await sm.command('app.settings')
+    const nav = sm.page.getByRole('navigation', { name: '设置分类' })
+    const shortcuts = nav.getByRole('button', { name: '快捷键' })
+    await shortcuts.click()
+    await shortcuts.click()
+    await sm.command('app.undo')
+    await expect(nav.getByRole('button', { name: '系统' })).toHaveAttribute('aria-current', 'page')
+    await sm.command('app.redo')
+    await expect(shortcuts).toHaveAttribute('aria-current', 'page')
+  } finally { await sm.dispose() }
+})

@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 from pathlib import Path
 
 from ..errors import LLMError
+from ..extract.compact import expand_video
 from ..extract.runner import TaskRunner, is_batch_error, parallel_map
 from ..serve import observe
 from ..llm.base import Attachment
@@ -47,7 +48,7 @@ def _attributes(
         try:
             data = runner.run(
                 task, {key: list(items[offset:end])}, scope=scope, max_tokens=max_tokens,
-                retry_truncated=end - offset <= 1,
+                retry_truncated=end - offset <= 1, continue_truncated=end - offset <= 1,
             )
         except LLMError as exc:
             if is_batch_error(exc) and end - offset > 1:
@@ -76,6 +77,8 @@ def entities(runner: TaskRunner, payload: Mapping[str, Any]) -> dict[str, Any]:
         "video.entities",
         {"material": dict(payload)},
         max_tokens=8000,
+        normalize=expand_video if runner.options.compact_import else None,
+        continue_truncated=len(payload.get("beats", [])) <= 1,
         retry_truncated=False,
     )
 
@@ -192,6 +195,14 @@ def _expand_shot_rows(data: Any) -> Any:
     shots = []
     for row in data["shots"]:
         if isinstance(row, list):
+            if len(row) == 5 and isinstance(row[4], list):
+                shot_id, description, camera, location, cast = row
+                params, *extra = str(camera or "").split("|")
+                size, angle, motion = params[:2], params[2:3], params[3:4]
+                position, zoom, effect = (extra + [None] * 3)[:3]
+                row = [shot_id, description, size, angle, position, motion, zoom, effect,
+                       location.split("|") if isinstance(location, str) else location,
+                       [person.split("|") if isinstance(person, str) else person for person in cast]]
             row = {key: value for key, value in zip(_SHOT_COLUMNS, row) if value is not None}
             if isinstance(row.get("location"), list):
                 row["location"] = dict(zip(("name", "int_ext", "time_of_day", "appearance"), row["location"]))
@@ -251,7 +262,7 @@ def shot_batch_evidence(
         raise ValueError("无法读取镜头关键帧")
     columns = min(4, len(shots))
     tile_width = 192 if all(frame.shape[0] >= frame.shape[1] * 1.5 for frame in frames) else 320
-    tile_height = 320
+    tile_height = min(320, 24 + max(round(tile_width * f.shape[0] / f.shape[1]) for f in frames))
     rows = (len(shots) + columns - 1) // columns
     sheet = np.zeros((rows * tile_height, columns * tile_width, 3), dtype=np.uint8)
     metadata = []

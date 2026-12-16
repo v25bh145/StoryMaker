@@ -103,6 +103,21 @@ export interface GroupView {
   restoreGeometry?: Rect
   activeTabId: string
   tabIds: string[]
+  recentTabIds?: string[]
+}
+
+/** Keep visit order separate from the visible order of tabs. */
+function selectGroupTab(group: GroupView, activeTabId: string, tabIds = group.tabIds): GroupView {
+  const recentTabIds = [group.activeTabId, ...(group.recentTabIds ?? [])]
+    .filter((id) => id !== activeTabId && tabIds.includes(id))
+  return { ...group, tabIds, activeTabId, recentTabIds }
+}
+
+function withoutGroupTab(group: GroupView, removed: string, tabIds: string[]): GroupView {
+  const next = group.activeTabId !== removed ? group.activeTabId
+    : group.recentTabIds?.find((id) => tabIds.includes(id))
+      ?? tabIds[Math.min(group.tabIds.indexOf(removed), tabIds.length - 1)]!
+  return selectGroupTab(group, next, tabIds)
 }
 
 export interface MenuItemView {
@@ -188,6 +203,7 @@ export interface LayoutTabSnapshot {
  */
 export interface LayoutSnapshot {
   label: string
+  settingsSection: SettingsSection
   groups: GroupView[]
   tabs: LayoutTabSnapshot[]
   focusedId: string | null
@@ -941,14 +957,16 @@ export class ShellRuntime {
   }
 
   selectSettingsSection(section: SettingsSection, tabId: string): void {
-    this.store.setState({ settingsSection: section })
     const group = this.getGroup(this.getTab(tabId)?.groupId ?? '')
+    const changeSection = this.store.getState().settingsSection !== section
+    if (changeSection) this.#recordLayout('切换设置分类')
+    this.store.setState({ settingsSection: section })
     if (group) {
       for (const tab of this.tabsOf(group)) {
         if (this.isSettingsPage(tab.typeId)) this.postToWindow(tab.id, { type: 'sm:settings-section', section })
       }
     }
-    this.activateTab(tabId)
+    this.focusWindow(tabId, { record: !changeSection })
   }
 
   settingsPanel(typeId: string): { section: SettingsSection; order: number } {
@@ -996,7 +1014,8 @@ export class ShellRuntime {
       })),
     )
     if (target.kind === 'tab') {
-      this.activateTab(target.tabId)
+      // openSettings will select its actual destination once all panels exist.
+      if (!options.silent && !options.settingsRoot) this.activateTab(target.tabId)
       return { id: target.groupId, tabId: target.tabId, created: false }
     }
 
@@ -1025,7 +1044,7 @@ export class ShellRuntime {
         return {
           groups: {
             ...current.groups,
-            [group.id]: { ...group, tabIds: [...group.tabIds, tab.id], activeTabId: tab.id },
+            [group.id]: selectGroupTab(group, options.silent ? group.activeTabId : tab.id, [...group.tabIds, tab.id]),
           },
           tabs: { ...current.tabs, [tab.id]: { ...current.tabs[tab.id]!, groupId: group.id } },
         }
@@ -1139,6 +1158,7 @@ export class ShellRuntime {
           ? persisted.activeTabId
           : tabs[0]!.id,
         tabIds: tabs.map((tab) => tab.id),
+        recentTabIds: persisted.recentTabIds?.filter((id) => tabs.some((tab) => tab.id === id)),
       }
       this.store.setState((state) => {
         const nextTabs = { ...state.tabs }
@@ -1161,32 +1181,27 @@ export class ShellRuntime {
 
   /** 激活某个标签：切活跃标签 + 聚焦它所在的组。 */
   activateTab(tabId: string): void {
-    const tab = this.getTab(tabId)
-    if (!tab) return
-    const group = this.getGroup(tab.groupId)
-    if (!group) return
-    this.store.setState((state) => ({
-      groups: { ...state.groups, [group.id]: { ...state.groups[group.id]!, activeTabId: tabId } },
-    }))
-    this.focusWindow(group.id)
-    this.scheduleSave()
+    if (this.getTab(tabId)) this.focusWindow(tabId)
   }
 
-  focusWindow(id: string, options: { raise?: boolean; silent?: boolean } = {}): void {
+  focusWindow(id: string, options: { raise?: boolean; silent?: boolean; record?: boolean } = {}): void {
     const group = this.resolveGroup(id)
     if (!group) return
     const tab = this.getTab(id)
-    if (tab && tab.groupId === group.id && group.activeTabId !== tab.id) {
-      this.store.setState((state) => ({
-        groups: { ...state.groups, [group.id]: { ...state.groups[group.id]!, activeTabId: tab.id } },
-      }))
+    const switching = tab && tab.groupId === group.id && group.activeTabId !== tab.id
+    const from = this.getTab(group.activeTabId)
+    const sameSettingsPage = switching && from && this.isSettingsPage(from.typeId) && this.isSettingsPage(tab.typeId)
+    if (switching && !options.silent && options.record !== false && !sameSettingsPage) {
+      this.#recordLayout('切换标签')
     }
     const raise = options.raise !== false
     const z = raise ? ++this.#z : group.z
     this.store.setState((state) => {
       const groups: Record<string, GroupView> = {}
       for (const [key, value] of Object.entries(state.groups)) {
-        groups[key] = value.id === group.id ? { ...value, z } : value
+        if (value.id === group.id) {
+          groups[key] = { ...(switching ? selectGroupTab(value, tab.id) : value), z }
+        } else groups[key] = value
       }
       return { groups, focusedId: group.id, zCounter: this.#z }
     })
@@ -1341,11 +1356,7 @@ export class ShellRuntime {
           removedGroups.add(group.id)
           continue
         }
-        groups[group.id] = {
-          ...group,
-          tabIds,
-          activeTabId: group.activeTabId === tab.id ? tabIds[tabIds.length - 1]! : group.activeTabId,
-        }
+        groups[group.id] = withoutGroupTab(group, tab.id, tabIds)
       }
       let focusedId = state.focusedId
       if (focusedId && !groups[focusedId]) {
@@ -1710,6 +1721,7 @@ export class ShellRuntime {
     const state = this.store.getState()
     return {
       label,
+      settingsSection: state.settingsSection,
       groups: Object.values(state.groups).map((group) => ({
         ...group,
         geometry: { ...group.geometry },
@@ -1812,7 +1824,13 @@ export class ShellRuntime {
       tabs,
       focusedId,
       zCounter: Math.max(snapshot.zCounter, maxZ),
+      settingsSection: snapshot.settingsSection,
     })
+    if (current.settingsSection !== snapshot.settingsSection) {
+      for (const tab of Object.values(tabs)) {
+        if (this.isSettingsPage(tab.typeId)) this.postToWindow(tab.id, { type: 'sm:settings-section', section: snapshot.settingsSection })
+      }
+    }
     this.#z = Math.max(this.#z, maxZ)
 
     for (const tab of removed) this.#broadcastWindowEvent('window.closed', tab)
@@ -1999,12 +2017,7 @@ export class ShellRuntime {
     if (tabIds.length === 0) {
       delete groups[group.id]
     } else {
-      const fallback = tabIds[Math.min(index, tabIds.length - 1)]!
-      groups[group.id] = {
-        ...group,
-        tabIds,
-        activeTabId: group.activeTabId === tabId ? fallback : group.activeTabId,
-      }
+      groups[group.id] = withoutGroupTab(group, tabId, tabIds)
     }
     let focusedId = state.focusedId
     if (focusedId === group.id && !groups[group.id]) {
@@ -2047,7 +2060,7 @@ export class ShellRuntime {
     const tabIds = [...group.tabIds]
     tabIds.splice(insertAt, 0, tabId)
     this.store.setState({
-      groups: { ...next.groups, [targetGroupId]: { ...group, tabIds, activeTabId: tabId } },
+      groups: { ...next.groups, [targetGroupId]: selectGroupTab(origin.groupId === targetGroupId ? target : group, tabId, tabIds) },
       tabs: { ...next.tabs, [tabId]: { ...moved, groupId: targetGroupId } },
     })
     this.activateTab(tabId)
@@ -2117,7 +2130,9 @@ export class ShellRuntime {
 
     const groups = {
       ...state.groups,
-      [targetGroupId]: { ...target, tabIds, activeTabId: source.activeTabId },
+      [targetGroupId]: selectGroupTab({
+        ...target, recentTabIds: [...(target.recentTabIds ?? []), ...(source.recentTabIds ?? [])],
+      }, source.activeTabId, tabIds),
     }
     delete groups[sourceGroupId]
 
@@ -3303,7 +3318,10 @@ export class ShellRuntime {
     }
     if (commandId.startsWith('window.focus-tab:')) {
       const tabId = commandId.slice('window.focus-tab:'.length)
-      if (this.getTab(tabId)) this.activateTab(tabId)
+      const tab = this.getTab(tabId)
+      const group = tab && this.getGroup(tab.groupId)
+      if (group?.activeTabId === tabId && this.focusedGroup()?.id !== group.id) this.#recordLayout('切换窗口')
+      if (tab) this.activateTab(tabId)
       return
     }
     if (commandId.startsWith('window.show:')) {
@@ -3587,13 +3605,16 @@ export class ShellRuntime {
     const groupMap = new Map<string, string>()
     for (const persisted of [...preset.groups].sort((a, b) => a.z - b.z)) {
       const tabs: TabView[] = []
+      const tabMap = new Map<string, string>()
       for (const persistedTab of persisted.tabs) {
         const type = this.#typeMap.get(persistedTab.typeId)
         if (!type || type.pluginId !== persistedTab.pluginId) continue
         if (!this.#pluginEnabled(persistedTab.pluginId)) continue
+        const id = `w${++this.#seq}`
+        tabMap.set(persistedTab.id, id)
         tabs.push(
           this.#insertTab({
-            id: `w${++this.#seq}`,
+            id,
             typeId: type.id,
             pluginId: persistedTab.pluginId,
             title: persistedTab.title || type.title,
@@ -3631,10 +3652,9 @@ export class ShellRuntime {
         displayState: maximized ? 'maximized' : 'normal',
         z: persisted.z,
         restoreGeometry: maximized ? persisted.restoreGeometry ?? base : undefined,
-        activeTabId: tabs.some((tab) => tab.id === persisted.activeTabId)
-          ? tabs.find((tab) => tab.id === persisted.activeTabId)!.id
-          : tabs[0]!.id,
+        activeTabId: tabMap.get(persisted.activeTabId) ?? tabs[0]!.id,
         tabIds: tabs.map((tab) => tab.id),
+        recentTabIds: persisted.recentTabIds?.flatMap((id) => tabMap.get(id) ?? []),
       }
       this.store.setState((state) => {
         const nextTabs = { ...state.tabs }
@@ -3749,6 +3769,7 @@ export class ShellRuntime {
         z: group.z,
         restoreGeometry: group.restoreGeometry,
         activeTabId: group.activeTabId,
+        recentTabIds: group.recentTabIds,
         tabs: group.tabIds
           .map((id) => tabs[id])
           .filter((tab): tab is TabView => Boolean(tab))

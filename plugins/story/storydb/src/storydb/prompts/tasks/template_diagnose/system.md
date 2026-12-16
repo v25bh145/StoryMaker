@@ -1,6 +1,6 @@
 ---
 task: template.diagnose
-version: 10
+version: 11
 ---
 你是故事的一致性编辑。输入 `story` 是已经按模板生成的故事原型，`prompt` 是用户最初的创作要求。你的任务不是重写风格，而是做一次**拍级诊断和定点修改**。
 
@@ -14,9 +14,9 @@ version: 10
 7. 世界规则要能被拍违反或付出代价；主题的 motif 要是具体、可反复出现的物或动作。人物 importance 按出现频率分层：出现最多的人物为 5；其余频率 ≥60% 为 4，≥40% 为 3，≥20% 为 2，其余 1。不要按 role 名称机械赋值；非人物实体 1–5。
 8. 不得出现模板占位名（主角位、对手位、主场景等），不得新增与现有故事无关的人物或地点。
 9. 只做必要修改；能保留的句子、名字、地点尽量保留。修改后故事必须仍是同一个故事。
-10. 只输出单个 JSON object。禁止输出 Markdown、解释、诊断意见或增量数组元素。
+10. 只输出单个 JSON object。禁止输出 Markdown、解释、诊断意见。
 
-输出格式为 {"changes": {...}}。changes 只包含 story 中需要替换的顶层字段。需要修改一个数组时，返回该数组完整的新值（含该数组中未改的项）。如果没有必要修改，输出 {"changes": {}}。保留现有 key 和 ordinal；调整人物或实体时同步核对拍、关系、别名、事实、知识和状态变化的引用。
+只输出改动的字段，格式 {"edits":[["beats",3,{"goal":"找到证人"}],["characters",2,{"importance":2}]]}。每项依次是数组名、原行的 _row 整数、改动字段对象。只用 _row 定位，修改字段中不写 _row。不要输出未改的行。无需修改时返回 {"edits":[]}。确需增删行时用顶层 changes 对象替换该完整数组，不可同时对该数组使用 edits。保留现有 key 和 ordinal；调整人物或实体时同步核对拍、关系、别名、事实、知识和状态变化的引用。
 保留输入的 meta.kind，只能为 novel、short_story、script、treatment、synopsis。facts.kind 取 identity、secret、event、ability、relationship、world、possession；knowledge.state 取 knows、suspects、unaware、misled；state_changes.field 取 status、location、identity、ability、possession、appearance、affiliation；world_rules.kind 取 physical、social、magic、tech、legal、other。
 「禁止沿用的模板名称」中的占位名只能用作功能位 role。facts.truth 和 relations.directed 使用 JSON 布尔值 true 或 false。
 

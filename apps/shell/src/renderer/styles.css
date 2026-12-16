@@ -724,7 +724,9 @@ body {
   overflow-anchor: none;
   background: light-dark(#f4f6f8, #181e28);
 }
-.context-item { display:grid; grid-template-columns:16px 1fr auto; gap:9px; height:30px }
+.context-menu { display:grid; grid-template-columns: 16px minmax(max-content, 1fr) auto; column-gap: 9px; padding-inline:14px }
+.context-menu > * { grid-column: 1 / -1 }
+.context-menu .context-item { display:grid; grid-template-columns:subgrid; gap:9px; height:30px; margin-inline:-10px; width:auto }
 .context-icon { font:16px system-ui; text-align:center }
-.context-accelerator { margin-left:12px; white-space:nowrap }
+.context-accelerator { margin-left:12px; white-space:nowrap; text-align:left }
 .context-icon::before { content: attr(data-symbol) }

@@ -150,13 +150,13 @@ def run_video_pipeline(
     fingerprint = sha256(json.dumps(model_inputs, ensure_ascii=False).encode()).hexdigest()
     model_work = work / "models" / fingerprint
     model_work.mkdir(parents=True, exist_ok=True)
-    observe.emit_phase("分析画面内容", done=3, total=8)
+    observe.emit_phase("分析画面内容", done=0, total=len(shots))
     evidences = _vision_stage(model_work, shots, cues, options, client=vlm, registry=registry, initial=early_evidences)
     logger.info("视觉证据 %d 条", sum(1 for item in evidences.values() if item.description))
 
     # Vision can resume with more evidence. Keep downstream caches tied to what the passes actually saw.
     analysis_inputs = {
-        "version": 2,
+        "version": 4 if options.compact_import else 2,
         "shots": [(shot.start_ms, shot.end_ms) for shot in shots],
         "evidence": [asdict(evidences[shot.index]) for shot in shots],
         "cues": [asdict(cue) for cue in cues],
@@ -186,7 +186,7 @@ def run_video_pipeline(
     logger.info("拍 %d 个", len(beat_spans))
 
     manuscript_title = options.manuscript_title or video_path.stem
-    observe.emit_phase("整理故事资料", done=6, total=8)
+    observe.emit_phase("整理故事资料")
     if llm is not None and options.use_llm:
         entity_data = _entity_stage(beat_spans, scene_spans, shots, evidences, cues, runner, work=analysis_work, options=options)
         logger.info("实体图 %d 个实体 / %d 条关系", len(entity_data.get("entities") or []), len(entity_data.get("relations") or []))
@@ -210,7 +210,7 @@ def run_video_pipeline(
         video_prototype,
         source,
         options,
-        prototype_only=prototype,
+        prototype_only=prototype, cues=cues,
     )
     elapsed = round(time.monotonic() - started, 1)
     artifacts = {
@@ -365,7 +365,7 @@ def _scan_with_vision(
                 ]
                 futures.append(pool.submit(
                     _vision_stage, Path(scratch) / str(shots[0].index), shots, story_cues,
-                    vision_options, client=client, registry=registry,
+                    vision_options, client=client, registry=registry, show_progress=False,
                 ))
 
             def enqueue(shots: list[Shot], cues: list[Cue]) -> None:
@@ -399,6 +399,7 @@ def _vision_stage(
     client: Any | None = None,
     registry: PromptRegistry | None = None,
     initial: Mapping[int, ShotEvidence] | None = None,
+    show_progress: bool = True,
 ) -> dict[int, ShotEvidence]:
     directory = work / "shot-evidence"
     directory.mkdir(parents=True, exist_ok=True)
@@ -434,11 +435,14 @@ def _vision_stage(
     native = not isinstance(client, GLMClient)
     vlm_runner = TaskRunner(GLMLLM(client, retry_rate_limits=False), registry or PromptRegistry(), options)
 
+    saved: set[int] = set()
+
     def save(shot: Shot, evidence: ShotEvidence) -> None:
         atomic_write_text(
             directory / f"shot-{shot.index + 1:04d}.json",
             json.dumps(asdict(evidence), ensure_ascii=False, default=_json_default),
         )
+        saved.add(shot.index)
 
     def work_one(shot: Shot) -> ShotEvidence:
         dialogue = " / ".join(cue.text for cue in cues_in_range(cues, shot.start_ms, shot.end_ms))
@@ -485,6 +489,8 @@ def _vision_stage(
         return complete
 
     group_size = _VISION_BATCH_SIZE if not native and client.model.lower().startswith("glm-4.6v") else 1
+    if options.compact_import and not native and group_size == 1:
+        group_size = 8
     remaining = deque(pending)
     failures: list[tuple[Shot, Exception]] = []
     max_workers = max(1, min(options.max_workers, 4 if native else 12))
@@ -498,7 +504,15 @@ def _vision_stage(
         batch = [remaining.popleft() for _ in range(count)]
         rate_limited: list[tuple[Shot, Exception]] = []
         groups = [batch[i:i + group_size] for i in range(0, len(batch), group_size)]
-        results = parallel_map(inspect_batch, groups, workers=workers)
+        saved.clear()
+
+        def progress(done, total):
+            if total > 1 and show_progress:
+                # Groups finish out of order. Count only saved evidence, including partial batches.
+                observe.emit_phase("分析画面内容", done=len(evidences) + len(saved), total=len(shots),
+                                   note=f"本轮已处理 {done}/{total} 批镜头")
+
+        results = parallel_map(inspect_batch, groups, workers=workers, progress=progress)
         for shot, result in (item for group in results for item in group):
             if result is None:
                 remaining.append(shot)
@@ -533,14 +547,15 @@ def _vision_stage(
                 ) from cause
             delay = max(retry_after, 2 ** rate_retries)
             retry_mode = "串行重试" if workers == 1 or len(remaining) <= group_size else "重试"
-            observe.emit_phase("分析画面内容", done=3, total=8,
-                               note=f"已完成 {len(evidences)}/{len(shots)} 镜，视觉模型限流，{delay} 秒后{retry_mode}")
+            if show_progress:
+                observe.emit_phase("分析画面内容", done=len(evidences), total=len(shots),
+                                   note=f"已完成 {len(evidences)}/{len(shots)} 镜，视觉模型限流，{delay} 秒后{retry_mode}")
             time.sleep(delay)
         else:
             rate_retries = 0
             workers = worker_limit if evidences else 1
-            if remaining:
-                observe.emit_phase("分析画面内容", done=3, total=8, note=f"已分析 {len(evidences)}/{len(shots)} 镜")
+            if remaining and show_progress:
+                observe.emit_phase("分析画面内容", done=len(evidences), total=len(shots), note=f"已分析 {len(evidences)}/{len(shots)} 镜")
 
     if not evidences and failures:
         raise VLMError("视觉模型未返回可用的镜头证据，请检查模型设置后重试", details={"failed": len(failures)}) from failures[0][1]
@@ -699,7 +714,10 @@ def _entity_stage(
     chunks = [list(range(start, min(start + batch_size, len(beats)))) for start in range(0, len(beats), batch_size)]
     graph["batch_count"] = max(1, len(chunks))
     def extract_batch(indexes: list[int]):
-        payload = _entity_payload(beats, scenes, shots, evidences, cues, indexes)
+        if options.compact_import:
+            payload = _entity_digest(beats, scenes, shots, evidences, cues, indexes)
+        else:
+            payload = _entity_payload(beats, scenes, shots, evidences, cues, indexes)
         try:
             result = extract_entities(runner, payload) if runner is not None else {}
         except LLMError as exc:
@@ -710,7 +728,8 @@ def _entity_stage(
             result = None
         return [(indexes, result)]
 
-    batches = parallel_map(extract_batch, chunks, workers=options.max_workers)
+    batches = parallel_map(extract_batch, chunks, workers=options.max_workers,
+                           progress=lambda done, total: observe.emit_phase("整理故事资料", done=done, total=total))
     results = [item for batch in batches for item in batch]
     graph["batch_count"] = max(1, len(results))
     for batch_index, (indexes, result) in enumerate(results):
@@ -720,6 +739,30 @@ def _entity_stage(
     if cache is not None and all(result is not None for _, result in results):
         atomic_write_text(cache, json.dumps(graph, ensure_ascii=False, indent=2))
     return graph
+
+
+def _entity_digest(beats, scenes, shots, evidences, cues, indexes):
+    """Send narrative and names once per beat. Full visual axes stay in _augment_entity_graph."""
+    rows = []
+    for i in indexes:
+        beat = beats[i]
+        group = scenes[beat.scene_start:beat.scene_end + 1]
+        people, places = {}, {}
+        for scene in group:
+            if scene.location_name:
+                places[scene.location_name] = None
+            for j in range(scene.shot_start, scene.shot_end + 1):
+                ev = evidences.get(j)
+                if ev:
+                    people.update(dict.fromkeys(m.name for m in ev.characters if m.name))
+                    if ev.location_name:
+                        places[ev.location_name] = None
+        start, end = shots[group[0].shot_start].start_ms, shots[group[-1].shot_end].end_ms
+        lines = [f"{c.speaker}：{c.text}" if c.speaker else c.text for c in cues_in_range(cues, start, end)]
+        summary = beat.summary or " / ".join(scene.summary for scene in group if scene.summary)
+        rows.append({"key": f"b{i}", "summary": summary, "characters": list(people),
+                     "locations": list(places), "dialogue": lines})
+    return {"beats": rows}
 
 
 def _entity_payload(
@@ -1285,7 +1328,9 @@ def _fill_scene_attrs(
             )
             for cue in cues_in_range(cues, shots[shot_index].start_ms, shots[shot_index].end_ms):
                 texts.append(cue.text)
-        payload.append({"index": index, "shots": shot_items, "dialogue": " / ".join(texts)[:800]})
+        if options.compact_import:
+            shot_items = [[s["description"], s["characters"], s["location"], s["shot_size"]] for s in shot_items]
+        payload.append({"index": index, "shots": shot_items, "dialogue": " / ".join(dict.fromkeys(texts))[:800]})
     attrs: list[dict[str, Any]] = []
     if runner is not None and options.use_llm:
         try:
@@ -1406,7 +1451,7 @@ def _refine_stage(
         max_workers=options.max_workers,
         log_level=options.log_level,
         strict=options.strict,
-        kind="script",
+        kind="script", compact_import=options.compact_import,
     )
     registry = prompts if prompts is not None else PromptRegistry()
     journal = CallJournal(build_options.work_dir) if build_options.work_dir else None
@@ -1496,6 +1541,7 @@ def _write_stage(
     options: VideoBuildOptions,
     *,
     prototype_only: bool = False,
+    cues: Sequence[Cue] = (),
 ) -> dict[str, Any]:
     title = options.manuscript_title or video.stem
     apply_chapter_overrides(
@@ -1538,6 +1584,8 @@ def _write_stage(
         ]
         if len(scene_ids) != len(scenes):
             raise PersistenceError(f"落库场数 {len(scene_ids)} 与视频场数 {len(scenes)} 不一致")
+        # The synthetic chapter is only for refinement. Do not transfer it to the first shot.
+        db.execute("UPDATE T3_2_scene SET body_md='' WHERE episode_id=?", (episode_id,))
         shot_ids_by_scene = write_shots(
             db.connection,
             scene_ids=scene_ids,
@@ -1548,6 +1596,25 @@ def _write_stage(
         shot_count = sum(len(shot_ids) for shot_ids in shot_ids_by_scene.values())
         if shot_count != len(shots):
             raise PersistenceError(f"落库镜头数 {shot_count} 与视频镜头数 {len(shots)} 不一致")
+        # Assign each subtitle once, even when it spans a cut.
+        dialogue: dict[int, list[str]] = {}
+        index = 0
+        for cue in sorted(cues, key=lambda c: c.start_ms):
+            while index + 1 < len(shots) and shots[index].end_ms <= cue.start_ms:
+                index += 1
+            dialogue.setdefault(index, []).append(f"{cue.speaker}：{cue.text}" if cue.speaker else cue.text)
+        for scene_index, ids in shot_ids_by_scene.items():
+            scene = scenes[scene_index]
+            count = 0
+            for index, identity in enumerate(ids, scene.shot_start):
+                description = evidences.get(index, ShotEvidence()).description
+                parts = [description, *dialogue.get(index, [])]
+                md = "\n\n".join(filter(None, parts))
+                if not md and index == scene.shot_start:
+                    md = scene.summary or scene.slugline or f"镜头 {index+1}（{shots[index].start_ms} ms）"
+                db.execute("UPDATE T3_4_shot SET body_md=? WHERE id=?", (md, identity))
+                count += len("".join(md.split()))
+            db.execute("UPDATE T3_2_scene SET word_count=? WHERE id=?", (count, scene_ids[scene_index]))
         beat_ids_by_ordinal = {
             int(row[0]): int(row[1]) for row in db.execute("SELECT ordinal, id FROM T2_1_beat")
         }

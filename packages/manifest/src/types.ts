@@ -125,6 +125,7 @@ export interface GroupRecord {
   z: number
   restoreGeometry?: Rect
   activeTabId: string
+  recentTabIds?: string[]
   tabs: TabRecord[]
 }
 
@@ -144,6 +145,7 @@ export interface PersistedGroup {
   displayState: DisplayState
   z: number
   activeTabId: string
+  recentTabIds?: string[]
   tabs: PersistedTab[]
   restoreGeometry?: Rect | null
 }

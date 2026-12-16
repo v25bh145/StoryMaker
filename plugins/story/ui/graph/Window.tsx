@@ -19,6 +19,8 @@ import './window.css'
 
 type Page = 'writing' | 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'annotations' | 'raw' | `records:${string}`
 
+type Navigation = { page: Page; rawTable: string; rawMatch?: RawMatch }
+
 interface Stats {
   meta: { title?: string }
   times: { recordCreated?: string; recordUpdated?: string; fileMtime?: string }
@@ -116,7 +118,8 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
     try {
       const schema = await call<{schemaVersion:number; currentSchemaVersion:number;tables:{name:string}[];views:{name:string}[]}>('story.schema',{path:dbPath},30000)
       if (request !== requestRef.current) return
-      setRawTables([...schema.tables,...schema.views].map(item=>item.name))
+      setRawTables([...schema.tables,...schema.views].map(item=>item.name)
+        .sort((a,b) => a.localeCompare(b, 'en', { numeric: true })))
       const old = schema.schemaVersion < schema.currentSchemaVersion
       setMigration(old)
       if(old){setData(null);return}
@@ -167,9 +170,31 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
     title: '有未保存的修改', message: '要放弃修改并切换页面吗？',
     buttons: ['留下', '放弃并切换'], cancelId: 0, defaultId: 0,
   }) === 1
+  const pageScope = JSON.stringify(['story-page', dbPath])
+  const sidebarScope = JSON.stringify(['story-sidebar', dbPath])
+  const recordNavigation = (next: Page, table = rawTable, match?: RawMatch) => {
+    if (next === page && (next !== 'raw' || (table === rawTable && match === rawMatch))) return
+    sdk.recordHistory('切换故事页面', pageScope, { page, rawTable, rawMatch },
+      { page: next, rawTable: table, rawMatch: match })
+  }
+  useEffect(() => sdk.onHistoryApply<Navigation>(pageScope, (target) => {
+    if (dirtyRef.current) throw new Error('请先保存或放弃当前页面的修改')
+    if (target.page === 'raw') {
+      setRawExpanded(true)
+      setRawTable(target.rawTable)
+      setRawMatch(target.rawMatch)
+    }
+    setPage(target.page)
+  }), [pageScope])
+  useEffect(() => sdk.onHistoryApply<boolean>(sidebarScope, setSidebar), [sidebarScope])
+  const toggleSidebar = () => {
+    sdk.recordHistory('切换故事侧边栏', sidebarScope, sidebar, !sidebar)
+    setSidebar(!sidebar)
+  }
   const openRaw = async (table: string, match?: RawMatch) => {
     if (page === 'raw' && table === rawTable && !match) return
     if (!await canLeave()) return
+    recordNavigation('raw', table, match)
     setRawExpanded(true)
     setRawTable(table)
     setRawMatch(match)
@@ -177,6 +202,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   }
   const navigate = async (next: Page) => {
     if (next !== page && !await canLeave()) return
+    recordNavigation(next)
     if (next === 'raw') setRawMatch(undefined)
     setPage(next)
   }
@@ -297,7 +323,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
     }}}><div className="story-window">
       <header className="story-file">
         <button aria-expanded={sidebar} aria-label={sidebar?t('隐藏侧边栏','Hide sidebar'):t('显示侧边栏','Show sidebar')}
-          title={sidebar?t('隐藏侧边栏','Hide sidebar'):t('显示侧边栏','Show sidebar')} onMouseDown={e=>e.preventDefault()} onClick={()=>setSidebar(!sidebar)}>
+          title={sidebar?t('隐藏侧边栏','Hide sidebar'):t('显示侧边栏','Show sidebar')} onMouseDown={e=>e.preventDefault()} onClick={toggleSidebar}>
           <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor"><rect x="1" y="1" width="16" height="14" rx="2"/><path d="M6 1v14"/></svg>
         </button><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? t('正在读取…', 'Loading…') : t('刷新', 'Refresh')}</button></header>
       <div className="story-workspace">
@@ -324,6 +350,7 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
                   onClick={() => void openRaw(table)}>{table}</button>)}
               </div>
             </details>
+            <hr/>
             <div className="story-nav-group">
               {navButton('review', t('审阅', 'Review'))}
             </div>

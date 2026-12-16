@@ -27,21 +27,22 @@ def _scaled(probe: Probe, edge: int) -> str:
     return f"w={max(2, round(probe.width * ratio / 2) * 2)}:h={max(2, round(probe.height * ratio / 2) * 2)}"
 
 
-def _decode(ffmpeg: str, probe: Probe, start: int, stop: float, scratch: Path) -> tuple[list[int], list[Path]]:
+def _decode(ffmpeg: str, probe: Probe, start: int, stop: float, scratch: Path, *, hardware: bool) -> tuple[list[int], list[Path]]:
     cuts = scratch / "cuts.txt"
     # Decode with VideoToolbox and resize before transferring frames to the CPU.
     graph = (
         f"[0:v:0]split=2[detect][sample];"
         f"[detect]scale_vt={_scaled(probe, 320)},hwdownload,format=nv12,"
-        "select='gt(scene,0.23)',metadata=print:file=cuts.txt[cut];"
+        "select='gt(scene,0.23)',metadata=print:file=cuts.txt,nullsink;"
         f"[sample]fps={_SAMPLE_FPS},scale_vt={_scaled(probe, 960)},hwdownload,format=nv12[img]"
     )
+    if not hardware:
+        graph = graph.replace("scale_vt=", "scale=").replace(",hwdownload,format=nv12", ",format=yuv420p")
     command = [
         ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
-        "-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld",
+        *(["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"] if hardware else ["-threads", "2"]),
         "-ss", str(start), "-t", str(stop - start), "-i", str(probe.path),
         "-filter_complex_threads", "2", "-filter_complex", graph,
-        "-map", "[cut]", "-f", "null", "-",
         "-map", "[img]", "-c:v", "mjpeg", "-threads", "1", "-q:v", "4", "sample-%05d.jpg",
     ]
     subprocess.run(command, cwd=scratch, check=True, capture_output=True, timeout=150)
@@ -79,7 +80,7 @@ def scan_video(
     on_shots: Callable[[list[Shot], list[Cue]], None] | None = None,
 ) -> tuple[list[Shot], list[Cue]] | None:
     """Use VideoToolbox where available. Other sources can use the regular decoders."""
-    if sys.platform != "darwin" or probe.duration_sec < 300 or probe.rotation or min(probe.width, probe.height) < 2:
+    if probe.duration_sec < 300 or probe.rotation or min(probe.width, probe.height) < 2:
         return None
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
@@ -94,7 +95,16 @@ def scan_video(
                 stop = min(start + _CHUNK_SEC, probe.duration_sec)
                 scratch = root / str(start)
                 scratch.mkdir()
-                times, frames = _decode(ffmpeg, probe, start, stop, scratch)
+                hardware = sys.platform == "darwin" and max(probe.width, probe.height) > 960
+                try:
+                    times, frames = _decode(ffmpeg, probe, start, stop, scratch, hardware=hardware)
+                except (subprocess.SubprocessError, ValueError):
+                    if not hardware:
+                        raise
+                    # Keep already submitted vision batches and isolate any partial files.
+                    scratch = scratch / "software"
+                    scratch.mkdir()
+                    times, frames = _decode(ffmpeg, probe, start, stop, scratch, hardware=False)
                 samples = []
                 if ocr_fps:
                     if not hasattr(decoder, "ocr"):
@@ -139,5 +149,5 @@ def scan_video(
             cues = _group_ocr_samples(samples, step_ms=step_ms) if step_ms else []
             return shots, cues
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        logger.info("视频硬件解码不可用，改用常规解码：%s", type(exc).__name__)
+        logger.info("视频分段解码不可用，改用常规解码：%s", type(exc).__name__)
         return None

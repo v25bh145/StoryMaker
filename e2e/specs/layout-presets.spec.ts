@@ -141,7 +141,7 @@ test.describe('布局预设', () => {
       expect(preset.groups[0]!.tabs[0]!.sessionState).toBeNull()
 
       // 让当前窗口的内部信息变一下：再加一个根目录。
-      await sm.frame('g1').locator('.tool-button[title="添加文件夹"]').click()
+      await sm.frame('g1').locator('.tool-button[title^="添加文件夹"]').click()
       await expect
         .poll(async () => sm.frame('g1').locator('.toolbar-count').innerText())
         .toBe('2 个位置')

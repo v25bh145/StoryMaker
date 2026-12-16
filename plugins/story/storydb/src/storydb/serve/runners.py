@@ -39,11 +39,22 @@ MAX_WARNINGS = 5
 
 
 def run_beat_summary(job: Mapping[str, Any]) -> dict[str, Any]:
-    return analyze_summary(job, llm=text_model(job.get("models", {})))
+    return analyze_summary(job, llm=text_model(_fast_models(job)))
+
+
+def _fast_models(job):
+    # Keep explicit reasoning preferences. Avoid provider-default thinking for structured extraction.
+    result = {}
+    for key, config in job.get("models", {}).items():
+        if config.get("provider") in ("deepseek", "glm", "qwen") and not config.get("reasoning"):
+            config = {**config, "reasoning": "none"}
+        result[key] = config
+    return result
 
 
 def run_story_generate(job: Mapping[str, Any]) -> dict[str, Any]:
-    return analyze_story(job, llm=text_model(job.get("models", {})))
+    models = _fast_models(job)
+    return analyze_story(job, llm=text_model(models))
 
 #: 所有类型都保留的键。
 COMMON_KEYS = ("db_path", "warnings", "usage", "elapsed_sec")
@@ -116,14 +127,16 @@ def _path(value: Any) -> Path | None:
 
 def _build_options(args: Mapping[str, Any]) -> BuildOptions:
     return BuildOptions(
+        compact_import=True, beat_summary_chars=96, max_workers=48,
         overwrite=bool(args.get("overwrite", False)),
         work_dir=_path(args.get("work_dir")),
         kind=args.get("kind"),
     )
 
 
-def _video_options(args: Mapping[str, Any]) -> VideoBuildOptions:
+def _video_options(args: Mapping[str, Any], *, compact_import: bool = False) -> VideoBuildOptions:
     return VideoBuildOptions(
+        compact_import=compact_import,
         overwrite=bool(args.get("overwrite", False)),
         work_dir=_path(args.get("work_dir")),
         manuscript_title=args.get("manuscript_title"),
@@ -137,7 +150,7 @@ def _video_options(args: Mapping[str, Any]) -> VideoBuildOptions:
 # ---------------------------------------------------------------- 执行体
 def run_build_text(job: Mapping[str, Any]) -> dict[str, Any]:
     args = job["args"]
-    result = build_text_story(Path(args["source"]), Path(args["db_path"]), llm=text_model(job.get("models", {})), options=_build_options(args))
+    result = build_text_story(Path(args["source"]), Path(args["db_path"]), llm=text_model(_fast_models(job)), options=_build_options(args))
     return trim_result("build_text", result.to_dict())
 
 
@@ -146,9 +159,9 @@ def run_build_video(job: Mapping[str, Any]) -> dict[str, Any]:
     result = build_video_story(
         Path(args["source"]),
         _path(args.get("db_path")),
-        llm=text_model(job.get("models", {})),
-        vlm=vision_model(job.get("models", {})),
-        options=_video_options(args),
+        llm=text_model(_fast_models(job)),
+        vlm=vision_model(_fast_models(job)),
+        options=_video_options(args, compact_import=True),
     )
     return trim_result("build_video", result.to_dict())
 
@@ -163,8 +176,8 @@ def run_video_add_episode(job: Mapping[str, Any]) -> dict[str, Any]:
         Path(args["source"]),
         Path(args["db_path"]),
         int(args["manuscript_id"]),
-        llm=text_model(job.get("models", {})),
-        vlm=vision_model(job.get("models", {})),
+        llm=text_model(_fast_models(job)),
+        vlm=vision_model(_fast_models(job)),
         options=options,
     )
     return trim_result("video_add_episode", result.to_dict())
@@ -173,12 +186,12 @@ def run_video_add_episode(job: Mapping[str, Any]) -> dict[str, Any]:
 def run_arrange(job: Mapping[str, Any]) -> dict[str, Any]:
     args = job["args"]
     options = ArrangeOptions(
-        mode=str(args.get("mode") or "text"),
+        max_workers=16, mode=str(args.get("mode") or "text"),
         form=args.get("form"),
         episode_count=args.get("episode_count"),
         report_path=_path(args.get("report_path")),
     )
-    result = arrange(Path(args["db_path"]), str(args["prompt"]), llm=text_model(job.get("models", {})), options=options)
+    result = arrange(Path(args["db_path"]), str(args["prompt"]), llm=text_model(_fast_models(job)), options=options)
     return trim_result("arrange", result.to_dict())
 
 
@@ -189,8 +202,8 @@ def run_render(job: Mapping[str, Any]) -> dict[str, Any]:
         [int(value) for value in args["manuscript_ids"]],
         str(args["prompt"]),
         Path(args["out_dir"]),
-        llm=text_model(job.get("models", {})),
-        options=RenderOptions(include_heading=bool(args.get("include_heading", True)), resume_id=job.get("id")),
+        llm=text_model(_fast_models(job)),
+        options=RenderOptions(max_workers=12, include_heading=bool(args.get("include_heading", True)), resume_id=job.get("id")),
     )
     if result.manuscripts and all(manuscript.status == "failed" for manuscript in result.manuscripts):
         raise RenderError(result.manuscripts[0].error or "没有生成可用的渲染结果")
@@ -204,7 +217,7 @@ def run_template(job: Mapping[str, Any]) -> dict[str, Any]:
         result = abstract_template(
             Path(args["db_path"]),
             Path(args["out_db"]),
-            llm=text_model(job.get("models", {})),
+            llm=text_model(_fast_models(job)),
             options=TemplateOptions(),
         )
         return trim_result("template", result.to_dict())
@@ -213,7 +226,7 @@ def run_template(job: Mapping[str, Any]) -> dict[str, Any]:
             Path(args["template_db"]),
             Path(args["out_db"]),
             str(args["prompt"]),
-            llm=text_model(job.get("models", {})),
+            llm=text_model(_fast_models(job)),
             options=TemplateOptions(),
         )
         return trim_result("instantiate", result.to_dict())
@@ -244,11 +257,11 @@ def run_init_story(job: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def run_story_seed(job: Mapping[str, Any]) -> dict[str, Any]:
-    return story_seed.analyze(job, llm=text_model(job.get("models", {})))
+    return story_seed.analyze(job, llm=text_model(_fast_models(job)))
 
 
 def run_continuity(job: Mapping[str, Any]) -> dict[str, Any]:
-    return continuity.analyze(job, llm=text_model(job.get("models", {})))
+    return continuity.analyze(job, llm=text_model(_fast_models(job)))
 
 
 RUNNERS = {

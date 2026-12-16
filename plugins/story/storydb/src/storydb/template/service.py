@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +131,19 @@ def _abstract_digest(runner: TaskRunner, digest: dict[str, Any]) -> dict[str, An
         "world_rules": digest["world_rules"][:24],
         "themes": digest["themes"][:24],
     }
+
+
+def _write_instance_body(db):
+    """Start the editable manuscript from the instantiated beats, never the source template."""
+    title, form = db.execute("SELECT title,kind FROM T0_1_meta WHERE id=1").fetchone()
+    manuscript = db.execute("INSERT INTO T3_5_manuscript(title,form) VALUES (?,?)", (title, form)).lastrowid
+    chapter = db.execute("INSERT INTO T3_1_episode(no,title,manuscript_id) VALUES (1,?,?)",
+                         (title, manuscript)).lastrowid
+    for beat, ordinal, name, summary in db.execute("SELECT id,ordinal,title,summary FROM T2_1_beat ORDER BY ordinal"):
+        md = summary or name
+        scene = db.execute("""INSERT INTO T3_2_scene(episode_id,ordinal,slugline,summary,body_md,word_count)
+            VALUES (?,?,?,?,?,?)""", (chapter, ordinal, name, summary, md, len("".join(md.split())))).lastrowid
+        db.execute("INSERT INTO T3_3_scene_beat(scene_id,beat_id) VALUES (?,?)", (scene, beat))
 
 
 def _abstract_prototype(runner, digest, opts, lexicon, history=None):
@@ -290,6 +304,37 @@ def _normalize_instance(data: Any) -> Any:
     return data
 
 
+def _number_rows(story):
+    """Ephemeral diagnosis addresses, independent of keys and narrative ordering."""
+    return {k: [{"_row": i, **row} if isinstance(row, dict) else row for i, row in enumerate(v, 1)]
+            if isinstance(v, list) else v for k, v in story.items()}
+
+
+def _merge_diagnosis(story, output):
+    """Only patch existing numbered rows. The complete result is validated afterwards."""
+    if not isinstance(output, dict) or not output or not output.keys() <= {"edits", "changes"}:
+        return output
+    changes, edits = output.get("changes", {}), output.get("edits", [])
+    if not isinstance(changes, dict) or not changes.keys() <= story.keys() or not isinstance(edits, list):
+        raise ValueError("诊断需要有效的 changes 和 edits")
+    candidate = deepcopy({**story, **changes})
+    for table in changes:
+        if isinstance(candidate[table], list):
+            for row in candidate[table]:
+                if isinstance(row, dict):
+                    row.pop("_row", None)
+    for edit in edits:
+        if not isinstance(edit, list) or len(edit) != 3:
+            raise ValueError("每项诊断修正需给出数组名、行号和修改字段")
+        table, number, fields = edit
+        rows = candidate.get(table) if isinstance(table, str) else None
+        if (not isinstance(rows, list) or table in changes or type(number) is not int or not 1 <= number <= len(rows)
+                or not isinstance(rows[number - 1], dict) or not isinstance(fields, dict) or "_row" in fields):
+            raise ValueError("无效的修正，请按原数组的 _row 编号定位，不要同时替换该数组")
+        rows[number - 1].update(fields)
+    return candidate
+
+
 def instantiate_template_db(
     template_db: str | Path,
     out_db: str | Path,
@@ -343,16 +388,12 @@ def instantiate_template_db(
     )
     if opts.diagnose:
         def normalize_diagnosis(output):
-            if isinstance(output, dict) and output.keys() == {"changes"} and isinstance(output["changes"], dict):
-                changes = output["changes"]
-                if changes.keys() <= data.keys():
-                    return _normalize_instance({**data, **changes})
-            return _normalize_instance(output)
+            return _normalize_instance(_merge_diagnosis(data, output))
 
         try:
             data = runner.run(
                 "template.diagnose",
-                {"story": data, "prompt": prompt, "禁止沿用的模板名称": sorted(template_names)},
+                {"story": _number_rows(data), "prompt": prompt, "禁止沿用的模板名称": sorted(template_names)},
                 normalize=normalize_diagnosis,
                 validate=validate_output,
                 max_repair_output_chars=INSTANCE_REPAIR_OUTPUT_CHARS,
@@ -375,7 +416,8 @@ def instantiate_template_db(
     observe.emit_phase("校验并保存故事库", done=2, total=3)
     validate_instance(prototype, template_names=template_names)
     observe.begin_commit(str(target))
-    persisted = persist(prototype, None, target, story=False, overwrite=opts.overwrite)
+    persisted = persist(prototype, None, target, story=False, overwrite=opts.overwrite,
+                        finalize=_write_instance_body)
     return InstantiateResult(
         db_path=target,
         counts=persisted.counts,

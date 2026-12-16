@@ -260,6 +260,8 @@ def apply(path: str, job, index, opening, *, jobs) -> dict:
                     if ordinal == 1:
                         for person_id in cast:
                             db.execute("INSERT INTO T2_2_beat_entity(beat_id,entity_id) VALUES (?,?)", (identity, person_id))
+                md = "\n\n".join(row[0] for row in db.execute("SELECT summary FROM T2_1_beat ORDER BY ordinal"))
+                db.execute("UPDATE T3_2_scene SET body_md=?,word_count=? WHERE id=?", (md, len("".join(md.split())), scene))
             fsync_file(scratch)
             os.link(scratch, target)
             fsync_dir(target.parent)

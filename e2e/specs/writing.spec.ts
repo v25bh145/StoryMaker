@@ -20,7 +20,10 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
       context = input
       return {
         reply: '可以照应前文。',
-        suggestions: [{ op: 'replace', paragraph: 3, original: '终于。', text: '终于到了。', reason: '写清动作' }],
+        suggestions: [
+          { op: 'replace', paragraph: 3, original: '终于。', text: '终于到了。', reason: '写清动作' },
+          { op: 'after', paragraph: 2, original: '船开了。', text: '海风很大。', reason: '补充环境' },
+        ],
       }
     }
     return {
@@ -102,7 +105,24 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     await expect(frame.getByText('可以照应前文。')).toBeVisible({ timeout: 12000 })
     expect(context).toContain('节点上下文')
     expect(context).toContain('delta')
-    await frame.getByText('采纳', { exact: true }).click()
+    const assistant = frame.getByRole('dialog', { name: '页内创作助手' })
+    await expect(assistant.getByText('在任务管理中查看')).toBeVisible()
+    await expect(assistant.getByRole('progressbar')).toHaveAttribute('value', '100')
+    await expect(assistant.getByText('随请求发送本章原文与增量')).toHaveCount(0)
+    await assistant.getByText('忽略', { exact: true }).last().click()
+    await expect(assistant.locator('article.ignored')).toHaveCount(1)
+    await expect(assistant.getByText('已忽略 1 条')).toBeVisible()
+    await assistant.getByText('全部采纳').click()
+    await expect(editor).not.toContainText('海风很大。')
+    await assistant.getByText('取消忽略').click()
+    await assistant.getByText('取消采纳').click()
+    await expect(editor).toContainText('终于。')
+    await assistant.getByText('全部采纳').click()
+    await expect(editor).toContainText('海风很大。')
+    await assistant.getByText('取消采纳').last().click()
+    await expect(editor).not.toContainText('海风很大。')
+    await assistant.getByText('取消采纳').click()
+    await assistant.getByText('采纳', { exact: true }).first().click()
     await expect(editor).toContainText('终于到了。')
     await frame.locator('.writing-close').click()
     await sm.command('app.undo')
@@ -117,6 +137,7 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     await expect(frame.getByText('确认并写入')).toHaveCount(0)
     await expect(frame.getByText('不分析直接写入')).toBeVisible()
     await frame.getByText('分析入库内容').click()
+    await expect(frame.locator('.review-body').getByText('在任务管理中查看')).toBeVisible()
     await expect(frame.getByText(/主角登船/)).toBeVisible({ timeout: 12000 })
     await frame.getByText('确认并写入').click()
     await expect(frame.locator('.review-body')).toHaveCount(0)
@@ -136,6 +157,8 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
       id: 1,
     })
     expect(record.fields.name).toBe('程青')
+    await expect(frame.locator('.crumbs b.modified')).toHaveCount(0)
+    await expect(editor.locator('[data-line]')).toHaveCount(3)
     await editor.locator('p').last().click()
     await sm.page.keyboard.press('End')
     await sm.page.keyboard.insertText('未入库')
@@ -146,6 +169,17 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     const reopened = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
     const restored = sm.frame(reopened.groupId)
     await expect(restored.locator('.writing-editor')).toContainText('未入库')
+    await expect(restored.locator('.crumbs b.modified')).toHaveText('M')
+    await expect(restored.locator('.writing-line.modify')).toHaveAttribute('data-line', '3')
+    await restored.getByRole('button', { name: '查看对比改动' }).click()
+    const compare = restored.getByRole('dialog', { name: '查看对比改动' })
+    await expect(compare.locator('.minus')).toContainText('终于到了。')
+    await expect(compare.locator('.plus')).toContainText('未入库')
+    await expect(compare.locator('.compare-action small')).toHaveText(/\d{4}/)
+    await compare.getByTitle('恢复到库中正文').click()
+    await expect(restored.locator('.writing-editor')).not.toContainText('未入库')
+    await expect(restored.locator('.crumbs b.modified')).toHaveCount(0)
+    await compare.getByLabel('关闭').click()
     await expect(restored.locator('.writing-margin')).toContainText('检查时间')
     await expect(restored.locator('.link-mark')).toHaveCount(2)
     await expect(restored.locator('.writing-margin')).not.toContainText('目标已删除')
@@ -156,6 +190,55 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     await expect
       .poll(() => restored.locator('.writing-editor').evaluate((el) => el.ownerDocument.getSelection()?.toString()))
       .toContain('青登船')
+    const body = restored.locator('.writing-editor')
+    await body.locator('p').last().click()
+    await sm.page.keyboard.press('End')
+    await sm.page.keyboard.press('Enter')
+    await sm.page.keyboard.insertText('临时段落')
+    await expect(body.locator('.add')).toHaveAttribute('data-line', '4')
+    await restored.getByRole('button', { name: '查看对比改动' }).click()
+    await compare.getByTitle('恢复到库中正文').click()
+    await compare.getByLabel('关闭').click()
+    await expect(body.locator('p')).toHaveCount(3)
+    await body.locator('p').last().click()
+    await body.evaluate((el) => {
+      const ps = el.querySelectorAll('p')
+      el.ownerDocument.getSelection()!.setBaseAndExtent(ps[1], ps[1].childNodes.length, ps[2], ps[2].childNodes.length)
+    })
+    await sm.page.keyboard.press('Backspace')
+    await expect(body.locator('.deleted-below')).toHaveAttribute('data-line', '2')
+    await restored.getByRole('button', { name: '查看对比改动' }).click()
+    await compare.getByTitle('恢复到库中正文').click()
+    await compare.getByLabel('关闭').click()
+    await expect(body.locator('p').last()).toHaveText('终于到了。')
+    await expect(restored.locator('.crumbs b.modified')).toHaveCount(0)
+    await body.locator('p').first().click()
+    await sm.page.keyboard.press('End')
+    await sm.page.keyboard.insertText('额外内容')
+    await restored.getByRole('button', { name: '查看对比改动' }).click()
+    await compare.getByTitle('恢复到库中正文').click()
+    await compare.getByLabel('关闭').click()
+    await expect(body.locator('.note-mark')).toHaveCount(2)
+    await expect(body.locator('.link-mark')).toHaveCount(2)
+    await expect(restored.locator('.crumbs b.modified')).toHaveCount(0)
+    await restored.locator('.story-data-nav summary').click()
+    await expect(restored.locator('.raw-table-nav button').first()).toBeVisible()
+    const tables = await restored.locator('.raw-table-nav button').allTextContents()
+    expect(tables).toEqual([...tables].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })))
+    const [graph] = await sm.windows({ typeId: 'story-graph' })
+    const tab = graph.tabs.find((t) => t.typeId === 'story-graph')!
+    for (const i of [0, 1]) {
+      await restored.locator('.crumb-title').nth(i).click()
+      await expect
+        .poll(
+          async () =>
+            (await sm.windows({ typeId: 'story-detail' }))
+              .flatMap((w) => w.tabs)
+              .filter((t) => t.typeId === 'story-detail').length
+        )
+        .toBe(i + 1)
+      await sm.command('window.focus-tab:' + tab.id)
+    }
   } finally {
     model.close()
     await sm.dispose()

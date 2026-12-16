@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import random
 import ssl
 import time
 import urllib.error
@@ -176,11 +177,18 @@ class DeepSeekLLM:
             if not request.json_mode and provider == "openai":
                 reasoning = "none"
         configure_request(payload, provider, reasoning)
+        # A stalled first connection otherwise holds up every other completed
+        # partition for the profile timeout (normally four minutes). Keep the
+        # configured timeout on the final attempt and on long-form generation.
+        fast_import = (not self._timeout_overridden and request.timeout_sec is None
+                       and reasoning == "none" and provider == "deepseek"
+                       and request.task.startswith(("extract.", "judge.", "merge.", "video.")))
         last_error: LLMRequestError | None = None
         for attempt in range(self.max_retries + 1):
             try:
                 try:
-                    body = self._post(self._url(), payload, timeout)
+                    attempt_timeout = min(timeout, 25 + 10 * attempt) if fast_import and attempt < self.max_retries else timeout
+                    body = self._post(self._url(), payload, attempt_timeout)
                 except LLMContextError as exc:
                     if not apply_output_cap(payload, exc.details.get("max_output_tokens", 0)):
                         raise
@@ -191,7 +199,11 @@ class DeepSeekLLM:
                 last_error = exc
                 if not exc.details.get("retryable") or attempt >= self.max_retries:
                     raise
-                self.sleep(min(2 ** attempt, 8))
+                delay = min(2 ** attempt, 8)
+                if exc.details.get("status") == 429:
+                    # Prevent a whole partition pool from retrying simultaneously.
+                    delay = max(delay, exc.details.get("retry_after", 0)) + random.uniform(0, delay)
+                self.sleep(delay)
             except LLMOutputError:
                 raise
         raise last_error or LLMRequestError("LLM 请求失败", details={"task": request.task})
@@ -207,9 +219,19 @@ class DeepSeekLLM:
                 "Authorization": f"Bearer {self.api_key}",
             },
         )
+        deadline = time.monotonic() + timeout
         try:
             with urllib.request.urlopen(request, timeout=timeout, context=self._tls_context) as response:
-                raw = response.read()
+                # Non-streaming endpoints can send whitespace keepalives. A socket
+                # inactivity timeout alone never expires on such a connection.
+                if isinstance(response, http.client.HTTPResponse):
+                    raw = bytearray()
+                    while chunk := response.read1(65536):
+                        raw.extend(chunk)
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError()
+                else:
+                    raw = response.read()
         except urllib.error.HTTPError as exc:
             status = int(exc.code)
             with exc:
@@ -217,10 +239,15 @@ class DeepSeekLLM:
             if limits is not None or status == 413:
                 raise LLMContextError("模型请求超出长度限制", details={"status": status, **(limits or {})}) from exc
             retryable = status == 429 or 500 <= status < 600
-            raise LLMRequestError(
-                f"LLM 请求失败（HTTP {status}）",
-                details={"status": status, "retryable": retryable},
-            ) from exc
+            details = {"status": status, "retryable": retryable}
+            after = exc.headers.get("Retry-After", "") if exc.headers else ""
+            if status == 429 and after.isdecimal():
+                details["retry_after"] = int(after)
+            message = {
+                402: "模型服务余额不足，请充值或更换模型后重试",
+                429: "模型服务持续限流，请稍后重试",
+            }.get(status, "LLM 请求失败")
+            raise LLMRequestError(f"{message}（HTTP {status}）", details=details) from exc
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
             raise LLMRequestError(
                 "LLM 网络请求失败",

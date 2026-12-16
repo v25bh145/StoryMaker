@@ -16,7 +16,7 @@ export type Library = {
   notes: (Note & { episode_id: number })[]
 }
 export type Unit = { key: string; title: string; scene?: string; md: string }
-export type Work = { base: string; original: Block[]; value: Chapter; dirty: boolean }
+export type Work = { times?: Record<string, number>; base: string; original: Block[]; value: Chapter; dirty: boolean }
 export type Workspace = {
   current?: number
   recent: Record<number, number>
@@ -33,6 +33,12 @@ export const chapterName = (lib: Library, ep: Episode) =>
   (ep.title || '')
 
 export function units(lib: Library, episode: number): Unit[] {
+  const byScene = new Map<number, Library['shots']>()
+  for (const shot of lib.shots) {
+    const list = byScene.get(shot.scene_id)
+    if (list) list.push(shot)
+    else byScene.set(shot.scene_id, [shot])
+  }
   return lib.scenes
     .filter((s) => s.episode_id === episode)
     .flatMap<Unit>((scene) => {
@@ -40,7 +46,7 @@ export function units(lib: Library, episode: number): Unit[] {
         '场 ' +
         scene.ordinal +
         (scene.slugline && scene.slugline !== '场 ' + scene.ordinal ? ' · ' + scene.slugline : '')
-      const shots = lib.shots.filter((s) => s.scene_id === scene.id)
+      const shots = byScene.get(scene.id) ?? []
       if (!shots.length) return [{ key: 'scene:' + scene.id, title, md: scene.body_md }]
       return shots.map((shot, i) => ({
         key: 'shot:' + shot.id,
@@ -132,33 +138,29 @@ export function restoreAnchors(editor: Editor, value: Chapter): Chapter {
 
 // Position mapping follows actual edits, never the first string matching a quote.
 export function edited(editor: Editor, tr: Transaction, chapter: Chapter): Chapter {
-  const old = new Map<number, Block>()
-  tr.before.forEach((node, pos, i) => {
-    const mapped = tr.mapping.mapResult(pos + 1, 1)
-    if (!mapped.deletedAcross && chapter.blocks[i]) old.set(mapped.pos, chapter.blocks[i])
-  })
-  const positions = [...old.entries()]
-  let index = 0
-  const blocks: Block[] = []
-  editor.state.doc.forEach((node, pos, i) => {
-    while (index < positions.length && positions[index][0] <= pos) index++
-    const candidate = positions[index]
-    const previous =
-      tr.getMeta('writingReplacement') === i
-        ? chapter.blocks[i]
-        : candidate && candidate[0] < pos + node.nodeSize
-          ? candidate[1]
-          : undefined
-    const md =
-      previous && tr.before.maybeChild(i) === node
-        ? previous.md
-        : editor.markdown!.serialize({ type: 'doc', content: [node.toJSON()] })
-    blocks.push({
-      id: previous?.id ?? uid(),
-      md,
-      owner: previous?.owner ?? blocks[i - 1]?.owner ?? chapter.blocks[0].owner,
+  const blocks: Block[] = tr.getMeta('writingBlocks') ?? []
+  if (!blocks.length) {
+    const positions: { pos: number; index: number }[] = []
+    tr.before.forEach((_node, pos, index) => {
+      const mapped = tr.mapping.mapResult(pos + 1, 1)
+      if (!mapped.deletedAcross && chapter.blocks[index]) positions.push({ pos: mapped.pos, index })
     })
-  })
+    let cursor = 0
+    editor.state.doc.forEach((node, pos) => {
+      while (cursor < positions.length && positions[cursor].pos <= pos) cursor++
+      const match = positions[cursor]
+      const previous = match && match.pos < pos + node.nodeSize ? chapter.blocks[match.index] : undefined
+      if (previous && tr.before.child(match.index) === node) {
+        blocks.push(previous)
+        return
+      }
+      blocks.push({
+        id: previous?.id ?? uid(),
+        md: editor.markdown!.serialize({ type: 'doc', content: [node.toJSON()] }),
+        owner: previous?.owner ?? blocks.at(-1)?.owner ?? chapter.blocks[0].owner,
+      })
+    })
+  }
   const remap = <T extends Anchor>(a: T): T => {
     if (a.start < 0) return a
     const start = tr.mapping.map(a.start, 1),

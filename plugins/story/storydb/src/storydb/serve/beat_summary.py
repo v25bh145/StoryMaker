@@ -13,7 +13,7 @@ from ..extract.runner import TaskRunner
 from ..llm import require_llm
 from ..prompts import PromptRegistry
 from ..types import BuildOptions
-from . import data, memory, observe, read, records
+from . import data, memory, observe, organize, read, records
 
 
 BEAT_TABLE = data.NODE_TYPES["beat"]["table"]
@@ -319,7 +319,8 @@ def _context(db: StoryDB, args: dict) -> dict:
     for kind in sorted(NODE_KINDS | {"beat"}):
         definition = data.NODE_TYPES[kind]
         table = definition["table"]
-        columns = data.table_meta(db, table)["columns"]
+        meta = data.table_meta(db, table)
+        columns = meta["columns"]
         label = definition["labelField"]
         important = {
             "kind", "from_entity_id", "to_entity_id", "target_entity_id", "entity_id",
@@ -328,12 +329,12 @@ def _context(db: StoryDB, args: dict) -> dict:
         columns_sql = ", ".join(["id", f"{quote(label)} AS label", *[quote(col["name"]) for col in columns if col["name"] in important and col["name"] != label]])
         # Prefer names already present in the abstract. Keep a bounded work context.
         rows = db.execute(
-            f"SELECT {columns_sql} FROM {quote(table)} ORDER BY instr(?, {quote(label)}) > 0 DESC, id LIMIT 180",
+            f"SELECT {columns_sql} FROM {quote(table)} ORDER BY instr(?, {quote(label)}) > 0 DESC, id LIMIT 24",
             (args["summary"],),
         )
         context[kind] = [projected for row in rows
                          if (projected := memory.context_row(kind, dict(row), story_memory, args, display_label=True))]
-        fields[kind] = [column for column in columns if not column["readonly"]]
+        fields[kind] = organize.spec(meta)["fields"]
     beat = _lookup(db, BEAT_TABLE, args.get("beat_id"))
     before_fields = args.get("beforeFields")
     if beat and before_fields is not None:
@@ -360,7 +361,8 @@ def _context(db: StoryDB, args: dict) -> dict:
         "本次故事记忆": story_memory,
         "显式引用": explicit, "节点目录": context, "字段": fields,
         "引用的作者批注": author_notes.references(db, note_refs, story_memory, args),
-        "关联清单": {table: data.table_meta(db, table)["columns"] for table in RELATED_TABLES},
+        "字段标记": "!必填，#整数，=后为可选值",
+        "关联清单": {table: organize.spec(data.table_meta(db, table)) for table in RELATED_TABLES},
     }
 
 

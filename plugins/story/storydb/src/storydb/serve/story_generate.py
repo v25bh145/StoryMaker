@@ -12,18 +12,12 @@ from ..extract.runner import TaskRunner
 from ..llm import require_llm
 from ..prompts import PromptRegistry
 from ..types import BuildOptions
-from . import author_notes, continuity, data, memory, observe, read, records
+from . import organize, author_notes, continuity, data, memory, observe, read, records
 from .beat_summary import _preview, _update, _checked_edits, explicit_references
 
 NODE_TABLES = {definition["table"]: kind for kind, definition in records.NODE_TYPES.items()}
 TABLES = sorted(set(NODE_TABLES).union(*records.RELATED.values()) - set(records.PROFILE_TABLES.values()))
 quote = data._quote
-
-
-def table_spec(meta: dict) -> dict:
-    return {"primaryKey": meta["primaryKey"], "writable": [
-        column for column in meta["columns"] if not column["readonly"]
-    ]}
 
 
 FORESHADOW_EVENTS = "T2_8_foreshadow_beat"
@@ -68,7 +62,7 @@ def _move_beat(db, before, rank):
         db.execute(f"UPDATE {BEAT} SET ordinal = ? WHERE id = ?", (row["ordinal"] + step, row["id"]))
 
 
-def _related_beat_entity(db, meta, values):
+def _link_nodes(db, table, meta, values):
     clean = data._validate_values(meta, values, insert=True)
     pk = {field: clean[field] for field in meta["primaryKey"] if field in clean}
     if len(pk) == len(meta["primaryKey"]):
@@ -76,9 +70,9 @@ def _related_beat_entity(db, meta, values):
         if before is not None:
             updates = {field: value for field, value in clean.items() if field not in pk and before[field] != value}
             if updates:
-                _update(db, BEAT_ENTITY, pk, updates)
+                _update(db, table, pk, updates)
             return before, data._fetch_row(db, meta, pk)
-    return {}, _insert_related(db, BEAT_ENTITY, meta, clean)
+    return {}, _insert_related(db, table, meta, clean)
 
 
 def _check_section(db, table, episode, pk, values):
@@ -220,8 +214,8 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None, *, episode=None
         else:
             if operation.get("ref"):
                 raise read.InvalidError("只有新增节点可声明引用名")
-            if table == BEAT_ENTITY:
-                before, after = _related_beat_entity(db, meta, values)
+            if table in (BEAT_ENTITY, "T3_3_scene_beat"):
+                before, after = _link_nodes(db, table, meta, values)
                 if before == after:
                     continue
                 if before:
@@ -248,7 +242,7 @@ def _execute(db: StoryDB, plan: dict, edits=None, selected=None, *, episode=None
                     where, params = data._pk_where(meta, pk)
                     db.execute(f"DELETE FROM {FORESHADOW_EVENTS} WHERE {where}", params)
                     values = {**before, **values}
-            if table != BEAT_ENTITY:
+            if table not in (BEAT_ENTITY, "T3_3_scene_beat"):
                 after = _insert_related(db, table, meta, values)
 
         shown = set(values)
@@ -306,6 +300,25 @@ def _direct_delete_plan(db: StoryDB, prompt: str) -> dict | None:
                              "reason": f"按要求删除第 {ordinal} 拍及其关联记录"}]}
 
 
+def _normalize_prose(result, originals):
+    if isinstance(result, dict):
+        result.pop("type", None)
+        if isinstance(result.get("suggestions"), list):
+            for suggestion in result["suggestions"]:
+                if isinstance(suggestion, dict) and type(number := suggestion.get("paragraph")) is int:
+                    if number in originals:
+                        suggestion.setdefault("original", originals[number])
+                        if suggestion["original"] != originals[number]:
+                            raise ValueError("建议对应原文不符，请核对段号并省略 original")
+                    elif originals:
+                        raise ValueError("建议段号不在当前章节内")
+        if not result.get("reply"):
+            result.pop("reply", None)
+        if result.get("suggestions") == []:
+            result.pop("suggestions")
+    return result
+
+
 class ReplyPrompts(PromptRegistry):
     """Keep the existing model routing key but never expose the write contract."""
     def get(self, task, version=None):
@@ -338,7 +351,29 @@ def analyze(job: dict, *, llm=None) -> dict:
         context = memory.build(db, args)
         if writing and writing.get("purpose") == "assist":
             runner = TaskRunner(require_llm(llm), PromptRegistry(), BuildOptions())
-            response = runner.run("story.prose", {"用户要求": prompt, "节点上下文": context, "章节": writing, "输出方式": "仅回答" if mode == "reply" else "自动"})
+            observe.emit_phase("分析章节与选区", done=1, total=3)
+            writing = {k: v for k, v in writing.items() if k != "original"}
+            current = writing.get("current")
+            originals = {b["paragraph"]: b["md"] for b in current or []
+                         if isinstance(b, dict) and type(b.get("paragraph")) is int and isinstance(b.get("md"), str)}
+            if current == []:
+                originals[1] = ""
+            delta = writing.get("delta")
+            if originals and isinstance(delta, dict) and isinstance(delta.get("changed"), list):
+                # The current snapshot already supplies the exact text for each paragraph.
+                changed = []
+                for change in delta["changed"]:
+                    after = change.get("after") if isinstance(change, dict) else None
+                    if (isinstance(after, dict) and type(number := after.get("paragraph")) is int
+                            and number in originals and originals[number] == after.get("md")):
+                        change = {**change, "after": {"paragraph": number}}
+                    changed.append(change)
+                writing["delta"] = {**delta, "changed": changed}
+            response = runner.run("story.prose", {
+                "用户要求": prompt, "节点上下文": context, "章节": writing,
+                "输出方式": "仅回答" if mode == "reply" else "自动",
+            }, normalize=lambda raw: _normalize_prose(raw, originals))
+            observe.emit_phase("整理创作建议", done=2, total=3)
             return {"reply": response.get("reply"), "suggestions": [] if mode == "reply" else response.get("suggestions", []), "memory": context}
         changes = []
         issues = []
@@ -363,7 +398,20 @@ def analyze(job: dict, *, llm=None) -> dict:
                 snapshot.execute("RELEASE validation")
 
         direct_plan = _direct_delete_plan(db, prompt) if mode == "auto" else None
-        if direct_plan is not None:
+        if writing and mode == "auto":
+            observe.emit_phase("匹配改动段落与关联节点", done=1, total=6)
+            targets = {}
+            payload = organize.payload(db, args, context, TABLES, NODE_TABLES, targets=targets)
+            observe.emit_phase("分析入库内容", done=2, total=6)
+            runner = TaskRunner(require_llm(llm), organize.OrganizePrompts(), BuildOptions())
+            plan = runner.run("story.generate", payload,
+                              normalize=lambda raw: organize.expand(raw, payload["现有记录"],
+                                                                    next_scene=payload["新增场起始序号"], targets=targets),
+                              validate=validate,
+                              compact_payload=lambda: {**payload, "现有记录": {
+                                  table: rows[:8] for table, rows in payload["现有记录"].items()
+                              }})
+        elif direct_plan is not None:
             plan = direct_plan
             try:
                 validate(plan)
@@ -386,7 +434,7 @@ def analyze(job: dict, *, llm=None) -> dict:
             tables = {}
             for table in (TABLES if mode != "reply" else ()):
                 meta = data.table_meta(db, table)
-                tables[table] = table_spec(meta)
+                tables[table] = organize.spec(meta)
                 projection = ", ".join(
                     f"substr({quote(column['name'])}, 1, 600) AS {quote(column['name'])}"
                     if column["type"] == "TEXT" else quote(column["name"]) for column in meta["columns"] if column["name"] != "body_md"
@@ -394,7 +442,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                 kind = NODE_TABLES.get(table)
                 if kind:
                     label = quote(records.NODE_TYPES[kind]["labelField"])
-                    query = f"SELECT {projection} FROM {quote(table)} ORDER BY instr(?, {label}) > 0 DESC, id DESC LIMIT 40"
+                    query = f"SELECT {projection} FROM {quote(table)} ORDER BY instr(?, {label}) > 0 DESC, id DESC LIMIT 12"
                     rows = {row["id"]: dict(row) for row in db.execute(query, (prompt,))}
                     if ids := selected.get(table):
                         places = ", ".join("?" for _ in ids)
@@ -408,7 +456,7 @@ def analyze(job: dict, *, llm=None) -> dict:
                     catalog[table] = []
                 else:
                     order = ", ".join(f"{quote(name)} DESC" for name in meta["primaryKey"])
-                    rows = [dict(row) for row in db.execute(f"SELECT {projection} FROM {quote(table)} ORDER BY {order} LIMIT 20")]
+                    rows = [dict(row) for row in db.execute(f"SELECT {projection} FROM {quote(table)} ORDER BY {order} LIMIT 8")]
                     beat_ids = sorted(selected.get(BEAT, set()))
                     if table == BEAT_ENTITY and beat_ids:
                         marks = ", ".join("?" for _ in beat_ids)
@@ -434,14 +482,17 @@ def analyze(job: dict, *, llm=None) -> dict:
                 "用户要求": prompt, "输出方式": "仅回答" if mode == "reply" else "自动",
                 "显式引用": references, "引用的作者批注": author_notes.references(db, note_refs, context, args),
                 "本次故事记忆": context,
-                **({"表结构": tables, "现有记录": catalog} if mode != "reply" else {}),
+                **({"表结构": tables, "字段标记": "!必填，#整数，=后为可选值", "现有记录": {
+                    table: [{k: v for k, v in row.items() if v not in (None, "") and k not in ("created_at", "updated_at")}
+                            for row in rows] for table, rows in catalog.items()
+                }} if mode != "reply" else {}),
             }
 
             def compact_payload():
                 return {**payload, "现有记录": {
                     table: [row for position, row in enumerate(rows)
                             if position < 8 or row.get("id") in selected.get(table, set())]
-                    for table, rows in catalog.items()
+                    for table, rows in payload["现有记录"].items()
                 }}
 
             first_ordinal = db.execute(f"SELECT min(ordinal) FROM {BEAT}").fetchone()[0] or 1

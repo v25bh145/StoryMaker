@@ -82,6 +82,7 @@ export function toPersistedGroup(group: GroupRecord): PersistedGroup {
     activeTabId: group.activeTabId,
     tabs: group.tabs.map(toPersistedTab),
   }
+  if (group.recentTabIds?.length) persisted.recentTabIds = [...group.recentTabIds]
   if (group.restoreGeometry) persisted.restoreGeometry = { ...group.restoreGeometry }
   return persisted
 }
@@ -185,6 +186,11 @@ function parseGroup(raw: unknown, label: string): GroupParseResult {
     z: Math.round(raw.z),
     activeTabId,
     tabs,
+  }
+  if (Array.isArray(raw.recentTabIds)) {
+    const valid = new Set(tabs.map((tab) => tab.id))
+    valid.delete(activeTabId)
+    group.recentTabIds = [...new Set(raw.recentTabIds.filter((id): id is string => valid.has(id)))]
   }
   if (raw.restoreGeometry !== undefined && raw.restoreGeometry !== null) {
     if (!isRect(raw.restoreGeometry)) return { ok: false, error: `${label}.restoreGeometry 非法` }

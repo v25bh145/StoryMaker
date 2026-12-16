@@ -107,6 +107,7 @@ class PassOptions(_ResultMixin):
     #: 0 全部、1 warning+error、2 error、3 静默；None 时读 STORYDB_LOG_LEVEL。
     log_level: int | None = None
     strict: bool = True
+    compact_import: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -160,6 +161,7 @@ class RenderOptions(_ResultMixin):
     #: 有 T3_4_shot 时，在正文后追加 Markdown 分镜表。
     include_storyboard: bool = True
     resume_id: str | None = None
+    max_workers: int = 1
 
 
 @dataclass(frozen=True)

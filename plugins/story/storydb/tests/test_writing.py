@@ -126,3 +126,257 @@ def test_organize_cannot_touch_another_chapter_or_override_body(chapter):
         ):
             with pytest.raises(read.InvalidError):
                 writing.story_generate._execute(db, {"operations": [{**operation, "reason": "test"}]}, episode=2)
+
+
+@pytest.mark.parametrize("kind,stage", [("build_text", "R1 parse"), ("build_video", "分析画面内容")])
+def test_import_progress_is_monotone_until_finalization(kind, stage):
+    from storydb.serve.jobs import _progress
+
+    progress = {}
+    values = []
+    for name, done in [(stage, 0), (stage, 1), (stage, 2), ("R2b merge entities", 1),
+                       ("叙事结构判定", 2), (stage, 1), ("保存故事库", 2)]:
+        progress = _progress(kind, dict(stage=name, done=done, total=2), progress)
+        values.append(progress["percent"])
+    assert values == sorted(values)
+    assert values[0] < values[1] < values[2] < values[-1] < 100
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_compact_import_keeps_body_and_validates_both_judgments(tmp_path, split):
+    import json
+    from storydb.api import build_text_story
+    from storydb.llm.fake import FakeLLM
+    from storydb.serve.runners import _build_options
+
+    source = tmp_path / "海雾.txt"
+    source.write_text("程青登上了渡船。\n\n天已经黑了，码头被海雾淹没。", encoding="utf-8")
+
+    def parse(request):
+        payload = json.loads(request.messages[1]["content"])
+        assert "程青" in payload["sentences"]
+        return {"entities": [["e1", "character", "程青", 5, "渡船乘客"]],
+                "beats": [["b1", payload["sentence_start"], payload["sentence_end"], "登船", "程青登船", "外 码头 夜"]],
+                "beat_entities": [["b1", "e1", "actor"]]}
+
+    facts = dict(facts=[], knowledge=[], world_rules=[])
+    causality = dict(beat_edges=[], state_changes=[])
+    model = FakeLLM({
+        "extract.parse": [parse],
+        "judge.foreshadow": [dict(foreshadows=[], foreshadow_events=[])],
+        "judge.facts": [facts, facts] if split else [{**facts, **causality}],
+        "judge.causality": [causality],
+        "judge.timeline": [dict(timelines=[], beats=[], plotlines=[], beat_plotlines=[])],
+        "judge.chapters": [dict(manuscripts=[dict(volume_index=0, title="海雾", form="novel",
+                                                  premise="登船", theme_line="离开")], chapters=[])],
+    })
+    result = build_text_story(source, tmp_path / "story.db", llm=model, options=_build_options({}))
+    assert len(model.requests_for("judge.causality")) == int(split)
+    assert not model.requests_for("judge.scenes")
+    assert not model.requests_for("judge.cast")
+    with open_db(result.db_path, readonly=True) as db:
+        assert writing.library(db)["scenes"][0]["body_md"].strip() == source.read_text().strip()
+        assert db.execute("SELECT count(*) FROM T2_2_beat_entity").fetchone()[0] == 1
+
+
+def test_video_text_once_across_cuts(tmp_path):
+    from storydb.video import pipeline
+    from storydb.video.models import BeatSpan, Cue, SceneSpan, Shot, ShotEvidence
+    from storydb.types import VideoBuildOptions
+
+    path = tmp_path / "video.db"
+    scenes = [SceneSpan(0, 0, 1, summary="场景")]
+    beats = [BeatSpan(0, 0, 0, title="登船", summary="拍摘要")]
+    shots = [Shot(0, 0, 1000), Shot(1, 1000, 2000)]
+    evidence = {0: ShotEvidence(description="登船"), 1: ShotEvidence(description="离港")}
+    options = VideoBuildOptions(compact_import=True)
+    prototype, source, _ = pipeline._fallback_prototype({}, beats, scenes, "海雾", options)
+    pipeline._write_stage(path, tmp_path / "海雾.mp4", shots, evidence, scenes, beats, prototype, source, options,
+                          cues=[Cue(500, 1500, "出发", speaker="甲"), Cue(1550, 1800, "好")])
+    with open_db(path, readonly=True) as db:
+        library = writing.library(db)
+        assert [r["body_md"] for r in library["shots"]] == ["登船\n\n甲：出发", "离港\n\n好"]
+        assert library["scenes"][0]["body_md"] == ""
+        assert db.execute("SELECT word_count FROM T3_5_manuscript").fetchone()[0] == 9
+
+
+def test_organize_sends_delta_once_and_validates_sparse_output(chapter):
+    from storydb.llm.fake import FakeLLM
+    from storydb.serve.story_generate import analyze
+
+    md = "新内容" * 333
+    blocks = [{"paragraph": i, "owner": "scene:1", "md": md if i == 1 else f"其他段落{i}"} for i in range(1, 201)]
+    args = {"prompt": "整理正文", "writing": {"episode": 1, "purpose": "organize", "blocks": blocks,
+            "delta": {"changed": [{"after": {"paragraph": 1, "md": md}}], "removed": []}}}
+    llm = FakeLLM({"story.generate": [{"operations": [["update", "T3_2_scene", {"id": 1},
+                                                      {"slugline": "新场景"}, "场景改变"]]}]})
+    result = analyze({"dbPath": chapter, "args": args}, llm=llm)
+    sent = llm.calls[0].messages[1]["content"]
+    assert len(llm.calls) == 1 and sent.count(md) == 1 and "其他段落200" not in sent
+    assert result["changes"][0]["action"] == "update"
+    with open_db(chapter, readonly=True) as db:
+        assert writing.library(db)["scenes"][0]["slugline"] != "新场景"
+
+
+def test_organize_long_paragraph_keeps_entire_change():
+    from storydb.serve.organize import _excerpt
+
+    text = "登上渡轮" * 250
+    before = "甲" * 4000 + "原内容" + "乙" * 3000
+    change = {"before": {"paragraph": 2, "md": before},
+              "after": {"paragraph": 3, "md": before.replace("原内容", text)}}
+    sent = _excerpt(change)
+    assert sent["after"] == {"paragraph": 3, "md": "甲" * 100 + text + "乙" * 100}
+    assert "原内容" in sent["before"]["md"] and change["before"]["md"] == before
+
+
+def test_organize_forward_entity_name_and_protected_text(chapter):
+    from storydb.llm.fake import FakeLLM
+    from storydb.serve import story_generate
+
+    commit(chapter)
+    args = {"prompt": "整理", "writing": {"purpose": "organize", "episode": 1,
+            "blocks": [{"paragraph": 1, "owner": "scene:1", "md": "金属片"}],
+            "delta": {"changed": [{"after": {"paragraph": 1, "md": "金属片"}}], "removed": []}}}
+    link = {"beat_id": {"ref": "b1"}, "entity_id": {"ref": "金属片"}}
+    scene = {"beat_id": {"ref": "b1"}, "scene_id": 1}
+    llm = FakeLLM({"story.generate": [{"operations": [
+        ["insert", "T2_2_beat_entity", None, link, "发现"],
+        ["insert", "T1_2_entity", None, {"name": "金属片", "kind": "item"}, "物品", "item_1"],
+        ["insert", "T2_1_beat", None, {"title": "发现", "summary": "发现物品"}, "情节", "b1"],
+        ["insert", "T3_3_scene_beat", None, scene, "关联"],
+        ["insert", "T3_3_scene_beat", None, scene, "重复关联"],
+        ["update", "T3_2_scene", {"id": 1}, {"body_md": "覆盖", "word_count": 333, "slugline": "舱内"}, "地点"],
+        ["update", "T3_4_shot", {"id": 1}, {"body_md": "覆盖"}, "原文"],
+        ["update", "T3_1_episode", {"id": 1}, {"word_count": 42}, "字数"],
+    ]}]})
+    result = story_generate.analyze({"dbPath": chapter, "args": args}, llm=llm)
+    assert len(llm.calls) == 1 and len(result["changes"]) == 5
+    assert "编辑器" in result["reply"]
+    with open_db(chapter) as db:
+        assert db.execute("SELECT count(*) FROM T1_2_entity").fetchone()[0] == 0
+        story_generate._execute(db, result["plan"], episode=1)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert tuple(db.execute("SELECT body_md,slugline FROM T3_2_scene WHERE id=1").fetchone()) == ("甲", "舱内")
+        assert db.execute("SELECT body_md FROM T3_4_shot WHERE id=1").fetchone()[0] == "乙"
+        assert db.execute("SELECT name FROM T1_2_entity JOIN T2_2_beat_entity ON id=entity_id").fetchone()[0] == "金属片"
+
+
+def test_organize_existing_entity_and_ambiguous_name():
+    from storydb.serve.organize import ENTITY, expand
+
+    item = {"name": "金属片", "kind": "item"}
+    catalog = {ENTITY: [{"id": 12, **item}]}
+    link = ["insert", "T2_2_beat_entity", None, {"beat_id": 5, "entity_id": "@金属片"}, "关联"]
+    result = expand({"operations": [link]}, catalog)
+    assert result["operations"][0]["values"]["entity_id"] == 12
+    assert expand(result, catalog) == result
+    catalog[ENTITY].append({"id": 13, "name": "金属片", "kind": "character"})
+    result = expand({"operations": [link]}, catalog)
+    assert not result["operations"] and "复核" in result["reply"]
+    result = expand({"operations": [link, ["insert", ENTITY, None, item, "物品", "金属片"]]}, catalog)
+    assert len(result["operations"]) == 1 and result["operations"][0]["values"]["entity_id"] == 12
+
+
+def test_prose_uses_snapshot_for_original(chapter):
+    from storydb.llm.fake import FakeLLM
+    from storydb.serve.story_generate import analyze
+
+    paragraph = {"paragraph": 1, "md": "一枚金属片。"}
+    args = {"prompt": "润色", "writing": {"purpose": "assist", "episode": 1, "current": [paragraph],
+            "delta": {"changed": [{"after": paragraph}]}}}
+    llm = FakeLLM({"story.prose": [{"type": "edit", "reply": "", "suggestions": [
+        {"paragraph": 1, "op": "replace", "text": "金属片闪着光。", "reason": "补细节"}]}]})
+    result = analyze({"dbPath": chapter, "args": args}, llm=llm)
+    assert result["suggestions"][0]["original"] == paragraph["md"]
+    assert llm.calls[0].messages[1]["content"].count(paragraph["md"]) == 1
+
+
+def test_compact_rows_preserve_alignment_and_cast():
+    from storydb.extract.compact import expand_parse, expand_judgment
+    from storydb.video.semantics import _expand_shot_rows
+
+    parsed = expand_parse({"entities": [["e1", "character", "甲", "4", "乘客", "主角", "{}", '["阿甲"]']],
+                           "beats": [["b1", 1, 4, "发现", "摘要", "内 舱 夜", "e1", "当夜", "找人", "雾",
+                                      "上船", -2, 4, "行动", "迟疑", "坚定", ["e1"]]]}, text=True)
+    assert parsed["entities"][0]["aliases"] == ["阿甲"]
+    assert parsed["beats"][0]["pov"] == "e1" and parsed["beats"][0]["emotion"] == -2
+    assert parsed["beat_entities"] == [{"beat": "b1", "entity": "e1", "role": "actor"}]
+    knowledge = expand_judgment({"knowledge": [["k1", "f1", "e1", "knows", "b1", "e2"]]})["knowledge"]
+    assert knowledge[0]["since_beat"] == "b1" and knowledge[0]["fact"] == "f1"
+    shot = _expand_shot_rows({"shots": [["7", "人推门", "近景平定", "客厅|内|夜|昏暗", ["女子|红衣|焦急"]]]})["shots"][0]
+    assert shot["id"] == 7 and shot["location"]["name"] == "客厅" and shot["characters"][0]["name"] == "女子"
+
+
+def test_organize_sparse_ref_variants_and_scene_number():
+    from storydb.serve.organize import expand
+
+    ops = [
+        ["insert", "T1_2_entity", None, {"kind": "item", "name": "金属片"}, "物证"], {"ref": "e1"},
+        ["insert", "T2_1_beat", None, {"title": "发现", "summary": "发现物证"}, "拍", {"ref": "b1"}],
+        ["insert", "T2_2_beat_entity", None, {"entity_id": "@e1", "beat_id": "@b1"},
+         {"entity_id": 12, "beat_id": "@b1"}, "关联"],
+        ["insert", "T2_5_fact", None, {"statement": "物证上有刻字"}, "刻字"],
+        ["insert", "T2_6_knowledge", None, {"fact_id": "@f1"}, "得知"],
+        ["insert", "T3_2_scene", None, {"episode_id": 1, "ordinal": 1}, "切换"],
+    ]
+    targets = {("T2_6_knowledge", "fact_id"): "T2_5_fact"}
+    rows = expand({"operations": ops}, targets=targets, next_scene=3)["operations"]
+    assert [r.get("ref") for r in rows] == ["e1", "b1", None, None, "f1", None, None]
+    assert rows[5]["values"]["fact_id"] == {"ref": "f1"}
+    assert rows[-1]["values"]["ordinal"] == 3
+    rows = expand({"operations": [*ops, ops[4]]}, targets=targets)["operations"]
+    assert "ref" not in rows[4] and rows[5]["values"]["fact_id"] == "@f1"
+
+
+def test_diagnosis_sparse_edits_preserve_original_and_reject_invalid_row():
+    from storydb.template.service import _merge_diagnosis
+
+    original = {"beats": [{"ordinal": 1, "title": "发现"}, {"ordinal": 2, "title": "发现"}]}
+    result = _merge_diagnosis(original, {"edits": [["beats", 1, {"title": "进门"}]]})
+    assert result["beats"][0]["title"] == "进门"
+    assert original["beats"][0]["title"] == "发现" and result["beats"][1] == original["beats"][1]
+    with pytest.raises(ValueError):
+        _merge_diagnosis(original, {"edits": [["beats", 0, {"title": "进门"}]]})
+
+
+def test_parallel_render_keeps_database_writes_ordered_and_checks_actual_seam(tmp_path, monkeypatch):
+    import threading
+    from storydb.render import service
+    from storydb.render.context import EpisodeRow, ManuscriptRow, SceneRow
+    from storydb.types import RenderOptions, Usage
+
+    episodes = tuple(EpisodeRow(i, i, f"第{i}章", None, None, "悬念",
+                                scenes=(SceneRow(i, 1, None, None, None, f"场{i}", None, None),))
+                     for i in (1, 2))
+    book = ManuscriptRow(1, "稿件", None, "novel", episodes)
+    owner = threading.get_ident()
+    both = threading.Barrier(2, timeout=5)
+    written, seams = [], []
+
+    def context(db, manuscript, episode, **kwargs):
+        assert threading.get_ident() == owner
+        return kwargs
+
+    def generate(runner, payload, episode, **kwargs):
+        both.wait()
+        if episode.no == 2:
+            assert payload["上章收尾计划"]["末场"] == ["场1"]
+        return {"scenes": [{"scene_id": episode.no, "text": f"原文{episode.no}"}], "episode_summary": "概要"}
+
+    def save(db, episode, texts):
+        assert threading.get_ident() == owner
+        written.append(episode.no)
+
+    def check(runner, episode, texts, tail):
+        seams.append((episode.no, tail.strip()))
+
+    monkeypatch.setattr(service, "build_episode_payload", context)
+    monkeypatch.setattr(service, "_ask_episode", generate)
+    monkeypatch.setattr(service, "_update_words", save)
+    monkeypatch.setattr(service, "_check_seam", check)
+    result = service._render_manuscript(None, book, out_dir=tmp_path, prompt="渲染",
+        runner=SimpleNamespace(prompt_versions={}, llm=None, usage=Usage()),
+        options=RenderOptions(max_workers=2, include_heading=False, fail_fast=True), story_bible="", progress=(0, 2))
+    assert written == [1, 2] and seams == [(2, "原文1")]
+    assert result.status == "ok" and len(result.episodes) == 2
