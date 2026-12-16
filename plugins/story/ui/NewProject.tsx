@@ -7,7 +7,7 @@ import { isStoryJobActive, useStoryJob, type StoryJob } from './useStoryJob'
 import { useStoryLocale } from './locale'
 import { TaskProgress } from './TaskProgress'
 
-type Mode = 'blank' | 'seed' | 'text' | 'video' | 'template'
+type Mode = 'blank' | 'seed' | 'text' | 'video' | 'template' | 'extract'
 const MAX_OPENINGS = 16
 type SeedEdit = { index: number; opening: OpeningDraft }
 type SeedSession = { output: string; jobId: string; created: string; edit?: SeedEdit }
@@ -22,6 +22,7 @@ export function NewProject() {
     { id: 'text', label: t('导入文本', 'Import Text'), extensions: ['txt', 'md', 'epub'] },
     { id: 'video', label: t('导入视频', 'Import Video'), extensions: ['mp4', 'mov', 'mkv', 'm4v', 'webm'] },
     { id: 'template', label: t('从模板创建', 'Create from Template'), extensions: ['db'] },
+    { id: 'extract', label: t('抽模板', 'Extract Template'), extensions: ['db'] },
   ]
   const kinds = [['novel', t('长篇小说', 'Novel')], ['short_story', t('短篇小说', 'Short story')], ['script', t('剧本', 'Script')], ['treatment', t('故事梗概', 'Treatment')], ['outline', t('大纲', 'Outline')], ['synopsis', t('简介', 'Synopsis')]]
 
@@ -88,7 +89,8 @@ export function NewProject() {
   }
   const pickOutput = async () => {
     try {
-      const defaultName = `${(title.trim() || (source ? stem(source) : t('新故事', 'New Story'))).replace(/[\\/:]/g, '－')}${mode === 'template' ? t('-新故事', '-new-story') : ''}.db`
+      const suffix = mode === 'template' ? t('-新故事', '-new-story') : mode === 'extract' ? t('-模板', '-template') : ''
+      const defaultName = `${(title.trim() || (source ? stem(source) : t('新故事', 'New Story'))).replace(/[\\/:]/g, '－')}${suffix}.db`
       const selected = await sdk.saveFile({ title: t('选择数据库保存位置', 'Choose where to save the story library'), defaultPath: source ? source.replace(/[^/\\]+$/, '') : defaultName, defaultName })
       if (selected) setOutput(/\.db$/i.test(selected) ? selected : `${selected}.db`)
     } catch (cause) { setError(messageOf(cause)) }
@@ -103,12 +105,13 @@ export function NewProject() {
     setSeedEdit(undefined)
     sdk.saveState({ mode, source, title, kind, prompt, openingCount, skills, output, jobId: '', requestId, seedSession })
     try {
-      const jobKind = { blank: 'init_story', seed: 'story_seed', text: 'build_text', video: 'build_video', template: 'template' }[mode]
+      const jobKind = { blank: 'init_story', seed: 'story_seed', text: 'build_text', video: 'build_video', template: 'template', extract: 'template' }[mode]
       const args = mode === 'blank' ? { title: title.trim(), kind }
         : mode === 'seed' ? { kind, prompt: prompt.trim(), opening_count: openingCount }
         : mode === 'template' ? { action: 'instantiate', template_db: source, out_db: output, prompt: prompt.trim() }
+        : mode === 'extract' ? { action: 'abstract', db_path: source, out_db: output }
           : { source, kind, overwrite: false, ...(title.trim() && mode === 'video' ? { manuscript_title: title.trim() } : {}) }
-      const result = await call<{ job: StoryJob<unknown> }>('story.createProject', { kind: jobKind, dbPath: output, args, requestId, skillPaths: mode === 'blank' ? [] : skills }, 30_000)
+      const result = await call<{ job: StoryJob<unknown> }>('story.createProject', { kind: jobKind, dbPath: output, args, requestId, skillPaths: mode === 'blank' || mode === 'extract' ? [] : skills }, 30_000)
       setJobId(result.job.id)
     } catch (cause) { setError(messageOf(cause)) }
     finally { setSubmitting(false); setRequestId('') }
@@ -126,7 +129,7 @@ export function NewProject() {
   const done = mode === 'seed' ? Boolean(created) : job?.state === 'succeeded'
   const visionLimited = mode === 'video' && job?.state === 'failed' && job.error?.code === 'E_VLM_RATE_LIMIT'
   const visionWarning = mode === 'video' && job?.result?.warnings?.find(({ code }) => code === 'video.vision')
-  const status = done ? t('故事库已创建', 'Story library created') : job?.state === 'succeeded' ? t('已生成开场预览', 'Opening previews are ready') : job?.state === 'cancelled' ? t('已取消', 'Cancelled') : job?.state === 'failed' ? job.error?.message || t('创建失败', 'Could not create the story library') : ''
+  const status = done ? (mode === 'extract' ? t('模板已创建', 'Template created') : t('故事库已创建', 'Story library created')) : job?.state === 'succeeded' ? t('已生成开场预览', 'Opening previews are ready') : job?.state === 'cancelled' ? t('已取消', 'Cancelled') : job?.state === 'failed' ? job.error?.message || t('创建失败', 'Could not create the story library') : ''
   return <div className="app new-story">
     <header className="bar"><h1>{t('新建故事库', 'New Story Library')}</h1></header>
     <main className="body">
@@ -145,7 +148,7 @@ export function NewProject() {
         }}>{entry.label}</button>)}
       </div>
       <section className="card project-form">
-        {mode !== 'blank' && mode !== 'seed' && <div className="project-file"><button disabled={disabled} onClick={() => void pickSource()}>{mode === 'template' ? t('选择模板…', 'Choose Template…') : t('选择源文件…', 'Choose Source File…')}</button><span title={source}>{source ? basename(source) : t('尚未选择', 'No file selected')}</span></div>}
+        {mode !== 'blank' && mode !== 'seed' && <div className="project-file"><button disabled={disabled} onClick={() => void pickSource()}>{mode === 'template' ? t('选择模板…', 'Choose Template…') : mode === 'extract' ? t('选择故事库…', 'Choose Story Library…') : t('选择源文件…', 'Choose Source File…')}</button><span title={source}>{source ? basename(source) : t('尚未选择', 'No file selected')}</span></div>}
         {(mode === 'blank' || mode === 'text' || mode === 'seed') && <label className="field"><span>{t('体裁', 'Genre')}</span><select disabled={disabled} value={kind} onChange={(event) => setKind(event.target.value)}>{kinds.map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>}
         {(mode === 'blank' || mode === 'video') && <label className="field"><span>{mode === 'blank' ? t('故事标题', 'Story title') : t('稿件标题（可选）', 'Manuscript title (optional)')}</span><input disabled={disabled} value={title} onChange={(event) => setTitle(event.target.value)} /></label>}
         {(mode === 'template' || mode === 'seed') && <>
@@ -156,11 +159,11 @@ export function NewProject() {
             {Array.from({ length: MAX_OPENINGS }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
           </select>
         </label>}
-        {mode !== 'blank' && <SkillPicker value={skills} onChange={setSkills} disabled={disabled} />}
+        {mode !== 'blank' && mode !== 'extract' && <SkillPicker value={skills} onChange={setSkills} disabled={disabled} />}
         <div className="project-file"><button disabled={disabled} onClick={() => void pickOutput()}>{t('保存位置…', 'Save Location…')}</button><span title={output}>{output || t('选择一个新的数据库文件', 'Choose a new library file')}</span></div>
         <div className="row">
           <button className="primary" disabled={disabled || (mode !== 'seed' && !output) || (mode === 'blank' ? !title.trim() : mode === 'seed' ? !prompt.trim() : !source) || (mode === 'template' && !prompt.trim() && !skills.length)} onClick={() => void start()}>{submitting ? t('正在提交…', 'Submitting…') : mode === 'seed' ? t('生成开场方案', 'Generate Openings') : visionLimited ? t('重试导入视频', 'Retry Video Import') : t('创建故事库', 'Create Story Library')}</button>
-          {done && <button onClick={() => void call('story.openGraph', { path: created || job?.result?.db_path || output }).catch((cause) => setError(messageOf(cause)))}>{t('打开故事库', 'Open Story Library')}</button>}
+          {done && mode !== 'extract' && <button onClick={() => void call('story.openGraph', { path: created || job?.result?.db_path || output }).catch((cause) => setError(messageOf(cause)))}>{t('打开故事库', 'Open Story Library')}</button>}
           {running && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消任务', 'Cancel Task')}</button>}
           {visionLimited && <button type="button" onClick={() => {
             void sdk.request('main', 'settings.open', { section: 'story-settings' }).catch((cause) => setError(messageOf(cause)))

@@ -306,12 +306,11 @@ test('设置聚合插件页面并保存主题，开发者工具以独立窗口�
   } finally { await sm.dispose() }
 })
 
-test('详情依拍序切换，渲染与抽模板分别选择输出位置', async () => {
+test('详情依拍序切换，渲染任务选择输出目录', async () => {
   test.skip(!fs.existsSync(python), '缺少 storyDB Python')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-destinations-'))
   const db = path.join(userDataDir, '故事.db')
   const render = path.join(userDataDir, '渲染输出')
-  const template = path.join(userDataDir, '自选模板.db')
   fs.mkdirSync(render)
   execFileSync(python, ['-c', `
 import sys
@@ -320,10 +319,9 @@ from storydb.serve.runners import run_init_story
 run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})
 with open_db(sys.argv[1]) as db, db.transaction():
     db.execute("INSERT INTO T2_1_beat(id,ordinal,title) VALUES (3,10,'先发生'), (1,20,'后发生')")
+    db.execute("INSERT INTO T3_5_manuscript(title, form) VALUES ('测试稿件', 'novel')")
 `, db])
-  const sm = await StoryMakerApp.launch({ userDataDir, env: {
-    ...env, STORYMAKER_TEST_FOLDERS: render, STORYMAKER_TEST_SAVE_FILE: template,
-  } })
+  const sm = await StoryMakerApp.launch({ userDataDir, env: { ...env, STORYMAKER_TEST_FOLDERS: render } })
   try {
     const graph = await sm.request<{ groupId: string; windowId: string }>('plugin:story', 'story.openGraph', { path: db })
     const detail = await sm.request<{ groupId: string }>('plugin:story', 'story.openDetail', { path: db, type: 'beat', id: 3 })
@@ -339,89 +337,95 @@ with open_db(sys.argv[1]) as db, db.transaction():
     const graphFrame = sm.frame(graph.groupId)
     await graphFrame.getByRole('button', { name: '创作助手', exact: true }).click()
     const submit = graphFrame.getByRole('button', { name: '提交任务' })
+    const prompt = graphFrame.getByRole('textbox', { name: '创作提示' })
+    await prompt.fill('#')
+    const menu = graphFrame.getByRole('group', { name: '选择创作任务' })
+    await expect(menu.getByRole('button', { name: '渲染 任务', exact: true })).toBeVisible()
+    await expect(menu.getByRole('button', { name: '追加新视频作为新章节 任务', exact: true })).toBeVisible()
+    await expect(menu.getByRole('button', { name: '连续性校验 任务', exact: true })).toBeVisible()
+    await expect(menu.getByRole('button')).toHaveCount(3)
+    await expect(menu.getByRole('button', { name: /编排|抽模板|追加一集/ })).toHaveCount(0)
+    await prompt.press('Escape')
     await chooseStoryTask(graphFrame, '渲染')
     await expect(submit).toBeDisabled()
     await graphFrame.getByRole('button', { name: '选择输出目录…' }).click()
     await expect(graphFrame.locator('code').filter({ hasText: render })).toBeVisible()
-    const prompt = graphFrame.getByRole('textbox', { name: '创作提示' })
-    await prompt.press('End')
-    await prompt.pressSequentially('#抽模板')
-    await prompt.press('Enter')
-    await expect(prompt.locator('.story-reference')).toHaveCount(1)
-    await expect(prompt.locator('.story-reference')).toContainText('抽模板')
     await expect(submit).toBeDisabled()
-    await graphFrame.getByRole('button', { name: '选择输出文件…' }).click()
-    await expect(graphFrame.locator('code').filter({ hasText: template })).toBeVisible()
+    await graphFrame.locator('label').filter({ hasText: '稿件' }).locator('select').selectOption({ label: '测试稿件' })
     await expect(submit).toBeEnabled()
   } finally { await sm.dispose() }
 })
 
-test('任务页按小说编排场景，按短剧编排镜头', async () => {
+test('创作助手提供新任务名称，新建故事库在从模板创建右侧提供抽模板', async () => {
   test.skip(!fs.existsSync(python), '缺少 storyDB Python')
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-arrange-'))
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-task-menu-'))
   const db = path.join(userDataDir, '故事.db')
-  execFileSync(python, ['-c', `
-import sys
-from storydb.db.database import open_db
-from storydb.serve.runners import run_init_story
-run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})
-with open_db(sys.argv[1]) as db, db.transaction():
-    db.execute("INSERT INTO T2_1_beat(ordinal,title,summary) VALUES (1,'见面','两人见面'), (2,'发现','发现线索'), (3,'误会','误会解除')")
-`, db])
-  const plans: Array<{ mode: string; form: string }> = []
-  const model = await fakeModel((_system, input) => {
-    const payload = JSON.parse(input)
-    if (payload.constraints?.mode) {
-      const { mode, form } = payload.constraints
-      plans.push({ mode, form })
-      return {
-        manuscript: { title: '测试编排', logline: '两人碰面', form: 'script' },
-        episodes: [{ title: '来信', logline: '查到真相', hook: '一封信', reversal: '证据是假的',
-          cliffhanger: '来者是谁', duration_sec: 120, beat_ordinals: [1, 2, 3] }],
-      }
-    }
-    if (payload.remaining_beats) {
-      const ordinals = payload.remaining_beats.map((beat: { ordinal: number }) => beat.ordinal)
-      return { slugline: '内 书房 夜', int_ext: '内', time_of_day: '夜', summary: '两人查找线索',
-        beat_ordinals: payload.scene_constraints.mode === 'video' ? ordinals.slice(0, 1) : ordinals }
-    }
-    const shot = { duration_ms: 4000, shot_size: '特写', camera_pos: '正对', camera_mov: '定',
-      camera_zoom: '全景深', camera_angle: '平', effect: '无', description: '人物打开信封。' }
-    return { scenes: payload.scenes.map(({ scene_ordinal }: { scene_ordinal: number }) => ({
-      scene_ordinal, shots: Array(8).fill(shot),
-    })) }
-  })
+  execFileSync(python, ['-c', 'import sys; from storydb.serve.runners import run_init_story; run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})', db])
   const sm = await StoryMakerApp.launch({ userDataDir, env })
   try {
-    await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
     const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
     const frame = sm.frame(groupId)
     await frame.getByRole('navigation', { name: '故事页面' }).getByRole('button', { name: '创作助手' }).click()
-    await frame.getByRole('textbox', { name: '创作提示' }).fill('/主线')
-    await expect(frame.getByRole('group', { name: '引用故事节点或批注' }).getByRole('button', { name: '主线 时间线' })).toBeVisible()
-    await chooseStoryTask(frame, '编排', '按视角编排小说')
-    const submit = frame.getByRole('button', { name: '提交任务' })
-    await submit.click()
-    await expect(frame.getByText('任务已完成', { exact: true })).toBeVisible()
-    await frame.getByLabel('编排体裁').selectOption('short_drama')
-    await chooseStoryTask(frame, '编排', '把三拍编成一集短剧')
-    await submit.click()
-    await expect(frame.getByText('任务已完成', { exact: true })).toBeVisible()
-    await expect.poll(() => plans).toEqual([{ mode: 'text', form: 'novel' }, { mode: 'video', form: 'script' }])
-    // The mock receives the plan before the asynchronous shot transaction commits.
-    const counts = () => execFileSync(python, ['-c', `
+    await frame.getByRole('textbox', { name: '创作提示' }).fill('#')
+    const menu = frame.getByRole('group', { name: '选择创作任务' })
+    await expect(menu.getByRole('button', { name: '渲染 任务', exact: true })).toBeVisible()
+    await expect(menu.getByRole('button', { name: '追加新视频作为新章节 任务', exact: true })).toBeVisible()
+    await expect(menu.getByRole('button', { name: '连续性校验 任务', exact: true })).toBeVisible()
+    await expect(menu.getByRole('button')).toHaveCount(3)
+    await expect(menu.getByRole('button', { name: /编排|抽模板|追加一集/ })).toHaveCount(0)
+
+    await sm.command('window.show:story-new')
+    const [created] = await sm.windows({ typeId: 'story-new' })
+    await sm.waitForReady(created.id)
+    const createFrame = sm.frame(created.id)
+    const modes = await createFrame.locator('.project-modes button').allTextContents()
+    expect(modes).toEqual(['空白故事库', '从一句话创建', '导入文本', '导入视频', '从模板创建', '抽模板'])
+    await createFrame.getByRole('button', { name: '抽模板', exact: true }).click()
+    await expect(createFrame.getByRole('button', { name: '抽模板', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(createFrame.getByRole('button', { name: '选择故事库…' })).toBeVisible()
+    await expect(createFrame.getByRole('button', { name: '创建故事库', exact: true })).toBeDisabled()
+  } finally { await sm.dispose() }
+})
+
+test('新建故事库的抽模板模式抽象故事库并生成模板文件', async () => {
+  test.skip(!fs.existsSync(python) || !fs.existsSync(path.join(storydb, 'tests/test_template.py')), '缺少 storyDB 模板测试素材')
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-extract-'))
+  const source = path.join(userDataDir, '源故事.db')
+  const output = path.join(userDataDir, '结构模板.db')
+  execFileSync(python, ['-c', 'import sys; from storydb.serve.runners import run_init_story; run_init_story({"args": {"db_path": sys.argv[1], "title": "测试"}})', source])
+  const fixture = JSON.parse(execFileSync(python, ['-c', `
+import json
+from tests.test_template import _template_output
+print(json.dumps(_template_output()))
+`], { cwd: storydb, encoding: 'utf8' }))
+  const model = await fakeModel(async () => fixture)
+  const sm = await StoryMakerApp.launch({
+    userDataDir,
+    env: { ...env, STORYMAKER_TEST_OPEN_FILE: source, STORYMAKER_TEST_SAVE_FILE: output },
+  })
+  try {
+    await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
+    await sm.command('window.show:story-new')
+    const [group] = await sm.windows({ typeId: 'story-new' })
+    await sm.waitForReady(group.id)
+    const frame = sm.frame(group.id)
+    await frame.getByRole('button', { name: '抽模板', exact: true }).click()
+    await frame.getByRole('button', { name: '选择故事库…' }).click()
+    await expect(frame.getByText('源故事.db', { exact: true })).toBeVisible()
+    await frame.getByRole('button', { name: '保存位置…' }).click()
+    await frame.getByRole('button', { name: '创建故事库', exact: true }).click()
+    await expect(frame.getByRole('status')).toHaveText('模板已创建', { timeout: 30_000 })
+    await expect(frame.getByRole('button', { name: '打开故事库', exact: true })).toHaveCount(0)
+    expect(fs.existsSync(output)).toBe(true)
+    const created = JSON.parse(execFileSync(python, ['-c', `
 import json, sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
-    print(json.dumps(db.execute("""
-        SELECT d.form, count(DISTINCT s.id), count(h.id)
-        FROM T3_5_manuscript d
-        JOIN T3_1_episode e ON e.manuscript_id = d.id
-        JOIN T3_2_scene s ON s.episode_id = e.id
-        LEFT JOIN T3_4_shot h ON h.scene_id = s.id
-        GROUP BY d.id ORDER BY d.id
-    """).fetchall()))
-`, db], { encoding: 'utf8' })
-    await expect.poll(() => JSON.parse(counts())).toEqual([['novel', 1, 0], ['script', 3, 24]])
+    print(json.dumps([
+        db.execute("SELECT kind FROM T0_1_meta WHERE id=1").fetchone()[0],
+        db.execute("SELECT COUNT(*) FROM T2_1_beat").fetchone()[0],
+    ]))
+`, output], { encoding: 'utf8' }))
+    expect(created).toEqual(['template', 10])
   } finally {
     await sm.dispose()
     model.close()

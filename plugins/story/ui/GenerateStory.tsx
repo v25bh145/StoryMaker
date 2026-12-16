@@ -13,17 +13,14 @@ import type { ReviewRow } from './types'
 import { SkillPicker } from './Skills'
 import { isStoryJobActive, useStoryJob } from './useStoryJob'
 import { TaskProgress } from './TaskProgress'
-import { ArrangeFormatPicker, arrangeArgs, type ArrangeFormat } from './ArrangeFormat'
 import { pickTaskOutput } from './taskOutput'
 import { JobOutputs } from './JobOutputs'
 import { Continuity, type ContinuityResult } from './Continuity'
 
 type LegacyChange = Omit<Change, 'key' | 'type'> & { key?: string; type?: string; table: string }
 const TASKS = [
-  ['arrange', '编排', 'Arrange'],
   ['render', '渲染', 'Write Chapters'],
-  ['video_add_episode', '追加一集', 'Import Another Episode'],
-  ['template', '抽模板', 'Extract Template'],
+  ['video_add_episode', '追加新视频作为新章节', 'Add New Video as New Chapter'],
   ['continuity', '连续性校验', 'Check Continuity'],
 ] as const
 
@@ -36,10 +33,9 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
   const [prompt, setPrompt] = useState('')
   const [taskId, setTaskId] = useState(0)
   const task = TASKS[taskId - 1]?.[0]
-  const [format, setFormat] = useState<ArrangeFormat>('novel')
   const [manuscript, setManuscript] = useState('')
-  const [outputs, setOutputs] = useState({ render: '', template: '' })
-  const outputKind = task === 'render' || task === 'template' ? task : undefined
+  const [outputs, setOutputs] = useState({ render: '' })
+  const outputKind = task === 'render' ? task : undefined
   const needsManuscript = task === 'render' || task === 'video_add_episode'
   const eligibleManuscripts = task === 'video_add_episode' ? manuscripts.filter((item) => item.form === 'script') : manuscripts
   const manuscriptId = eligibleManuscripts.some((item) => String(item.id) === manuscript) ? manuscript : ''
@@ -79,13 +75,11 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
     setError('')
     try {
       let args: Record<string, unknown> = { ...memoryArgs, memory, mode }
-      if (task === 'arrange') args = { db_path: dbPath, prompt: prompt.trim(), ...arrangeArgs[format] }
       if (task === 'render') args = { db_path: dbPath, manuscript_ids: [Number(manuscriptId)], out_dir: outputs.render, prompt: prompt.trim() || '把这份稿件渲染成正文' }
-      if (task === 'template') args = { action: 'abstract', db_path: dbPath, out_db: outputs.template }
       if (task === 'continuity') args = { prompt: prompt.trim() }
       if (task === 'video_add_episode') {
         const files = await sdk.request<string[]>('main', 'dialog.openFile', {
-          title: t('选择要追加的视频', 'Choose the next episode'), defaultPath: dbPath,
+          title: t('选择要追加的视频', 'Choose the new video'), defaultPath: dbPath,
           filters: [{ name: t('视频', 'Video'), extensions: ['mp4', 'mov', 'mkv', 'm4v', 'webm'] }],
         }, { timeoutMs: 5 * 60_000 })
         const source = files?.[0]
@@ -137,7 +131,6 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
         <option value="reply">{t('仅回答', 'Reply Only')}</option>
       </select>
     </label></>}
-    {task === 'arrange' && <ArrangeFormatPicker value={format} onChange={setFormat} disabled={busy || active} />}
     {needsManuscript && <label className="field"><span>{t('稿件', 'Manuscript')}</span>
       <select value={manuscriptId} disabled={busy || active} onChange={(event) => setManuscript(event.target.value)}>
         <option value="">{t('选择稿件', 'Choose a manuscript')}</option>
@@ -145,12 +138,12 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
       </select>
     </label>}
     {outputKind && <div className="project-file">
-      <button disabled={busy || active} onClick={() => void chooseOutput()}>{outputKind === 'render' ? t('选择输出目录…', 'Choose Output Folder…') : t('选择输出文件…', 'Choose Output File…')}</button>
+      <button disabled={busy || active} onClick={() => void chooseOutput()}>{t('选择输出目录…', 'Choose Output Folder…')}</button>
       {outputs[outputKind] && <code>{outputs[outputKind]}</code>}
     </div>}
     <SkillPicker value={skills} onChange={setSkills} disabled={busy || active} />
     <div className="task-actions">
-      <button className="primary" disabled={((!task || task === 'arrange') && !prompt.trim() && !skills.length) || Boolean(needsManuscript && !manuscriptId) || Boolean(outputKind && !outputs[outputKind]) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{task ? t('提交任务', 'Start Task') : mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
+      <button className="primary" disabled={(!task && !prompt.trim() && !skills.length) || Boolean(needsManuscript && !manuscriptId) || Boolean(outputKind && !outputs[outputKind]) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{task ? t('提交任务', 'Start Task') : mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
       {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消生成', 'Cancel Generation')}</button>}
     </div>
     <TaskProgress id={jobId} job={job} />

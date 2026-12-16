@@ -624,7 +624,7 @@ test('独立的新建故事库窗口可创建并打开空白库', async () => {
     const [create] = await sm.windows({ typeId: 'story-new' })
     await sm.waitForReady(create!.id)
     const frame = sm.frame(create!.id)
-    for (const name of ['空白故事库', '导入文本', '导入视频', '从模板创建']) {
+    for (const name of ['空白故事库', '导入文本', '导入视频', '从模板创建', '抽模板']) {
       await expect(frame.getByRole('button', { name, exact: true })).toBeVisible()
     }
     await frame.getByLabel('故事标题').fill('新故事')

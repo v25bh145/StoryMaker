@@ -1,4 +1,3 @@
-import { ArrangeFormatPicker, arrangeArgs, type ArrangeFormat } from './ArrangeFormat'
 import { pickTaskOutput } from './taskOutput'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { call, codeOf, hintOf, messageOf, sdk } from './api'
@@ -24,10 +23,8 @@ const ACTIVE = new Set(['queued', 'running'])
 const KIND_LABEL: Record<string, string> = {
   build_text: '构建',
   build_video: '视频构建',
-  video_add_episode: '视频续集',
-  arrange: '编排',
+  video_add_episode: '追加新视频作为新章节',
   render: '渲染',
-  template: '模板',
   fake: '假作业',
   story_seed: '生成开场方案',
   story_generate: '创作助手',
@@ -166,8 +163,7 @@ export function JobsPanel(props: {
   onStarted: () => void
   onOpenSettings: () => void
 }) {
-  const [prompt, setPrompt] = useState('按情节推进组织各章或各集')
-  const [format, setFormat] = useState<ArrangeFormat>('novel')
+  const [prompt, setPrompt] = useState('')
   const [manuscripts, setManuscripts] = useState<ManuscriptRow[]>([])
   const [manuscriptId, setManuscriptId] = useState<number | null>(null)
   const [overwrite, setOverwrite] = useState(false)
@@ -256,19 +252,6 @@ export function JobsPanel(props: {
     }
   }, [overwrite, props.project, start])
 
-  const arrange = useCallback(async () => {
-    if (!props.project) return
-    if (!prompt.trim()) {
-      setNotice('编排要给一句意图（prompt）')
-      return
-    }
-    await start({
-      kind: 'arrange',
-      path: props.project.path,
-      args: { db_path: props.project.path, prompt: prompt.trim(), ...arrangeArgs[format] },
-    })
-  }, [format, prompt, props.project, start])
-
   const render = useCallback(async () => {
     if (!props.project || manuscriptId === null) {
       setNotice('先选一份稿件')
@@ -288,18 +271,7 @@ export function JobsPanel(props: {
     })
   }, [manuscriptId, prompt, props.project, start])
 
-  const template = useCallback(async () => {
-    if (!props.project) return
-    const out = await pickTaskOutput('template', props.project.path).catch((cause) => { setNotice(messageOf(cause)); return null })
-    if (!out) return
-    await start({
-      kind: 'template',
-      path: props.project.path,
-      args: { action: 'abstract', db_path: props.project.path, out_db: out },
-    })
-  }, [props.project, start])
-
-  /** 视频：选一个 .mp4/.mov/.mkv，建库或追加一集。 */
+  /** 视频：选一个 .mp4/.mov/.mkv，建库或追加新视频作为新章节。 */
   const video = useCallback(
     async (mode: 'build_video' | 'video_add_episode') => {
       setError(null)
@@ -308,7 +280,7 @@ export function JobsPanel(props: {
         const files = await sdk.request<string[]>(
           'main',
           'dialog.openFile',
-          { title: mode === 'build_video' ? '选择要建库的视频' : '选择要追加的一集视频', defaultPath: props.project?.path },
+          { title: mode === 'build_video' ? '选择要建库的视频' : '选择要追加的视频', defaultPath: props.project?.path },
           { timeoutMs: 5 * 60_000 },
         )
         const source = (files ?? []).find((file) => /\.(mp4|mov|mkv|m4v|webm)$/i.test(file))
@@ -318,7 +290,7 @@ export function JobsPanel(props: {
         }
         if (mode === 'video_add_episode') {
           if (!props.project || manuscriptId === null) {
-            setNotice('追加一集要先选一本库和一份稿件')
+            setNotice('追加新视频作为新章节要先选一本库和一份稿件')
             return
           }
           await start({ kind: 'video_add_episode', path: props.project.path, manuscriptId, source })
@@ -353,14 +325,8 @@ export function JobsPanel(props: {
           覆盖已有库
         </label>
         <span className="sep" />
-        <button type="button" onClick={() => void arrange()} disabled={disabled}>
-          按意图编排
-        </button>
         <button type="button" onClick={() => void render()} disabled={disabled || manuscripts.length === 0}>
           渲染稿件
-        </button>
-        <button type="button" onClick={() => void template()} disabled={disabled}>
-          抽取模板
         </button>
         <span className="sep" />
         <button type="button" onClick={() => void video('build_video')} disabled={busy}>
@@ -371,7 +337,7 @@ export function JobsPanel(props: {
           onClick={() => void video('video_add_episode')}
           disabled={disabled || manuscripts.length === 0}
         >
-          追加一集…
+          追加新视频作为新章节…
         </button>
         {props.debug ? (
           <>
@@ -387,10 +353,9 @@ export function JobsPanel(props: {
       </div>
 
       <div className="jobs-form">
-        <ArrangeFormatPicker value={format} onChange={setFormat} disabled={disabled} />
         <label>
-          意图 / 渲染要求
-          <input value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：按三幕结构编排" />
+          渲染要求
+          <input value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：保留对白，强化场面描写" />
         </label>
         <label>
           稿件

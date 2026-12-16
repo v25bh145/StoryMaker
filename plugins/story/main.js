@@ -66,7 +66,7 @@ const WRITE_LABELS = {
 }
 const JOB_LABELS = {
   build_text: '导入文本建库', build_video: '导入视频建库', init_story: '创建故事库',
-  video_add_episode: '追加视频', arrange: '编排故事库', template: '生成模板故事库', render: '更新正文统计',
+  video_add_episode: '追加新视频作为新章节', arrange: '编排故事库', template: '生成模板故事库', render: '更新正文统计',
 }
 
 function checkMemoryEdits(args, features = []) {
@@ -1109,12 +1109,24 @@ module.exports = {
       } catch (cause) {
         if (cause.code !== 'ENOENT') throw cause
       }
-      const args = { ...payload.args, db_path: output, overwrite: false }
+      const args = { ...payload.args, overwrite: false }
+      const templateAction = payload.kind === 'template'
+        ? (payload.args?.action === 'abstract' ? 'abstract' : 'instantiate')
+        : null
+      if (templateAction === 'abstract') {
+        if (typeof args.db_path !== 'string' || !path.isAbsolute(args.db_path)) {
+          throw storyError('E_INVALID', '请选择要抽取模板的故事库')
+        }
+        args.action = 'abstract'
+        args.out_db = output
+      } else {
+        args.db_path = output
+      }
       if (payload.kind === 'build_text' && !args.work_dir) {
         const cacheId = createHash('sha256').update(JSON.stringify([output, args.source])).digest('hex')
         args.work_dir = path.join(serviceStateDir(), 'import-cache', cacheId)
       }
-      if (payload.kind === 'template') {
+      if (templateAction === 'instantiate') {
         args.action = 'instantiate'
         args.out_db = output
       }
@@ -1190,7 +1202,7 @@ module.exports = {
       const source = String(payload.source ?? '')
       if (!source) throw storyError('E_INVALID', '缺少视频文件')
       if (kind === 'video_add_episode' && payload.manuscriptId == null) {
-        throw storyError('E_INVALID', '追加一集要先选一本稿件')
+        throw storyError('E_INVALID', '追加新视频作为新章节要先选一本稿件')
       }
       const args = {
         source,

@@ -267,7 +267,7 @@ export function Manuscripts({
             </span>
           </button>
         ))}
-        {!page.loading && page.items.length === 0 ? <div className="muted">还没有稿件（用「任务」发起一次编排）</div> : null}
+        {!page.loading && page.items.length === 0 ? <div className="muted">还没有稿件</div> : null}
       </div>
     </div>
   )

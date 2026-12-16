@@ -15,7 +15,7 @@ const kinds: Record<string, [string, string]> = {
   init_story: ['创建空白故事库', 'Create blank story library'],
   build_text: ['从原文创建故事库', 'Build story library from text'],
   build_video: ['从视频创建故事库', 'Build story library from video'],
-  video_add_episode: ['追加视频章节', 'Import another video episode'],
+  video_add_episode: ['追加新视频作为新章节', 'Add new video as a new chapter'],
   arrange: ['编排故事', 'Arrange story'],
   render: ['生成正文', 'Write chapters'],
   template: ['处理故事模板', 'Process story template'],
