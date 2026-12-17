@@ -14,16 +14,10 @@ async function openTwoEditors(sm: StoryMakerApp, tmpDir: string): Promise<string
   fs.writeFileSync(a, '# a\n')
   fs.writeFileSync(b, '# b\n')
 
-  const tree = sm.frame('g1')
-  await tree.locator(`.tree-row[title="${a}"]`).click()
-  const [editor] = await sm.windows({ typeId: 'editor' })
-  await sm.waitForReady(editor!.id)
-  // editor 开在 folder 上面，先把 folder 抬到最前面再点第二个文件。
-  await sm.page.locator('[data-window-id="g1"] .window-titlebar').click()
-  await tree.locator(`.tree-row[title="${b}"]`).click()
-  await expect.poll(async () => (await sm.windowById(editor!.id))!.tabs.length).toBe(2)
-  await sm.waitForReady(editor!.id)
-  return editor!.id
+  // Drag tests require two separate groups before merging.
+  const editor = await sm.openEditor(a)
+  await sm.openEditor(b)
+  return editor.id
 }
 
 async function tabRects(sm: StoryMakerApp, groupId: string): Promise<TabRect[]> {

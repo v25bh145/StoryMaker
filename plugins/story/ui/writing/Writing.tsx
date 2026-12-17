@@ -1,3 +1,4 @@
+import type { Keys } from '../../../settings/ui/commands'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react'
 import { markdownEngine } from '../../../markdown/ui/engine'
@@ -5,7 +6,9 @@ import { call, messageOf, sdk } from '../api'
 import { useDeleteRecord } from '../DeleteRecord'
 import type { GraphPayload } from '../graph/model'
 import type { NodeTarget } from '../graph/Records'
-import { Backlinks, type Source } from './Backlinks'
+import { type BodyLocation, type Source } from './Backlinks'
+import { AnnotationManager, type BodyAnnotation } from '../Annotations'
+import { RecordSummary } from '../graph/App'
 import {
   type Chapter,
   type Library,
@@ -14,6 +17,7 @@ import {
   type Work,
   readChapter,
   chapterName,
+  restoreAnchors,
   baseFor,
 } from './model'
 import { updateWork } from './changes'
@@ -23,22 +27,25 @@ import './writing.css'
 interface Props {
   dbPath: string
   data: GraphPayload
+  keys: Keys
   active: boolean
   annotationsPage: boolean
   onSources: (sources: Source[]) => void
   writingTarget?: NodeTarget
-  destination?: Source
+  destination?: BodyLocation
   show: () => void
   open: (target: NodeTarget) => void
+  locate: (target: NodeTarget, noteId?: number) => void
   reload: () => Promise<void>
 }
-type Destination = { id: number; anchor?: Anchor; block?: string }
+type Destination = { id: number; anchor?: Anchor; block?: string; editNote?: boolean }
 const empty = (): Workspace => ({ work: {}, scroll: {}, recent: {} })
 const scope = (path: string, id: number) => JSON.stringify(['writing', path, id])
 
 export function Writing({
   dbPath,
   data,
+  keys,
   active,
   annotationsPage,
   onSources,
@@ -46,6 +53,7 @@ export function Writing({
   destination,
   show,
   open,
+  locate,
   reload,
 }: Props) {
   const parser = useEditor({ extensions: markdownEngine(''), editable: false })
@@ -56,7 +64,7 @@ export function Writing({
   const [saving, setSaving] = useState(false)
   const [storageError, setStorageError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [menu, setMenu] = useState<'book' | 'chapter' | 'newBook' | 'newChapter'>()
+  const [menu, setMenu] = useState<'book' | 'chapter' | 'newBook' | 'newChapter' | 'bookInfo' | 'chapterInfo' | 'renameBook' | 'renameChapter'>()
   useEffect(() => {
     if (!menu) return
     const close = (e: Event) => {
@@ -71,21 +79,26 @@ export function Writing({
     }
   }, [menu])
   const [target, setTarget] = useState<Destination>()
-  const [query, setQuery] = useState('')
   const [locked, setLocked] = useState<Set<number>>(new Set())
   const [reloadKey, retry] = useState(0)
   const timer = useRef<number>()
+  const pendingSave = useRef<Workspace>()
+  const saved = useRef<Workspace>()
   const persist = useCallback(async () => {
     clearTimeout(timer.current)
-    if (!current.current) return true
+    if (!current.current || current.current === saved.current) return true
     const snapshot = current.current
+    pendingSave.current = snapshot
     try {
       await call('story.workspaceSave', { path: dbPath, workspace: snapshot }, 30000)
-      if (current.current === snapshot) setSaving(false)
-      setStorageError('')
+      saved.current = snapshot
+      if (pendingSave.current === snapshot) {
+        if (current.current === snapshot) setSaving(false)
+        setStorageError('')
+      }
       return true
     } catch (e) {
-      setStorageError(messageOf(e))
+      if (pendingSave.current === snapshot) setStorageError(messageOf(e))
       return false
     }
   }, [dbPath])
@@ -147,25 +160,31 @@ export function Writing({
   const jump = (dest: Destination) => {
     const next = lib?.episodes.find((e) => e.id === dest.id)
     if (!next) return
-    if (storageError) {
-      void persist()
-      return
-    }
+    if (storageError) void persist()
     setTarget({ ...dest })
     const ws = current.current!
     update({ ...ws, current: dest.id, recent: { ...ws.recent, [next.manuscript_id]: dest.id } })
     setMenu(undefined)
     show()
   }
+  const handledLocation = useRef<BodyLocation>()
   useEffect(() => {
-    if (destination) jump({ id: destination.episode, anchor: destination.link })
-  }, [destination])
+    if (!destination || !lib || handledLocation.current === destination) return
+    handledLocation.current = destination
+    const link = current.current?.work[destination.episode]?.value.links.find((item) => item.id === destination.linkId)
+    if (!link) setError('这处正文关联已不存在')
+    jump({ id: destination.episode, anchor: link })
+  }, [destination, lib])
 
   const handled = useRef<NodeTarget>()
   useEffect(() => {
     if (!writingTarget || !lib || handled.current === writingTarget) return
     handled.current = writingTarget
     const { type, id } = writingTarget
+    if (type === 'episode') {
+      jump({ id })
+      return
+    }
     const scenes =
       type === 'beat'
         ? data.edges.filter((e) => e.type === 'scene_beat' && e.target === 'beat:' + id).map((e) => e.source)
@@ -191,49 +210,63 @@ export function Writing({
     const ws = current.current!
     update({ ...ws, work: { ...ws.work, [key]: entry } })
   }
-  const change = (value: Chapter, label: string, group?: string) => {
-    if (!id || locked.has(id)) return
-    const entry = current.current!.work[id]
-    sdk.recordHistory(label, scope(dbPath, id), entry.value, value, group)
-    setWork(
-      id,
-      updateWork(
-        entry,
-        value,
-        lib!.notes.filter((n) => n.episode_id === id)
-      )
-    )
+  const write = (key: number, value: Chapter) => {
+    const prior = current.current!.work[key]
+    setWork(key, updateWork(prior, value, lib!.notes.filter((n) => n.episode_id === key)))
   }
-  useEffect(
-    () =>
-      sdk.onRequest('window.history.apply', (payload) => {
-        const entry = payload as { scope: string; value: Chapter }
-        const [kind, path, key] = JSON.parse(entry.scope)
-        if (kind !== 'writing' || path !== dbPath) return
-        const prior = current.current?.work[key]
-        if (!prior || locked.has(key)) throw new Error('请先解锁正文并确认章节仍存在')
-        setWork(
-          key,
-          updateWork(
-            prior,
-            entry.value,
-            lib!.notes.filter((n) => n.episode_id === key)
-          )
-        )
-        jump({ id: key })
-        return { applied: true }
-      }),
-    [dbPath, lib, locked]
-  )
+  const change = (value: Chapter, label?: string, group?: string) => {
+    if (id == null || locked.has(id)) return
+    const entry = current.current!.work[id]
+    if (label) sdk.recordHistory(label, scope(dbPath, id), entry.value, value, group)
+    write(id, value)
+  }
+  useEffect(() => {
+    if (!active || id == null || !parser || !work) return
+    return sdk.onHistoryApply<Chapter>(scope(dbPath, id), (value, previous) => {
+      const prior = current.current
+      if (prior?.current !== id || !prior.work[id]) throw new Error('当前章节已切换')
+      if (locked.has(id)) throw new Error('请先解锁正文')
+      const chapter = prior.work[id].value
+      const ownerById = new Map(chapter.blocks.map((block) => [block.id, block.owner]))
+      const content = (chapter: Chapter) => JSON.stringify(chapter.blocks.map(({ id, md }) => [id, md]))
+      const textChanged = content(value) !== content(previous)
+      if (textChanged && content(chapter) !== content(previous))
+        throw new Error('当前正文已变化，无法应用这次编辑')
+      const blocks = textChanged
+        ? value.blocks.map((block) => ({ ...block, owner: ownerById.get(block.id) ?? block.owner }))
+        : chapter.blocks
+      const replayAnchors = <T extends Anchor>(current: T[], next: T[], before: T[]) => {
+        const desired = new Map(next.map((item) => [item.id, item]))
+        const existing = new Set(current.map((item) => item.id))
+        const beforeIds = new Set(before.map((item) => item.id))
+        return [
+          ...current.flatMap((item) => desired.get(item.id) ?? (beforeIds.has(item.id) ? [] : [item])),
+          ...next.filter((item) => !beforeIds.has(item.id) && !existing.has(item.id)),
+        ]
+      }
+      const next = restoreAnchors(parser, {
+        blocks,
+        notes: replayAnchors(chapter.notes, value.notes, previous.notes),
+        links: replayAnchors(chapter.links, value.links, previous.links),
+      })
+      write(id, next)
+      return next
+    })
+  }, [active, dbPath, id, lib, locked, parser, work])
   const create = async (form: HTMLFormElement, newBook: boolean) => {
     const fields = Object.fromEntries(new FormData(form))
     setBusy(true)
     try {
       const next = await call<{ episode: number }>('story.writeChapter', {
         path: dbPath,
-        body: { action: 'create', book: newBook ? undefined : book?.id, ...fields },
+        body: {
+          action: 'create', book: newBook ? undefined : book?.id,
+          title: fields.title, form: fields.form, chapter: fields.chapter,
+          after: fields.after ? Number(fields.after) : undefined,
+        },
       })
-      update({ ...current.current!, current: next.episode })
+      const ws = current.current!
+      update({ ...ws, current: next.episode, recent: book && !newBook ? { ...ws.recent, [book.id]: next.episode } : ws.recent })
       setMenu(undefined)
       await reload()
     } catch (e) {
@@ -250,7 +283,7 @@ export function Writing({
       const work = { ...ws.work }
       deleting.current.forEach((key) => {
         delete work[key]
-        sdk.clearHistoryDraft(scope(dbPath, key))
+        sdk.clearHistoryDraft(scope(dbPath, key), true)
       })
       const i = chapters.findIndex((c) => c.id === id)
       const next = deleting.current.length === 1 ? (chapters[i + 1] ?? chapters[i - 1])?.id : undefined
@@ -287,28 +320,60 @@ export function Writing({
       warning: `将删除 ${ids.length} 章、${scenes.length} 场、${shots.length} 个镜头及其正文、${notes.length} 条正文批注。另有 ${broken} 处引用将失效。${dirty ? `其中 ${dirty} 章仍有未入库修改！` : ''}`,
     })
   }
-  if (annotationsPage && lib)
-    return (
-      <section className="body-index">
-        <h3>正文批注</h3>
-        <input type="search" placeholder="搜索正文批注" value={query} onChange={(e) => setQuery(e.target.value)} />
-        {lib.episodes.flatMap((ep) =>
-          workspace.work[ep.id]?.value.notes.map((note) => {
-            const name = chapterName(lib, ep)
-            return (name + note.quote + note.body).includes(query) ? (
-              <div key={note.id}>
-                <button onClick={() => jump({ id: ep.id, anchor: note })}>
-                  {name} · {note.quote.slice(0, 60)} — {note.body}
-                </button>
-                <Backlinks target={'note:' + note.id} />
-              </div>
-            ) : null
-          })
-        )}
-      </section>
-    )
+  if (annotationsPage) {
+    const bodyNotes: BodyAnnotation[] = lib?.episodes.flatMap((ep) =>
+      (workspace.work[ep.id]?.value.notes ?? []).map((note) => ({
+        episode: ep.id, title: chapterName(lib, ep), note, locked: locked.has(ep.id),
+      }))) ?? []
+    const removeBody = (entries: BodyAnnotation[]) => {
+      const ws = current.current
+      if (!ws || !lib) return
+      const removed = new Map<number, Set<string>>()
+      for (const { episode, note } of entries) {
+        if (locked.has(episode)) continue
+        const ids = removed.get(episode) ?? new Set<string>()
+        ids.add(note.id)
+        removed.set(episode, ids)
+      }
+      const work = { ...ws.work }
+      for (const [episode, ids] of removed) {
+        const entry = work[episode]
+        if (entry) work[episode] = updateWork(entry, { ...entry.value, notes: entry.value.notes.filter((note) => !ids.has(note.id)) },
+          lib.notes.filter((note) => note.episode_id === episode))
+      }
+      update({ ...ws, work })
+    }
+    return <AnnotationManager nodes={data.nodes} locate={locate} open={open} bodyNotes={bodyNotes}
+      openBody={({ episode, note }, editNote) => jump({ id: episode, anchor: note, editNote })}
+      removeBody={removeBody} />
+  }
   if (!active) return null
   const newBook = !book || menu === 'newBook'
+  const showForm = menu === 'newBook' || menu === 'newChapter'
+  const infoTarget = menu === 'bookInfo' || menu === 'renameBook'
+    ? book && { type: 'manuscript', id: book.id, title: book.title }
+    : episode && { type: 'episode', id: episode.id, title: episode.title }
+  const showInfo = menu === 'bookInfo' || menu === 'chapterInfo'
+  const showRename = menu === 'renameBook' || menu === 'renameChapter'
+  const chapterIndex = chapters.findIndex((chapter) => chapter.id === id)
+  const previous = chapterIndex > 0 ? chapters[chapterIndex - 1] : undefined
+  const next = chapterIndex >= 0 ? chapters[chapterIndex + 1] : undefined
+  const rename = async (title: string) => {
+    if (!infoTarget || busy) return
+    setBusy(true)
+    try {
+      await call('story.saveRecord', {
+        path: dbPath, type: infoTarget.type, id: infoTarget.id,
+        fields: { title: title.trim() }, base: { title: infoTarget.title ?? null },
+      })
+      setMenu(undefined)
+      await reload()
+    } catch (cause) {
+      setError(messageOf(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
   const form = (
     <form
       className="writing-form"
@@ -342,6 +407,13 @@ export function Writing({
         </>
       )}
       <input name="chapter" required autoFocus={!newBook} placeholder="章节标题" maxLength={2000} />
+      {!newBook && chapters.length > 0 && <label className="writing-position">
+        插入位置
+        <select name="after" defaultValue="">
+          <option value="">放在末尾</option>
+          {chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>在「{chapter.no} · {chapter.title}」之后</option>)}
+        </select>
+      </label>}
       <div>
         {menu && (
           <button type="button" onClick={() => setMenu(undefined)}>
@@ -356,7 +428,7 @@ export function Writing({
   )
   const bar = book && lib && (
     <div className="crumbs">
-      <button className="crumb-title" title={book.title} onClick={() => open({ type: 'manuscript', id: book.id })}>
+      <button className="crumb-title" title={book.title} aria-expanded={menu === 'bookInfo'} onClick={() => setMenu(menu === 'bookInfo' ? undefined : 'bookInfo')}>
         {book.title || '稿件 ' + book.id}
       </button>
       <button aria-label="切换稿件" onClick={() => setMenu(menu === 'book' ? undefined : 'book')}>
@@ -367,7 +439,8 @@ export function Writing({
         className={'crumb-title' + (work?.dirty ? ' modified' : '')}
         title={episode?.title}
         disabled={!episode}
-        onClick={() => episode && open({ type: 'episode', id: episode.id })}
+        aria-expanded={menu === 'chapterInfo'}
+        onClick={() => setMenu(menu === 'chapterInfo' ? undefined : 'chapterInfo')}
       >
         {episode ? '第 ' + episode.no + (book.form === 'script' ? ' 集 ' : ' 章 ') + (episode.title || '') : '尚无章节'}
       </button>
@@ -379,9 +452,41 @@ export function Writing({
       <button aria-label="切换章节" onClick={() => setMenu(menu === 'chapter' ? undefined : 'chapter')}>
         ⌄
       </button>
-      {menu && (
+      <nav className="chapter-neighbors" aria-label="相邻章节">
+        <button disabled={!previous} onClick={() => previous && jump({ id: previous.id })}>上一章</button>
+        <button disabled={!next} onClick={() => next && jump({ id: next.id })}>下一章</button>
+      </nav>
+      {showInfo && infoTarget && (() => {
+        const nodeId = infoTarget.type + ':' + infoTarget.id
+        const node = data.nodes.find((entry) => entry.id === nodeId)
+          ?? { id: nodeId, type: infoTarget.type, label: infoTarget.title || '未命名' }
+        return <div className={'crumb-drop ' + (menu === 'chapterInfo' ? 'chapter' : 'book')}>
+          <section className="graph-selection crumb-summary" role="dialog" aria-label="节点简介">
+            <RecordSummary node={node} connections={data.edges.filter((edge) => edge.source === nodeId || edge.target === nodeId).length}>
+              <button onClick={() => { setMenu(undefined); locate(infoTarget) }}>在图谱上显示</button>
+              <button onClick={() => { setMenu(undefined); open(infoTarget) }}>打开详情</button>
+              <button onClick={() => setMenu(menu === 'bookInfo' ? 'renameBook' : 'renameChapter')}>重命名</button>
+            </RecordSummary>
+          </section>
+        </div>
+      })()}
+      {showRename && infoTarget && <div className="writing-shade" onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setMenu(undefined)
+      }}>
+        <form className="writing-form" onSubmit={(e) => {
+          e.preventDefault()
+          const title = String(new FormData(e.currentTarget).get('title') ?? '')
+          if (title.trim()) void rename(title)
+        }}>
+          <h2>重命名{menu === 'renameBook' ? '稿件' : '章节'}</h2>
+          <input name="title" aria-label="标题" autoFocus required maxLength={2000} defaultValue={infoTarget.title ?? ''}
+            onFocus={(e) => e.currentTarget.select()} />
+          <div><button type="button" onClick={() => setMenu(undefined)}>取消</button><button className="primary" disabled={busy}>保存</button></div>
+        </form>
+      </div>}
+      {(menu === 'book' || menu === 'chapter' || showForm) && (
         <div
-          className={menu === 'book' || menu === 'chapter' ? 'crumb-drop ' + menu : 'writing-shade'}
+          className={showForm ? 'writing-shade' : 'crumb-drop ' + menu}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setMenu(undefined)
           }}
@@ -443,7 +548,7 @@ export function Writing({
         id && episode && work ? (
           <Page
             key={id}
-            {...{ lib, dbPath, workspace, work, id, change, jump, bar, open, target, persist }}
+            {...{ lib, dbPath, workspace, work, id, change, jump, bar, open, target, persist, keys }}
             saving={saving}
             nodes={data.nodes}
             locked={locked.has(id)}
@@ -456,7 +561,9 @@ export function Writing({
               })
             }
             scroll={(top) => {
-              current.current!.scroll[id] = top
+              const ws = current.current!
+              if (ws.scroll[id] === top) return
+              current.current = { ...ws, scroll: { ...ws.scroll, [id]: top } }
               clearTimeout(timer.current)
               timer.current = window.setTimeout(persist, 450)
             }}
@@ -467,6 +574,7 @@ export function Writing({
             }}
             reset={() => {
               const fresh = readChapter(parser!, lib, id, { ...work, dirty: false })
+              sdk.clearHistoryDraft(scope(dbPath, id), true)
               setWork(id, fresh)
               setTarget(undefined)
             }}
@@ -475,7 +583,7 @@ export function Writing({
         ) : (
           <>
             {bar}
-            {form}
+            {(!bar || !showForm) && form}
           </>
         )
       ) : (

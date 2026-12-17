@@ -58,7 +58,9 @@ const testOpenFiles = (process.env.STORYMAKER_TEST_OPEN_FILE ?? '').split(path.d
 let testOpenFileCursor = 0
 let testImageCursor = 0
 
-/** 图片资源目录：插件文档里写绝对路径，渲染时再换成 asset:// 交给协议层读盘。 */
+const fontFile = () => path.join(app.getPath('userData'), 'font.json')
+const isFont = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value)
 const themeFile = () => path.join(app.getPath('userData'), 'theme.json')
 const localeFile = () => path.join(app.getPath('userData'), 'locale.json')
 const isLocale = (value: unknown): value is AppLocale => value === 'zh-CN' || value === 'en'
@@ -74,6 +76,7 @@ function writePreference(target: string, value: unknown): void {
 const isTheme = (value: unknown): value is 'light' | 'dark' | 'system' =>
   value === 'light' || value === 'dark' || value === 'system'
 
+/** 图片资源目录：插件文档里写绝对路径，渲染时再换成 asset:// 交给协议层读盘。 */
 const resourceImageDir = (): string => path.join(app.getPath('userData'), 'resource', 'image')
 
 const IMAGE_MIME: Record<string, string> = {
@@ -494,6 +497,20 @@ const registerIpc = (): void => {
     }
     const result = parent ? await dialog.showOpenDialog(parent, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
     return result.canceled ? [] : result.filePaths
+  })
+
+  ipcMain.handle(CHANNELS.fontGet, () => {
+    try {
+      const value: unknown = JSON.parse(fs.readFileSync(fontFile(), 'utf8'))
+      return isFont(value) ? value : ''
+    } catch {
+      return ''
+    }
+  })
+  ipcMain.handle(CHANNELS.fontSet, (_event, value: unknown) => {
+    if (!isFont(value)) throw new Error('Invalid font name')
+    writePreference(fontFile(), value.trim())
+    return value.trim()
   })
 
   ipcMain.handle(CHANNELS.themeGet, () => nativeTheme.themeSource)

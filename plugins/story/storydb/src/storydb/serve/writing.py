@@ -28,12 +28,17 @@ def _title(value):
 
 def _create(db, body):
     book = body.get("book")
+    after = body.get("after")
     if book is None:
+        if after is not None:
+            raise read.InvalidError("请在当前稿件中选择插入位置")
         book = db.execute("INSERT INTO T3_5_manuscript(title,form) VALUES (?,?)",
                           (_title(body.get("title")), body.get("form", "novel"))).lastrowid
-    chapter = db.execute("""INSERT INTO T3_1_episode(manuscript_id,no,title)
-        SELECT ?,COALESCE(MAX(no),0)+1,? FROM T3_1_episode WHERE manuscript_id=?""",
-                         (book, _title(body.get("chapter")), book)).lastrowid
+    title = _title(body.get("chapter"))
+    fields = {"manuscript_id": book}
+    records._insert_position(db, "episode", fields, {"afterId": after} if after is not None else None)
+    chapter = db.execute("INSERT INTO T3_1_episode(manuscript_id,no,title) VALUES (?,?,?)",
+                         (book, fields["no"], title)).lastrowid
     return {"book": book, "episode": chapter}
 
 

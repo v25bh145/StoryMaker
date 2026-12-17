@@ -64,6 +64,28 @@ def test_stale_cross_chapter_and_unconfirmed_writes_rejected(chapter):
         assert not db.execute("SELECT body_md FROM T3_4_shot").fetchone()[0]
 
 
+def test_insert_chapter_after_anchor_only_shifts_its_manuscript(chapter):
+    jobs = SimpleNamespace(write_guard=lambda *args, **kwargs: nullcontext())
+    connections = read.ConnectionCache()
+
+    def create(**body):
+        return writing.save(chapter, {"action": "create", **body}, jobs=jobs, connections=connections)
+
+    last = create(book=1, chapter="原第二章")
+    other = create(title="另一稿件", chapter="另一稿件第一章")
+    with pytest.raises(records.StaleError):
+        create(book=1, after=other["episode"], chapter="错误位置")
+    middle = create(book=1, after=1, chapter="新第二章")
+    with open_db(chapter) as db:
+        rows = [(e["id"], e["manuscript_id"], e["no"]) for e in writing.library(db)["episodes"]]
+    assert rows == [
+        (1, 1, 1),
+        (middle["episode"], 1, 2),
+        (last["episode"], 1, 3),
+        (other["episode"], other["book"], 1),
+    ]
+
+
 def test_incomplete_payload_cannot_clear_an_existing_chapter(chapter):
     commit(chapter)
     for invalid in ({"blocks": []}, {"notes": "invalid"},

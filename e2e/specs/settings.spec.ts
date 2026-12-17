@@ -129,7 +129,7 @@ test('自定义 API 模型可以从服务列表选择或自行填写', async () 
   }
 })
 
-test('设置分类切换可撤销和重做，重复点选不产生历史', async () => {
+test('编辑撤销和重做不切换设置分类', async () => {
   const sm = await StoryMakerApp.launch()
   try {
     await sm.command('app.settings')
@@ -138,8 +138,36 @@ test('设置分类切换可撤销和重做，重复点选不产生历史', async
     await shortcuts.click()
     await shortcuts.click()
     await sm.command('app.undo')
-    await expect(nav.getByRole('button', { name: '系统' })).toHaveAttribute('aria-current', 'page')
+    await expect(shortcuts).toHaveAttribute('aria-current', 'page')
     await sm.command('app.redo')
     await expect(shortcuts).toHaveAttribute('aria-current', 'page')
   } finally { await sm.dispose() }
+})
+
+test('外观可预览、应用和恢复自定义字体，新旧标签和重启后保持一致', async () => {
+  const sm = await StoryMakerApp.launch()
+  try {
+    await sm.command('app.settings')
+    const [group] = await sm.windows({ typeId: 'settings' })
+    const panel = sm.frame(group.id)
+    await sm.page.getByRole('button', { name: '外观', exact: true }).click()
+    const font = panel.getByLabel('界面与正文字体')
+    await font.fill('Georgia')
+    await expect(panel.locator('.font-settings p')).toHaveCSS('font-family', /^Georgia/)
+    await panel.getByText('应用字体').click()
+    await expect(sm.page.locator('html')).toHaveCSS('font-family', /^Georgia/)
+    await expect(panel.locator('body')).toHaveCSS('font-family', /^Georgia/)
+    await sm.command('tutorial.open')
+    await expect(sm.frame(group.id).locator('.guide')).toHaveCSS('font-family', /^Georgia/)
+    await sm.restart()
+    await sm.command('app.settings')
+    await sm.page.getByRole('button', { name: '外观', exact: true }).click()
+    const restored = sm.frame((await sm.windows({ typeId: 'settings' }))[0].id)
+    await expect(restored.getByLabel('界面与正文字体')).toHaveValue('Georgia')
+    await restored.getByText('恢复默认字体').click()
+    await expect(sm.page.locator('html')).not.toHaveCSS('font-family', /^Georgia/)
+    await expect(restored.getByLabel('界面与正文字体')).toHaveValue('')
+  } finally {
+    await sm.dispose()
+  }
 })

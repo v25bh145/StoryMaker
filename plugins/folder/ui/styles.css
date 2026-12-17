@@ -6,7 +6,7 @@
   --accent: light-dark(#3a6df0, #7d9df2);
   --accent-soft: rgba(58, 109, 240, 0.12);
   --row: 24px;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+  font-family: var(--sm-font, -apple-system), BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
   font-size: 12.5px;
 }

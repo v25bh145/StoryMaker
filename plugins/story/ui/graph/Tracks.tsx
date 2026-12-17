@@ -29,12 +29,11 @@ function lanesFor(clips: Clip[]) {
   return lanes.length ? lanes : [[]]
 }
 
-export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved, historyTarget }: {
+export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved }: {
   rows: Record<string, Row[]>; dbPath: string; loading: boolean
   onDirty: (dirty: boolean) => void
   onReload: () => void
   onShotsSaved: (spans: Record<number, Span>) => void
-  historyTarget?: { episode: number }
 }) {
   const annotations = useAnnotations()
   const [notesShown, setNotesShown] = useState(false)
@@ -79,34 +78,11 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
   const dirty = clipDirty || detailDirty
   const scale = zoom / 1000
 
-  const restoredEpisode = useRef<typeof historyTarget>()
-  useEffect(() => {
-    if (!historyTarget || historyTarget === restoredEpisode.current) return
-    const chapter = (rows.episode ?? []).find(({ id }) => Number(id) === historyTarget.episode)
-    if (!chapter) return
-    restoredEpisode.current = historyTarget
-    if (episodeId === historyTarget.episode) return
-    setPreferredManuscript(Number(chapter.manuscript_id))
-    setEpisode(historyTarget.episode)
-    setSelected(undefined)
-    setInspector(undefined)
-  }, [episodeId, historyTarget, rows.episode])
-
-  const historyScope = JSON.stringify(['tracks', dbPath, episodeId])
   const applyDraft = useCallback(({ spans, base }: TrackDraft) => {
     draftBase.current = base
     setDraft(spans)
   }, [])
-  useEffect(() => {
-    let active = true
-    const off = sdk.onHistoryApply<TrackDraft>(historyScope, applyDraft)
-    if (episodeId != null) {
-      void sdk.readHistory<TrackDraft>(historyScope).then((saved) => {
-        if (active) applyDraft(saved ?? { spans: {}, base: {} })
-      }).catch(() => undefined)
-    }
-    return () => { active = false; off() }
-  }, [applyDraft, episodeId, historyScope])
+  useEffect(() => applyDraft({ spans: {}, base: {} }), [applyDraft, episodeId])
 
   useEffect(() => {
     if (episodeId == null) return
@@ -165,7 +141,6 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
       onShotsSaved(Object.fromEntries(changes.filter(({ type }) => type === 'shot')
         .map(({ id, start, end }) => [id, { start, end }])))
       setStored((current) => ({ ...current, ...Object.fromEntries(Object.entries(draft).filter(([key]) => !key.startsWith('shot:'))) }))
-      sdk.clearHistoryDraft(historyScope)
       applyDraft({ spans: {}, base: {} })
       onReload()
       return true
@@ -173,7 +148,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
       setError(messageOf(cause))
       return false
     } finally { setBusy(false) }
-  }, [applyDraft, clipDirty, episodeId, busy, originalByKey, draft, dbPath, historyScope, onReload, onShotsSaved])
+  }, [applyDraft, clipDirty, episodeId, busy, originalByKey, draft, dbPath, onReload, onShotsSaved])
 
   const saveAll = useCallback(async () => {
     if (!await saveTimeline()) return false
@@ -222,7 +197,6 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
   }
   const changeSelection = async (nextManuscript: number | undefined, nextEpisode?: number) => {
     if (dirty && !await confirmDiscard('要放弃轨道和详情的修改，并切换稿件或章节吗？')) return
-    sdk.clearHistoryDraft(historyScope)
     applyDraft({ spans: {}, base: {} })
     setDetailDirty(false)
     setSelected(undefined)
@@ -308,7 +282,6 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
     }
     if (JSON.stringify(next) !== JSON.stringify(draft)) {
       const after = { spans: next, base: baseSpans }
-      sdk.recordHistory('调整轨道片段', historyScope, { spans: draft, base: draftBase.current }, after)
       applyDraft(after)
     }
     setPlayhead(editing.span.start)
@@ -389,7 +362,6 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved,
           <label>缩放 <input type="range" aria-label="轨道缩放" min="8" max="200" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} /></label>
           {clipDirty && <button disabled={busy} onClick={() => {
             const after = { spans: {}, base: {} }
-            sdk.recordHistory('放弃轨道修改', historyScope, { spans: draft, base: draftBase.current }, after)
             applyDraft(after)
           }}>撤销轨道修改</button>}
           <button className="primary" disabled={!clipDirty || busy} onClick={() => void saveTimeline()}>{busy ? '保存中…' : '保存轨道'}</button>

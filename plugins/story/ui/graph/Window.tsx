@@ -1,5 +1,6 @@
 import { Writing } from '../writing/Writing'
-import { Backlinks, References, type Source } from '../writing/Backlinks'
+import { Backlinks, References, type BodyLocation, type Source } from '../writing/Backlinks'
+import { defaults, combo, shortcutText, type Keys } from '../../../settings/ui/commands'
 import { useStoryLocale } from '../locale'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, codeOf, messageOf, sdk } from '../api'
@@ -14,12 +15,11 @@ import { Tracks } from './Tracks'
 import { RawData } from './RawData'
 import { isStoryJobActive, useStoryJob } from '../useStoryJob'
 import { TaskProgress, TaskManagerButton } from '../TaskProgress'
-import { AnnotationManager, AnnotationProvider, AnnotationToggle, NodeAnnotations } from '../Annotations'
+import { AnnotationProvider, AnnotationToggle, NodeAnnotations } from '../Annotations'
 import './window.css'
 
 type Page = 'writing' | 'overview' | 'graph' | 'beat' | 'arrange' | 'tracks' | 'world_rule' | 'review' | 'tasks' | 'annotations' | 'raw' | `records:${string}`
 
-type Navigation = { page: Page; rawTable: string; rawMatch?: RawMatch }
 
 interface Stats {
   meta: { title?: string }
@@ -81,15 +81,15 @@ function text(value: unknown): string {
   return String(value)
 }
 
-export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; focus?: NodeTarget; generation?: { jobId: string } }) {
+export function GraphWindow({ dbPath, focus, generation, initialPage, initialDestination }: { initialDestination?: BodyLocation; initialPage?: 'graph' | 'writing'; dbPath: string; focus?: NodeTarget; generation?: { jobId: string } }) {
   const t = useStoryLocale()
-  const [page, setPage] = useState<Page>(generation ? 'tasks' : focus && !focus.writing ? 'graph' : 'writing')
+  const [page, setPage] = useState<Page>(generation ? 'tasks' : initialPage ?? (focus && !focus.writing ? 'graph' : 'writing'))
   const [migration,setMigration] = useState(false)
   const [sidebar,setSidebar] = useState(true)
   const [sources,setSources] = useState<Source[]>([])
   const [writingTarget,setWritingTarget] = useState<NodeTarget | undefined>(focus?.writing ? focus : undefined)
-  const [destination,setDestination] = useState<Source>()
-  const [trackHistory, setTrackHistory] = useState<{ episode: number }>()
+  const [destination,setDestination] = useState<BodyLocation | undefined>(initialDestination)
+  const [keys, setKeys] = useState<Keys>(defaults)
   const [generationJobId, setGenerationJobId] = useState(generation?.jobId ?? '')
   const [location, setLocation] = useState<GraphLocation | null>(() => targetLocation(focus?.type==='draft'?{...focus,type:'manuscript'}:focus))
   const [stats, setStats] = useState<Stats | null>(null)
@@ -170,31 +170,9 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
     title: '有未保存的修改', message: '要放弃修改并切换页面吗？',
     buttons: ['留下', '放弃并切换'], cancelId: 0, defaultId: 0,
   }) === 1
-  const pageScope = JSON.stringify(['story-page', dbPath])
-  const sidebarScope = JSON.stringify(['story-sidebar', dbPath])
-  const recordNavigation = (next: Page, table = rawTable, match?: RawMatch) => {
-    if (next === page && (next !== 'raw' || (table === rawTable && match === rawMatch))) return
-    sdk.recordHistory('切换故事页面', pageScope, { page, rawTable, rawMatch },
-      { page: next, rawTable: table, rawMatch: match })
-  }
-  useEffect(() => sdk.onHistoryApply<Navigation>(pageScope, (target) => {
-    if (dirtyRef.current) throw new Error('请先保存或放弃当前页面的修改')
-    if (target.page === 'raw') {
-      setRawExpanded(true)
-      setRawTable(target.rawTable)
-      setRawMatch(target.rawMatch)
-    }
-    setPage(target.page)
-  }), [pageScope])
-  useEffect(() => sdk.onHistoryApply<boolean>(sidebarScope, setSidebar), [sidebarScope])
-  const toggleSidebar = () => {
-    sdk.recordHistory('切换故事侧边栏', sidebarScope, sidebar, !sidebar)
-    setSidebar(!sidebar)
-  }
   const openRaw = async (table: string, match?: RawMatch) => {
     if (page === 'raw' && table === rawTable && !match) return
     if (!await canLeave()) return
-    recordNavigation('raw', table, match)
     setRawExpanded(true)
     setRawTable(table)
     setRawMatch(match)
@@ -202,7 +180,6 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   }
   const navigate = async (next: Page) => {
     if (next !== page && !await canLeave()) return
-    recordNavigation(next)
     if (next === 'raw') setRawMatch(undefined)
     setPage(next)
   }
@@ -219,6 +196,30 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
 
   useEffect(() => { void load() }, [load])
   useEffect(() => {
+    let active = true
+    void call<Keys>('story.shortcuts').then((values) => {
+      if (active) setKeys({ ...defaults, ...values })
+    }).catch(() => {})
+    const off = sdk.onEvent('story.shortcutsChanged', (values) => setKeys({ ...defaults, ...(values as Keys) }))
+    return () => { active = false; off() }
+  }, [])
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if (event.isComposing || !keys.sidebar || combo(event) !== keys.sidebar) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setSidebar((shown) => !shown)
+    }
+    window.addEventListener('keydown', handle, true)
+    return () => window.removeEventListener('keydown', handle, true)
+  }, [keys.sidebar])
+  const jumpToLink = (source: BodyLocation) => {
+    void canLeave().then((ok) => {
+      if (ok) { setDestination({ ...source }); setPage('writing') }
+    })
+  }
+  useEffect(() => sdk.onEvent('story.bodyFocus', (payload) => jumpToLink(payload as BodyLocation)))
+  useEffect(() => {
     document.title = filename
     const offChanged = sdk.onEvent('story.dbChanged', (payload) => {
       const changed = payload as { dbPath?: string; types?: string[] }
@@ -229,6 +230,9 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
     return () => { offChanged(); offFocus(); offRefresh() }
   }, [dbPath, filename, load])
 
+  useEffect(() => sdk.onEvent('story.page', (next) => {
+    if (next === 'graph' || next === 'writing') void navigate(next)
+  }))
   useEffect(() => sdk.onEvent('story.generation', (payload) => {
     void (async () => {
       if (!await canLeave()) return
@@ -237,21 +241,6 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
       setPage('tasks')
     })()
   }), [])
-  useEffect(() => sdk.onRequest('window.history.apply', (payload) => {
-    const { scope } = payload as { scope: string }
-    const [kind, path, target] = JSON.parse(scope) as [string, string, string | number]
-    if (path !== dbPath) return
-    if (kind === 'raw' && typeof target === 'string' && (page !== 'raw' || rawTable !== target)) {
-      setRawTable(target)
-      setRawMatch(undefined)
-      setRawExpanded(true)
-      setPage('raw')
-    } else if (kind === 'tracks' && typeof target === 'number') {
-      setTrackHistory({ episode: target })
-      setPage('tracks')
-    }
-  }), [dbPath, page, rawTable])
-
   useEffect(() => sdk.onRequest('window.command', (payload) => {
     const command = (payload as { commandId: string }).commandId
     if (command === 'story.refresh') void load()
@@ -317,14 +306,13 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
   const recordLabel = (type: string) => t(nodeLabel(type), englishNodeLabel(type))
   const navButton = (id: Page, label: string) => <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => void navigate(id)}>{label}</button>
   const listType = page.startsWith('records:') ? page.slice('records:'.length) : null
+  const sidebarLabel = sidebar ? t('隐藏侧边栏', 'Hide sidebar') : t('显示侧边栏', 'Show sidebar')
   return (
-    <AnnotationProvider dbPath={dbPath}><References.Provider value={{sources,openBody: target=>void locate({...target,writing:true}),jump: source=>{
-      void canLeave().then(ok=>{if(ok){setDestination({...source});setPage('writing')}})
-    }}}><div className="story-window">
+    <AnnotationProvider dbPath={dbPath}><References.Provider value={{sources,openBody: target=>void locate({...target,writing:true}),jump: ({ episode, link }) => jumpToLink({ episode, linkId: link.id })}}><div className="story-window">
       <header className="story-file">
-        <button aria-expanded={sidebar} aria-label={sidebar?t('隐藏侧边栏','Hide sidebar'):t('显示侧边栏','Show sidebar')}
-          title={sidebar?t('隐藏侧边栏','Hide sidebar'):t('显示侧边栏','Show sidebar')} onMouseDown={e=>e.preventDefault()} onClick={toggleSidebar}>
-          <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor"><rect x="1" y="1" width="16" height="14" rx="2"/><path d="M6 1v14"/></svg>
+        <button aria-expanded={sidebar} aria-label={sidebarLabel}
+          title={sidebarLabel + (keys.sidebar ? ' · ' + shortcutText(keys.sidebar) : '')} onMouseDown={e=>e.preventDefault()} onClick={() => setSidebar(!sidebar)}>
+          <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor"><rect x="1" y="1" width="16" height="14" rx="2"/><path d="M6 1v14"/><path d={sidebar ? 'M13 5l-3 3 3 3' : 'M10 5l3 3-3 3'} strokeLinecap="round" strokeLinejoin="round"/>{sidebar && <path d="M2 3h3v10H2z" fill="currentColor" stroke="none"/>}</svg>
         </button><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? t('正在读取…', 'Loading…') : t('刷新', 'Refresh')}</button></header>
       <div className="story-workspace">
         <aside hidden={!sidebar} className="story-sidebar">
@@ -369,14 +357,13 @@ export function GraphWindow({ dbPath, focus, generation }: { dbPath: string; foc
           {(error || pageError) && <div className="banner error">{error || pageError}</div>}
           {pageLoading && page !== 'overview' && <p className={page === 'tracks' || page === 'tasks' ? 'page-loading page-loading-float' : 'page-loading'} role="status">{t('正在读取记录…', 'Loading records…')}</p>}
           {data && <Writing writingTarget={writingTarget} dbPath={dbPath} data={data} active={page==='writing'} annotationsPage={page==='annotations'}
-            onSources={setSources} destination={destination} show={()=>setPage('writing')} open={open} reload={load}/>}
-          {page === 'annotations' && <AnnotationManager nodes={data?.nodes ?? []} locate={locate} open={open} />}
+            onSources={setSources} destination={destination} show={()=>setPage('writing')} open={open} reload={load} locate={locate} keys={keys}/>}
           {page === 'overview' && !pageError && <Overview stats={stats} onJump={navigate} />}
           <div className="graph-host" hidden={page !== 'graph'}>
             <GraphApp dbPath={dbPath} data={data} location={location} onChange={() => void load()} onRawMatch={(match) => void openRaw(match.table, match)} />
           </div>
           {page === 'beat' && !pageLoading && <BeatsPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('beat')} onGenerate={openGenerator} onDelete={removal.open} />}
-          {page === 'tracks' && <Tracks rows={rows} dbPath={dbPath} loading={pageLoading || loading} onDirty={onDirty} onReload={load} onShotsSaved={handleSavedShots} historyTarget={trackHistory} />}
+          {page === 'tracks' && <Tracks rows={rows} dbPath={dbPath} loading={pageLoading || loading} onDirty={onDirty} onReload={load} onShotsSaved={handleSavedShots} />}
           {page === 'arrange' && !pageLoading && <ArrangePage rows={rows} onOpen={open} onLocate={locate} onCreate={create} onDelete={removal.open} />}
           {page === 'world_rule' && !pageLoading && <WorldPage rows={rows} onOpen={open} onLocate={locate} onCreate={() => create('world_rule')} onDelete={removal.open} />}
           {listType && NODE_TYPES.includes(listType) && <RecordsPage key={listType} type={listType} nodes={data?.nodes ?? []} onOpen={open} onLocate={locate} onCreate={() => create(listType)} onDelete={removal.open} />}

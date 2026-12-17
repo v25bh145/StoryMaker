@@ -16,6 +16,8 @@ export const defaults: Keys = {
   assistant: 'Mod+Shift+J',
   review: 'Mod+Shift+Enter',
   lock: 'Mod+Shift+L',
+  compare: 'Mod+Shift+D',
+  sidebar: 'Mod+Alt+B',
 }
 export const labels: Keys = {
   find: '查找',
@@ -34,6 +36,8 @@ export const labels: Keys = {
   assistant: '创作助手',
   review: '整理入库预览',
   lock: '锁定编辑',
+  compare: '对比正文改动',
+  sidebar: '展开或收起故事侧边栏',
 }
 export function combo(e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'code'>) {
   if (
@@ -49,4 +53,8 @@ export function combo(e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' 
   ]
     .filter(Boolean)
     .join('+')
+}
+
+export function shortcutText(chord: string) {
+  return chord.replace('Mod', /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl')
 }

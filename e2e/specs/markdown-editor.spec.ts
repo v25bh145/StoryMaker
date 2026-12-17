@@ -51,9 +51,10 @@ test.describe('markdown 编辑器', () => {
       const groupId = await openMarkdown(sm, file)
 
       const group = (await sm.windowById(groupId))!
-      expect(group.tabs[0]!.typeId).toBe('markdown')
-      expect(group.tabs[0]!.pluginId).toBe('markdown')
-      expect(group.tabs[0]!.dedupeKey).toBe(`md:${real}`)
+      expect(group.id).toBe('g1')
+      expect(group.tabs.map(tab => tab.typeId)).toEqual(['folder', 'markdown'])
+      expect(group.tabs[1]!.pluginId).toBe('markdown')
+      expect(group.tabs[1]!.dedupeKey).toBe(`md:${real}`)
       await expect.poll(async () => (await sm.activeTab(groupId))!.title).toContain('note')
 
       const doc = sm.frame(groupId)
@@ -119,9 +120,9 @@ test.describe('markdown 编辑器', () => {
         .toBe(1)
       expect((await sm.windows({ typeId: 'markdown' })).length).toBe(0)
 
-      // editor 窗口盖住了树，先关掉再点下一个文件。
+      // 关闭编辑器标签，回到同组的文件夹。
       const [editor] = await sm.windows({ typeId: 'editor' })
-      await sm.closeWindow(editor!.id)
+      await sm.closeWindow(editor!.activeTabId)
       await expect.poll(async () => (await sm.windows()).length).toBe(1)
 
       // .markdown 扩展名也算 Markdown，并且与源码编辑器分开去重。

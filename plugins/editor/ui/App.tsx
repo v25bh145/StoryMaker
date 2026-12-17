@@ -36,7 +36,7 @@ interface EditorSessionState {
 }
 
 const sdk = bridge()
-sdk.enableHistoryShortcuts()
+sdk.enableHistoryShortcuts('.cm-content')
 const historyReplay = Annotation.define<boolean>()
 const historyScope = (path: string) => JSON.stringify(['text', path])
 const SAVE_STATE_DEBOUNCE_MS = 350
@@ -257,7 +257,7 @@ export function App(): ReactElement {
       const cursor = Math.min(view.state.selection.main.head, file.content.length)
       const before = view.state.doc.toString()
       savedText.current = file.content
-      if (before !== file.content) sdk.recordHistory('重新加载文本', historyScope(filePathRef.current), before, file.content)
+      if (before !== file.content) sdk.clearHistoryDraft(historyScope(filePathRef.current), true)
       view.dispatch({
         annotations: historyReplay.of(true),
         changes: { from: 0, to: view.state.doc.length, insert: file.content },
@@ -382,9 +382,9 @@ export function App(): ReactElement {
     }
   }, [mountEditor, setDirtyFlag])
 
-  useEffect(() => sdk.onHistoryApply<string>(historyScope(filePath), (content) => {
+  useEffect(() => sdk.onHistoryApply<string>(historyScope(filePath), (content, previous) => {
     const view = viewRef.current
-    if (!view) return
+    if (!view || view.state.doc.toString() !== previous) throw new Error('当前文本已变化，无法应用这次编辑')
     const anchor = Math.min(view.state.selection.main.head, content.length)
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: content },

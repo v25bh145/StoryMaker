@@ -1,3 +1,4 @@
+import { applyFont } from '@storymaker/plugin-sdk'
 import { createStore } from 'zustand/vanilla'
 import {
   BusHub,
@@ -182,40 +183,9 @@ export interface DragState {
 }
 
 /** 布局历史里的一条标签：只留重建窗口需要的东西，内容状态原样带走。 */
-export interface LayoutTabSnapshot {
-  id: string
-  typeId: string
-  pluginId: string
-  title: string
-  dedupeKey?: string
-  files?: TabFileRef[]
-  sessionState: unknown
-  context: Record<string, unknown>
-  minSize: { width: number; height: number }
-  resizable: boolean
-}
-
-/**
- * 布局历史里的一条：只记「窗口怎么摆」。
- *
- * 标签的 sessionState 会原样存下来，撤销「关闭窗口」时窗口回到原来的位置，
- * 里面打开的文件/文件夹也跟着回来；内容编辑另有同栈记录。
- */
-export interface LayoutSnapshot {
-  label: string
-  settingsSection: SettingsSection
-  groups: GroupView[]
-  tabs: LayoutTabSnapshot[]
-  focusedId: string | null
-  zCounter: number
-}
-
-type HistoryDirection = 'undo' | 'redo'
-type HistoryEntry =
-  | { kind: 'layout'; label: string; snapshot: LayoutSnapshot }
-  | { kind: 'story'; label: string; id: string }
-  | { kind: 'presets'; label: string; presets: LayoutPreset[] }
-  | { kind: 'window'; label: string; tabId: string; scope: string; before: unknown; after: unknown; group?: string; at: number }
+export type HistoryDirection = 'undo' | 'redo'
+type TextEdit = { label: string; before: unknown; after: unknown; group?: string; at: number }
+type EditHistory = { undo: TextEdit[]; redo: TextEdit[]; draft?: unknown; replaying?: boolean; revision: number }
 
 export interface ShellState {
   locale: AppLocale
@@ -277,8 +247,9 @@ interface CreateWindowInput {
   dedupeKey?: string
   geometry?: Rect
   title?: string
-  /** 指定并进哪个组；不传时按「去重 → 同类型归并 → 新组」解析。 */
+  /** 显式放置的目标组，例如把文件拖到标签栏。 */
   groupId?: string
+  openerGroupId?: string
   /**
    * 需要新建组时，新窗口的左上角放在这儿（桌面坐标）。
    *
@@ -329,22 +300,18 @@ export class ShellRuntime {
   #typeMap = new Map<string, RegistryWindowType>()
   #commandMap = new Map<string, RegistryCommand>()
   #skillHistory: string[] = []
+  #font = ''
   #theme: ThemeSource = 'system'
   #z = 0
   #seq = 0
   #gseq = 0
-  #undoStack: HistoryEntry[] = []
-  #redoStack: HistoryEntry[] = []
-  #historyBusy = false
   #historyQueue = Promise.resolve()
-  #historyVersion = 0
-  #windowHistory = new Map<string, unknown>()
+  #editHistories = new Map<string, Map<string, EditHistory>>()
+  #lastEditHistory?: EditHistory
+  #tabActivity = new Map<string, number>()
+  #activitySequence = 0
   /** 文件拖拽期间挂在 window 上的指针监听（插件 iframe 拿不到出框后的事件）。 */
   #entryPointerCleanup: (() => void) | null = null
-  /** 拖动/拉伸开始前的布局，松手时只有真的动了才入栈。 */
-  #pendingInteraction: LayoutSnapshot | null = null
-  /** 启动阶段（恢复会话、开默认窗口）不算用户操作，不进历史。 */
-  #historyEnabled = false
   #saveTimer: ReturnType<typeof setTimeout> | null = null
   #menuTimer: ReturnType<typeof setTimeout> | null = null
   #toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -403,6 +370,8 @@ export class ShellRuntime {
       document.documentElement.lang = bootstrap.locale
       this.#skillHistory = normalizeSkillHistory(bootstrap.workspace?.skillHistory)
       this.#applyTheme(await window.host.getTheme())
+      this.#font = await window.host.getFont()
+      applyFont(this.#font)
       this.#setupBus()
       this.#setupDom()
 
@@ -416,7 +385,6 @@ export class ShellRuntime {
         }
       }
 
-      this.#historyEnabled = true
       this.rebuildMenu()
       this.store.setState({ phase: 'ready' })
       this.scheduleSave()
@@ -476,49 +444,41 @@ export class ShellRuntime {
       )
     }
 
-    hub.handle('main', 'history.story', (payload, { from }) => {
-      if (from !== 'plugin:story') throw busError('E_INVALID', '故事库历史只能由故事插件记录')
-      const { id, label } = payload as { id: string; label: string }
-      this.#recordHistory({ kind: 'story', id, label })
-    })
-    hub.handle('main', 'history.discardStory', (payload, { from }) => {
-      if (from !== 'plugin:story') throw busError('E_INVALID', '故事库历史只能由故事插件管理')
-      const ids = new Set((payload as { ids: string[] }).ids)
-      this.#historyQueue = this.#historyQueue.then(() => {
-        const keep = (entry: HistoryEntry) => {
-          if (entry.kind !== 'story' || !ids.has(entry.id)) return true
-          this.#dropHistory(entry)
-          return false
-        }
-        this.#undoStack = this.#undoStack.filter(keep)
-        this.#redoStack = this.#redoStack.filter(keep)
-      })
-      return this.#historyQueue
-    })
     hub.handle('main', 'history.read', (payload, { from }) => {
       const { scope } = payload as { scope: string }
-      return this.#windowHistory.get(JSON.stringify([from.slice(4), scope])) ?? null
+      return this.#editHistories.get(from.slice(4))?.get(scope)?.draft ?? null
     })
     hub.handle('main', 'history.clearDraft', (payload, { from }) => {
-      const { scope } = payload as { scope: string }
-      this.#windowHistory.delete(JSON.stringify([from.slice(4), scope]))
+      const { scope, reset } = payload as { scope: string; reset?: boolean }
+      const histories = this.#editHistories.get(from.slice(4))
+      if (reset) histories?.delete(scope)
+      else {
+        const history = histories?.get(scope)
+        if (history) delete history.draft
+      }
     })
     hub.subscribe('main', 'history.window', (payload, { from }) => {
       if (!from.startsWith('win:') || !this.getTab(from.slice(4))) return
-      const edit = payload as { label: string; scope: string; before: unknown; after: unknown; group?: string }
-      const tabId = from.slice(4)
-      this.#windowHistory.set(JSON.stringify([tabId, edit.scope]), edit.after)
-      this.#recordHistory({ ...edit, kind: 'window', tabId, at: Date.now() })
+      const { scope, ...edit } = payload as TextEdit & { scope: string }
+      this.#recordEdit(from.slice(4), scope, { ...edit, at: Date.now() })
     })
-    hub.handle('main', 'window.create', async (payload) =>
-      this.createWindow(payload as CreateWindowInput),
-    )
+    const openerGroup = (from: string, payload: unknown) => {
+      const id = from.startsWith('win:') ? from.slice(4) : (payload as { openerTabId?: string } | null)?.openerTabId
+      return id ? this.getTab(id)?.groupId : undefined
+    }
+    hub.handle('main', 'window.create', async (payload, { from }) => {
+      const input = payload as CreateWindowInput
+      const openerGroupId = input.geometry || input.near ? undefined : openerGroup(from, payload) ?? input.openerGroupId
+      return this.createWindow({ ...input, openerGroupId })
+    })
     hub.handle('main', 'window.close', async (payload) => {
       const { id, force } = payload as { id: string; force?: boolean }
       await this.closeWindow(id, force === true)
       return { closed: true }
     })
-    hub.handle('main', 'settings.open', async (payload) => this.openSettings((payload as { section?: string } | null)?.section))
+    hub.handle('main', 'settings.open', async (payload, { from }) =>
+      this.openSettings((payload as { section?: string } | null)?.section, undefined, openerGroup(from, payload)),
+    )
     hub.handle('main', 'settings.locale.set', async (payload, ctx) => {
       if (this.getTab(ctx.from.slice(4))?.typeId !== 'settings') throw busError('E_INVALID', 'Only Settings can change the language')
       const locale = await window.host.setLocale((payload as { locale: AppLocale }).locale)
@@ -528,6 +488,14 @@ export class ShellRuntime {
       for (const id of this.#frames.keys()) this.postToWindow(id, { type: 'sm:locale', locale })
       this.rebuildMenu()
       return locale
+    })
+    hub.handle('main', 'settings.font.get', () => this.#font)
+    hub.handle('main', 'settings.font.set', async (payload, ctx) => {
+      if (this.getTab(ctx.from.slice(4))?.typeId !== 'settings') throw busError('E_INVALID', 'Only Settings can change the font')
+      this.#font = await window.host.setFont((payload as { font: string }).font)
+      applyFont(this.#font)
+      for (const id of this.#frames.keys()) this.postToWindow(id, { type: 'sm:font', font: this.#font })
+      return this.#font
     })
     hub.handle('main', 'settings.theme.get', () => this.#theme)
     hub.handle('main', 'settings.theme.set', async (payload, ctx) => {
@@ -603,9 +571,11 @@ export class ShellRuntime {
       const { id } = (payload ?? {}) as { id?: string }
       return { deleted: Boolean(id && this.deletePreset(id)) }
     })
-    hub.handle('main', 'command.execute', async (payload) => {
+    hub.handle('main', 'command.execute', async (payload, { from }) => {
       const { commandId, args } = payload as { commandId: string; args?: Record<string, unknown> }
-      await this.dispatchCommand(commandId, args)
+      if (from.startsWith('win:') && (commandId === 'app.undo' || commandId === 'app.redo')) {
+        if (this.focusedWindow()?.id === from.slice(4)) await this.#queueEditReplay(from.slice(4), commandId === 'app.undo' ? 'undo' : 'redo')
+      } else await this.dispatchCommand(commandId, args)
       return { ok: true }
     })
     hub.handle('main', 'registry.describe', async () => this.registry)
@@ -941,8 +911,8 @@ export class ShellRuntime {
     return { group, tab }
   }
 
-  async openSettings(section?: string, geometry?: Rect) {
-    const root = await this.createWindow({ typeId: 'settings', geometry }, { settingsRoot: true })
+  async openSettings(section?: string, geometry?: Rect, groupId?: string) {
+    const root = await this.createWindow({ typeId: 'settings', geometry, groupId }, { settingsRoot: true })
     const sections = this.registry.windowTypes.filter((type) => type.settingsPage && type.id !== 'settings')
     let activeId = root.tabId
     for (const type of sections) {
@@ -958,15 +928,13 @@ export class ShellRuntime {
 
   selectSettingsSection(section: SettingsSection, tabId: string): void {
     const group = this.getGroup(this.getTab(tabId)?.groupId ?? '')
-    const changeSection = this.store.getState().settingsSection !== section
-    if (changeSection) this.#recordLayout('切换设置分类')
     this.store.setState({ settingsSection: section })
     if (group) {
       for (const tab of this.tabsOf(group)) {
         if (this.isSettingsPage(tab.typeId)) this.postToWindow(tab.id, { type: 'sm:settings-section', section })
       }
     }
-    this.focusWindow(tabId, { record: !changeSection })
+    this.focusWindow(tabId)
   }
 
   settingsPanel(typeId: string): { section: SettingsSection; order: number } {
@@ -983,7 +951,7 @@ export class ShellRuntime {
     options: { silent?: boolean; settingsRoot?: boolean } = {},
   ): Promise<{ id: string; tabId: string; created: boolean }> {
     if (this.isSettingsPage(input.typeId) && !options.settingsRoot) {
-      const { groupId, windowId, created } = await this.openSettings(input.typeId === 'settings' ? undefined : input.typeId)
+      const { groupId, windowId, created } = await this.openSettings(input.typeId === 'settings' ? undefined : input.typeId, input.geometry, input.groupId ?? input.openerGroupId)
       return { id: groupId, tabId: windowId, created }
     }
     const type = this.#typeMap.get(input.typeId)
@@ -993,7 +961,6 @@ export class ShellRuntime {
     }
     const state = this.store.getState()
 
-    // 1. 落位：去重 → 指定组 → 同类型最早的组 → 新组（判定本身在纯函数里，见 window-target.ts）。
     const orderedGroups = Object.values(state.groups).sort(
       (a, b) => this.#groupOrder(a.id) - this.#groupOrder(b.id),
     )
@@ -1003,6 +970,7 @@ export class ShellRuntime {
         singleton: type.singleton === true,
         dedupeKey: input.dedupeKey,
         groupId: input.groupId,
+        openerGroupId: input.openerGroupId,
       },
       orderedGroups.map((group) => ({
         id: group.id,
@@ -1010,6 +978,7 @@ export class ShellRuntime {
           id: tab.id,
           typeId: tab.typeId,
           dedupeKey: tab.dedupeKey,
+          activity: this.#tabActivity.get(tab.id),
         })),
       })),
     )
@@ -1036,15 +1005,15 @@ export class ShellRuntime {
 
     // 2. 追加到已存在的组末尾。
     if (target.kind === 'group') {
-      this.#recordLayout('添加窗口')
       const groupId = target.groupId
       const tab = this.#insertTab(tabInput)
       this.store.setState((current) => {
         const group = current.groups[groupId]!
+        const next = selectGroupTab(group, options.silent ? group.activeTabId : tab.id, [...group.tabIds, tab.id])
         return {
           groups: {
             ...current.groups,
-            [group.id]: selectGroupTab(group, options.silent ? group.activeTabId : tab.id, [...group.tabIds, tab.id]),
+            [group.id]: next,
           },
           tabs: { ...current.tabs, [tab.id]: { ...current.tabs[tab.id]!, groupId: group.id } },
         }
@@ -1067,7 +1036,6 @@ export class ShellRuntime {
       desktop,
       minSize,
     )
-    this.#recordLayout('添加窗口')
     const { group, tab } = this.#insertGroup({
       id: `g${++this.#gseq}`,
       geometry,
@@ -1184,16 +1152,12 @@ export class ShellRuntime {
     if (this.getTab(tabId)) this.focusWindow(tabId)
   }
 
-  focusWindow(id: string, options: { raise?: boolean; silent?: boolean; record?: boolean } = {}): void {
+  focusWindow(id: string, options: { raise?: boolean; silent?: boolean } = {}): void {
     const group = this.resolveGroup(id)
     if (!group) return
     const tab = this.getTab(id)
     const switching = tab && tab.groupId === group.id && group.activeTabId !== tab.id
-    const from = this.getTab(group.activeTabId)
-    const sameSettingsPage = switching && from && this.isSettingsPage(from.typeId) && this.isSettingsPage(tab.typeId)
-    if (switching && !options.silent && options.record !== false && !sameSettingsPage) {
-      this.#recordLayout('切换标签')
-    }
+    if (switching || this.focusedGroup()?.id !== group.id) this.#lastEditHistory = undefined
     const raise = options.raise !== false
     const z = raise ? ++this.#z : group.z
     this.store.setState((state) => {
@@ -1206,7 +1170,10 @@ export class ShellRuntime {
       return { groups, focusedId: group.id, zCounter: this.#z }
     })
     const active = this.activeTab(this.getGroup(group.id) ?? group)
-    if (!options.silent && active) this.#broadcastWindowEvent('window.focused', active)
+    if (active && !options.silent) {
+      this.#tabActivity.set(active.id, ++this.#activitySequence)
+      this.#broadcastWindowEvent('window.focused', active)
+    }
     if (active) this.postToWindow(active.id, { type: 'sm:focus', focused: true })
     this.scheduleMenuRebuild()
     this.scheduleSave()
@@ -1340,7 +1307,6 @@ export class ShellRuntime {
       if (this.getTab(tab.id)) closable.push(tab)
     }
     if (closable.length === 0) return
-    this.#recordLayout('关闭窗口')
 
     const removedGroups = new Set<string>()
     this.store.setState((state) => {
@@ -1370,6 +1336,8 @@ export class ShellRuntime {
       this.#frames.delete(tab.id)
       this.#initSent.delete(tab.id)
       this.#loaded.delete(tab.id)
+      this.#editHistories.delete(tab.id)
+      this.#tabActivity.delete(tab.id)
       this.#broadcastWindowEvent('window.closed', tab)
     }
     for (const groupId of removedGroups) {
@@ -1422,7 +1390,6 @@ export class ShellRuntime {
       if (group) this.focusWindow(group.id)
       return
     }
-    this.#recordLayout('最大化窗口')
     this.patchGroup(group.id, {
       displayState: 'maximized',
       restoreGeometry: group.geometry,
@@ -1440,7 +1407,6 @@ export class ShellRuntime {
     if (!id) return
     const group = this.resolveGroup(id)
     if (!group || group.displayState !== 'maximized') return
-    this.#recordLayout('还原窗口')
     const geometry = clampRect(
       group.restoreGeometry ?? { ...group.geometry, x: 48, y: 48 },
       this.desktop(),
@@ -1479,7 +1445,6 @@ export class ShellRuntime {
     }
     // 铺开过一次了：再双击一次退回铺开前的几何，和「最大化 → 再点一下还原」同一套语义。
     if (group.restoreGeometry) {
-      this.#recordLayout('铺开窗口')
       this.patchGroup(group.id, {
         geometry: clampRect(group.restoreGeometry, this.desktop(), this.#minSizeOf(group)),
         displayState: 'normal',
@@ -1612,9 +1577,6 @@ export class ShellRuntime {
 
   commitInteraction(id: string): void {
     this.store.setState({ guides: [], drag: null })
-    const pending = this.#pendingInteraction
-    this.#pendingInteraction = null
-    if (pending && this.#layoutChanged(pending)) this.#recordHistory({ kind: 'layout', label: pending.label, snapshot: pending })
     const group = this.resolveGroup(id)
     if (!group) return
     // 联动拉伸可能改了两个窗口的几何，逐个通知，插件才知道自己的窗口变了。
@@ -1627,223 +1589,70 @@ export class ShellRuntime {
   }
 
 
-  /** 拖动/拉伸开始前记一份布局；松手时只有真的改了才进撤销栈。 */
-  beginInteraction(label: '移动窗口' | '调整窗口大小'): void {
-    this.#pendingInteraction = this.#captureLayout(label)
-  }
-
-  async #replayHistory(direction: HistoryDirection): Promise<void> {
-    const version = this.#historyVersion
-    const source = direction === 'undo' ? this.#undoStack : this.#redoStack
-    const destination = direction === 'undo' ? this.#redoStack : this.#undoStack
-    const index = source.length - 1
-    const destinationIndex = destination.length
-    const entry = source.pop()
-    const verb = direction === 'undo' ? '撤销' : '重做'
-    if (!entry) {
-      this.toast('info', `没有可${verb}的操作`)
+  #recordEdit(tabId: string, scope: string, edit: TextEdit): void {
+    const histories = this.#editHistories.get(tabId) ?? new Map<string, EditHistory>()
+    const history = histories.get(scope) ?? { undo: [], redo: [], revision: 0 }
+    this.#editHistories.set(tabId, histories)
+    histories.set(scope, history)
+    history.draft = edit.after
+    history.revision += 1
+    const consecutive = this.#lastEditHistory === history
+    this.#lastEditHistory = history
+    const prior = history.undo.at(-1)
+    if (consecutive && edit.group && prior?.group === edit.group && edit.at - prior.at < 600
+      && !history.replaying && !history.redo.length) {
+      history.undo[history.undo.length - 1] = { ...edit, before: prior.before }
       return
     }
-    this.#historyBusy = true
-    try {
-      let inverse = entry
-      if (entry.kind === 'layout') {
-        inverse = { ...entry, snapshot: this.#captureLayout(entry.label) }
-        this.#applyLayout(entry.snapshot)
-      } else if (entry.kind === 'presets') {
-        inverse = { ...entry, presets: this.presets }
-        this.store.setState({ presets: entry.presets })
-        this.scheduleMenuRebuild()
-        this.scheduleSave()
-      } else if (entry.kind === 'story') {
-        await this.hub.request('main', 'plugin:story', 'story.history.apply', { id: entry.id, direction }, { timeoutMs: 60_000 })
-      } else {
-        const value = direction === 'undo' ? entry.before : entry.after
-        const key = JSON.stringify([entry.tabId, entry.scope])
-        const previous = this.#windowHistory.get(key)
-        this.#windowHistory.set(key, value)
-        try {
-          if (this.getTab(entry.tabId)?.iframeReady) {
-            await this.hub.request('main', `win:${entry.tabId}`, 'window.history.apply', { scope: entry.scope, value })
-              .catch((error) => { if ((error as BusError)?.code !== 'E_UNKNOWN_TOPIC') throw error })
-          }
-        } catch (error) {
-          if (this.#windowHistory.get(key) === value) this.#windowHistory.set(key, previous)
-          throw error
+    history.redo.length = 0
+    history.undo.push(edit)
+    if (history.undo.length > 60) history.undo.shift()
+  }
+
+  async #queueEditReplay(tabId: string, direction: HistoryDirection): Promise<void> {
+    // Capture the page now, before another command or navigation can change it.
+    if (!this.getTab(tabId)?.iframeReady) return
+    const scopeRequest = this.hub.request<string | null>('main', `win:${tabId}`, 'window.history.scope', {})
+      .catch(() => null)
+    this.#historyQueue = this.#historyQueue.then(async () => {
+      const scope = await scopeRequest
+      if (!scope || this.focusedWindow()?.id !== tabId) return
+      const history = this.#editHistories.get(tabId)?.get(scope)
+      const source = history?.[direction]
+      const edit = source?.pop()
+      const verb = direction === 'undo' ? '撤销' : '重做'
+      if (!history || !source || !edit) {
+        this.toast('info', `没有可${verb}的文字编辑`)
+        return
+      }
+      const destination = history[direction === 'undo' ? 'redo' : 'undo']
+      const value = direction === 'undo' ? edit.before : edit.after
+      const previous = direction === 'undo' ? edit.after : edit.before
+      const revision = history.revision
+      const sourceIndex = source.length
+      const destinationIndex = destination.length
+      history.replaying = true
+      try {
+        const result = await this.hub.request<{ applied: boolean; draft?: unknown } | null>(
+          'main', `win:${tabId}`, 'window.history.apply', { scope, value, previous },
+        )
+        if (!result?.applied) {
+          if (direction === 'undo' || revision === history.revision) source.splice(sourceIndex, 0, edit)
+          return
         }
+        const unchanged = revision === history.revision
+        if (unchanged) history.draft = result.draft ?? value
+        edit.at = 0
+        if (unchanged || direction === 'redo') destination.splice(destinationIndex, 0, edit)
+        this.toast('info', `已${verb}：${edit.label}`)
+      } catch (error) {
+        if (direction === 'undo' || revision === history.revision) source.splice(sourceIndex, 0, edit)
+        this.toast('error', messageOf(error))
+      } finally {
+        history.replaying = false
       }
-      if (version === this.#historyVersion) destination.push(inverse)
-      else if (direction === 'redo') destination.splice(destinationIndex, 0, inverse)
-      else this.#dropHistory(inverse)
-      if (entry.kind === 'window') entry.at = 0
-      this.toast('info', `已${verb}：${entry.label}`)
-    } catch (error) {
-      if (direction === 'undo' || version === this.#historyVersion) source.splice(index, 0, entry)
-      else this.#dropHistory(entry)
-      this.toast('error', messageOf(error))
-    } finally {
-      this.#historyBusy = false
-    }
-  }
-
-  #recordLayout(label: string): void {
-    if (!this.#historyEnabled) return
-    this.#recordHistory({ kind: 'layout', label, snapshot: this.#captureLayout(label) })
-  }
-
-  #recordHistory(entry: HistoryEntry): void {
-    if (!this.#historyEnabled) return
-    this.#historyVersion += 1
-    const prior = this.#undoStack.at(-1)
-    if (entry.kind === 'window' && prior?.kind === 'window' && entry.group
-      && prior.tabId === entry.tabId && prior.scope === entry.scope && prior.group === entry.group
-      && entry.at - prior.at < 600 && !this.#historyBusy && !this.#redoStack.length) {
-      this.#undoStack[this.#undoStack.length - 1] = { ...entry, before: prior.before }
-      return
-    }
-    this.#undoStack.push(entry)
-    const dropped = this.#redoStack.splice(0)
-    if (this.#undoStack.length > 60) dropped.push(this.#undoStack.shift()!)
-    for (const action of dropped) this.#dropHistory(action)
-  }
-
-  #dropHistory(entry: HistoryEntry): void {
-    if (entry.kind === 'story') {
-      void this.hub.request('main', 'plugin:story', 'story.history.drop', { id: entry.id }).catch(() => undefined)
-    }
-  }
-
-  #recordPresets(label: string): void {
-    this.#recordHistory({ kind: 'presets', label, presets: this.presets })
-  }
-
-  #captureLayout(label: string): LayoutSnapshot {
-    const state = this.store.getState()
-    return {
-      label,
-      settingsSection: state.settingsSection,
-      groups: Object.values(state.groups).map((group) => ({
-        ...group,
-        geometry: { ...group.geometry },
-        restoreGeometry: group.restoreGeometry ? { ...group.restoreGeometry } : undefined,
-        tabIds: [...group.tabIds],
-      })),
-      tabs: Object.values(state.tabs).map((tab) => ({
-        id: tab.id,
-        typeId: tab.typeId,
-        pluginId: tab.pluginId,
-        title: tab.title,
-        dedupeKey: tab.dedupeKey,
-        files: tab.files,
-        sessionState: tab.sessionState,
-        context: tab.context,
-        minSize: tab.minSize,
-        resizable: tab.resizable,
-      })),
-      focusedId: state.focusedId,
-      zCounter: state.zCounter,
-    }
-  }
-
-  #layoutChanged(before: LayoutSnapshot): boolean {
-    const current = this.#captureLayout(before.label)
-    if (current.groups.length !== before.groups.length) return true
-    const previous = new Map(before.groups.map((group) => [group.id, group]))
-    return current.groups.some((group) => {
-      const old = previous.get(group.id)
-      if (!old) return true
-      return (
-        old.displayState !== group.displayState ||
-        old.geometry.x !== group.geometry.x ||
-        old.geometry.y !== group.geometry.y ||
-        old.geometry.width !== group.geometry.width ||
-        old.geometry.height !== group.geometry.height ||
-        old.tabIds.join('\u0000') !== group.tabIds.join('\u0000')
-      )
     })
-  }
-
-  /**
-   * 把布局恢复到快照描述的样子。
-   *
-   * 能留的都留：还存在的标签保留同一个 iframe（别让编辑器重挂、丢掉滚动位置）；
-   * 撤销「关闭窗口」时才重建被关掉的那几个；撤销「添加窗口」时把多出来的移除。
-   */
-  #applyLayout(snapshot: LayoutSnapshot): void {
-    const current = this.store.getState()
-    const target = new Map(snapshot.tabs.map((tab) => [tab.id, tab]))
-    const removed = Object.values(current.tabs).filter((tab) => !target.has(tab.id))
-
-    for (const tab of removed) {
-      this.hub.unregisterEndpoint(`win:${tab.id}`)
-      this.#frames.delete(tab.id)
-      this.#initSent.delete(tab.id)
-      this.#loaded.delete(tab.id)
-    }
-    for (const tab of snapshot.tabs) {
-      if (current.tabs[tab.id]) continue
-      this.#insertTab({
-        id: tab.id,
-        typeId: tab.typeId,
-        pluginId: tab.pluginId,
-        title: tab.title,
-        dedupeKey: tab.dedupeKey,
-        files: tab.files,
-        sessionState: tab.sessionState,
-        minSize: tab.minSize,
-        resizable: tab.resizable,
-        context: tab.context,
-      })
-    }
-
-    const live = this.store.getState().tabs
-    const tabs: Record<string, TabView> = { ...live }
-    for (const tab of removed) delete tabs[tab.id]
-
-    const groups: Record<string, GroupView> = {}
-    for (const group of snapshot.groups) {
-      groups[group.id] = {
-        ...group,
-        geometry: { ...group.geometry },
-        restoreGeometry: group.restoreGeometry ? { ...group.restoreGeometry } : undefined,
-        tabIds: [...group.tabIds],
-      }
-    }
-    for (const group of snapshot.groups) {
-      for (const tabId of group.tabIds) {
-        const tab = tabs[tabId]
-        if (tab && tab.groupId !== group.id) tabs[tabId] = { ...tab, groupId: group.id }
-      }
-    }
-
-    const maxZ = Object.values(groups).reduce((max, group) => Math.max(max, group.z), 0)
-    const focusedId =
-      snapshot.focusedId && groups[snapshot.focusedId] ? snapshot.focusedId : null
-    this.store.setState({
-      groups,
-      tabs,
-      focusedId,
-      zCounter: Math.max(snapshot.zCounter, maxZ),
-      settingsSection: snapshot.settingsSection,
-    })
-    if (current.settingsSection !== snapshot.settingsSection) {
-      for (const tab of Object.values(tabs)) {
-        if (this.isSettingsPage(tab.typeId)) this.postToWindow(tab.id, { type: 'sm:settings-section', section: snapshot.settingsSection })
-      }
-    }
-    this.#z = Math.max(this.#z, maxZ)
-
-    for (const tab of removed) this.#broadcastWindowEvent('window.closed', tab)
-    for (const tab of snapshot.tabs) {
-      if (current.tabs[tab.id]) continue
-      const created = this.getTab(tab.id)
-      if (created) this.#broadcastWindowEvent('window.created', created)
-    }
-
-    if (focusedId) this.focusWindow(focusedId, { raise: false, silent: true })
-    this.scheduleMenuRebuild()
-    this.scheduleSave()
-    this.#mirrorWindows()
+    await this.#historyQueue
   }
 
   setDrag(drag: DragState | null): void {
@@ -2047,7 +1856,6 @@ export class ShellRuntime {
       }
     }
 
-    this.#recordLayout('移动标签')
     const origin = this.#detachTab(tabId)
     if (!origin) return false
     const next = this.store.getState()
@@ -2076,7 +1884,6 @@ export class ShellRuntime {
     const state = this.store.getState()
     const tab = state.tabs[tabId]
     if (!tab) return false
-    this.#recordLayout('拆出窗口')
     const origin = this.#detachTab(tabId)
     if (!origin) return false
 
@@ -2121,7 +1928,6 @@ export class ShellRuntime {
     const moving = this.tabsOf(source)
     if (moving.length === 0) return false
 
-    this.#recordLayout('合并窗口')
     const insertAt = Math.max(0, Math.min(index, target.tabIds.length))
     const tabIds = [...target.tabIds]
     tabIds.splice(insertAt, 0, ...moving.map((tab) => tab.id))
@@ -3012,6 +2818,7 @@ export class ShellRuntime {
         init: {
           bootstrap: this.bootstrap,
           theme: this.#theme,
+          font: this.#font,
           ...(this.isSettingsPage(view.typeId) ? {
             settingsPanel: true, settingsSection: this.store.getState().settingsSection,
           } : {}),
@@ -3305,11 +3112,11 @@ export class ShellRuntime {
     // 菜单里的窗口项不经过插件：window.new:<typeId> 走创建路由，window.show:<typeId>
     // 找到已经在跑的窗口并把它提上来（单例类型打勾项就是这条路）。
     if (commandId === 'app.settings' || commandId === 'window.show:settings') {
-      await this.openSettings()
+      await this.openSettings(undefined, undefined, this.focusedGroup()?.id)
       return
     }
     if (commandId.startsWith('window.new:')) {
-      await this.createWindow({ typeId: commandId.slice('window.new:'.length) })
+      await this.createWindow({ typeId: commandId.slice('window.new:'.length), openerGroupId: this.focusedGroup()?.id })
       return
     }
     if (commandId.startsWith('preset.')) {
@@ -3319,8 +3126,6 @@ export class ShellRuntime {
     if (commandId.startsWith('window.focus-tab:')) {
       const tabId = commandId.slice('window.focus-tab:'.length)
       const tab = this.getTab(tabId)
-      const group = tab && this.getGroup(tab.groupId)
-      if (group?.activeTabId === tabId && this.focusedGroup()?.id !== group.id) this.#recordLayout('切换窗口')
       if (tab) this.activateTab(tabId)
       return
     }
@@ -3336,7 +3141,7 @@ export class ShellRuntime {
         this.activateTab(tabId)
         return
       }
-      await this.createWindow({ typeId })
+      await this.createWindow({ typeId, openerGroupId: this.focusedGroup()?.id })
       return
     }
     this.closeContextMenu()
@@ -3424,8 +3229,7 @@ export class ShellRuntime {
       }
       case 'app.undo':
       case 'app.redo': {
-        this.#historyQueue = this.#historyQueue.then(() => this.#replayHistory(commandId === 'app.undo' ? 'undo' : 'redo'))
-        await this.#historyQueue
+        if (focused) await this.#queueEditReplay(focused.id, commandId === 'app.undo' ? 'undo' : 'redo')
         return
       }
       case 'app.openFolderWindow': {
@@ -3434,7 +3238,7 @@ export class ShellRuntime {
         )
         if (existing) this.activateTab(existing.id)
         else {
-          const { id, tabId } = await this.createWindow({ typeId: 'folder' })
+          const { id, tabId } = await this.createWindow({ typeId: 'folder', groupId: focused?.groupId })
           this.focusWindow(id)
           this.activateTab(tabId)
         }
@@ -3487,7 +3291,6 @@ export class ShellRuntime {
       zCounter: snap.zCounter,
       groups: snap.groups,
     }
-    this.#recordPresets('保存布局预设')
     this.store.setState((state) => ({ presets: [...state.presets, preset] }))
     this.scheduleMenuRebuild()
     this.scheduleSave()
@@ -3499,7 +3302,6 @@ export class ShellRuntime {
     if (!next) return false
     const preset = this.presets.find((item) => item.id === id)
     if (!preset || preset.name === next) return false
-    this.#recordPresets('重命名布局预设')
     this.store.setState((state) => ({
       presets: state.presets.map((item) => (item.id === id ? { ...item, name: next } : item)),
     }))
@@ -3512,7 +3314,6 @@ export class ShellRuntime {
   overwritePreset(id: string): boolean {
     if (!this.presets.some((item) => item.id === id)) return false
     const snap = this.#presetSnapshot()
-    this.#recordPresets('更新布局预设')
     this.store.setState((state) => ({
       presets: state.presets.map((item) =>
         item.id === id
@@ -3533,7 +3334,6 @@ export class ShellRuntime {
 
   deletePreset(id: string): boolean {
     if (!this.presets.some((item) => item.id === id)) return false
-    this.#recordPresets('删除布局预设')
     this.store.setState((state) => ({ presets: state.presets.filter((item) => item.id !== id) }))
     this.scheduleMenuRebuild()
     this.scheduleSave()
@@ -3553,7 +3353,6 @@ export class ShellRuntime {
       defaultId: 1,
     })
     if (choice !== 1) return false
-    this.#recordLayout('应用预设')
     this.#replaceWithPreset(preset)
     return true
   }
@@ -3591,6 +3390,8 @@ export class ShellRuntime {
   #replaceWithPreset(preset: LayoutPreset): void {
     const before = this.store.getState()
     const reuse = this.#reuseSessionStates()
+    this.#editHistories.clear()
+    this.#tabActivity.clear()
     for (const tabId of Object.keys(before.tabs)) {
       this.hub.unregisterEndpoint(`win:${tabId}`)
       this.#frames.delete(tabId)

@@ -171,9 +171,16 @@ export function Assistant({
     const original = snapshot[s.paragraph - 1]
     return original?.md === s.original ? blocks.findIndex((b) => b.id === original.id && b.md === s.original) : -1
   }
+  const blockIds = new Set(blocks.map((block) => block.id))
+  const applied = (n: number) => {
+    const change = accepted[n]
+    if (!change) return false
+    return (change.removed && indexOf(suggestions[n]) < 0)
+      || change.inserted.some((block) => block.id !== change.original.id && blockIds.has(block.id))
+  }
   const available = suggestions
     .map((_, n) => n)
-    .filter((n) => !accepted[n] && !ignored.includes(n) && indexOf(suggestions[n]) >= 0)
+    .filter((n) => !applied(n) && !ignored.includes(n) && indexOf(suggestions[n]) >= 0)
   const apply = (indices: number[]) => {
     if (locked) return
     const patches: Patch[] = []
@@ -182,10 +189,12 @@ export function Assistant({
     for (const n of indices) {
       const s = suggestions[n]
       const i = indexOf(s)
-      if (i < 0 || used.has(i) || ignored.includes(n) || accepted[n]) continue
+      if (i < 0 || used.has(i) || ignored.includes(n) || applied(n)) continue
       const original = blocks[i]
       const removed = s.op === 'delete' || s.op === 'replace'
-      const inserted = s.op === 'delete' ? [] : parseBlocks(editor, s.text, original.owner)
+      const earlier = accepted[n]?.original.id === original.id ? accepted[n].inserted : undefined
+      const inserted = earlier?.length ? earlier.map((block) => ({ ...block, owner: original.owner }))
+        : s.op === 'delete' ? [] : parseBlocks(editor, s.text, original.owner)
       if (s.op !== 'delete' && !s.text.trim()) continue
       if (s.op === 'replace') inserted[0].id = original.id
       patches.push({ index: i + Number(s.op === 'after'), count: Number(removed), insert: inserted })
@@ -214,11 +223,8 @@ export function Assistant({
     }
     return { index, count: a.inserted.length, insert: a.removed ? [a.original] : [] }
   }
-  const undo = (n: number, patch: Patch) => {
-    if (locked || !patchBlocks(editor, blocks, [patch], '取消采纳创作建议')) return
-    const next = { ...accepted }
-    delete next[n]
-    setAccepted(next)
+  const undo = (patch: Patch) => {
+    if (!locked) patchBlocks(editor, blocks, [patch], '取消采纳创作建议')
   }
   return (
     <section className="writing-panel" role="dialog" aria-label="页内创作助手">
@@ -268,7 +274,7 @@ export function Assistant({
         </div>
       )}
       {suggestions.map((s, n) => {
-        const done = accepted[n]
+        const done = applied(n) ? accepted[n] : undefined
         const skipped = ignored.includes(n)
         const patch = done && inverse(done)
         const i = done ? (patch?.index ?? -1) : indexOf(s)
@@ -288,7 +294,7 @@ export function Assistant({
               </button>
               <button
                 disabled={locked || !valid || skipped}
-                onClick={() => (done ? patch && undo(n, patch) : apply([n]))}
+                onClick={() => (done ? patch && undo(patch) : apply([n]))}
               >
                 {done ? '取消采纳' : '采纳'}
               </button>

@@ -1,4 +1,5 @@
 import { Backlinks } from './writing/Backlinks'
+import type { Note } from './writing/model'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent } from 'react'
 import { call, messageOf, sdk } from './api'
 import { FIELD_LABELS, nodeLabel } from './copy'
@@ -25,7 +26,7 @@ type AnnotationContext = {
   add: (target: AnnotationTarget) => void
   edit: (note: Annotation) => void
   remove: (note: Annotation) => Promise<void>
-  clear: () => Promise<void>
+  clear: () => Promise<boolean>
   error: string
 }
 const Context = createContext<AnnotationContext | null>(null)
@@ -95,14 +96,7 @@ function LibraryAnnotations({ dbPath, children }: { dbPath: string; children: Re
     add: (target) => { setError(''); setBody(''); setDraft({ target }) },
     edit: (note) => { setError(''); setBody(note.body); setDraft({ target: targetOf(note), note }) },
     remove: async (note) => { await operation('deleteAnnotation', { id: note.id }) },
-    clear: async () => {
-      const choice = await sdk.confirm({
-        title: t('删除所有批注', 'Delete All Annotations'),
-        message: t('要永久删除这个故事库里的所有批注吗？', 'Permanently delete all annotations in this story library?'),
-        buttons: [t('取消', 'Cancel'), t('删除所有', 'Delete All')], cancelId: 0, defaultId: 0,
-      })
-      if (choice === 1) await operation('clearAnnotations', {})
-    },
+    clear: () => operation('clearAnnotations', {}),
   }
 
   return <Context.Provider value={context}>
@@ -183,30 +177,73 @@ export function useNoteActions(locate: (note: Annotation) => void, locateLabel?:
   ]
 }
 
-export function AnnotationManager({ nodes, locate, open }: {
-  nodes: GraphNode[]; locate: (target: NodeTarget, noteId: number) => void; open: (target: NodeTarget) => void
+export type BodyAnnotation = { episode: number; title: string; note: Note; locked: boolean }
+
+export function AnnotationManager({ nodes, locate, open, bodyNotes, openBody, removeBody }: {
+  nodes: GraphNode[]
+  locate: (target: NodeTarget, noteId: number) => void
+  open: (target: NodeTarget) => void
+  bodyNotes: BodyAnnotation[]
+  openBody: (entry: BodyAnnotation, edit?: boolean) => void
+  removeBody: (entries: BodyAnnotation[]) => void
 }) {
   const annotations = useAnnotations()
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState('all')
-  const [menu, setMenu] = useState<{ point: MenuPoint; note: Annotation }>()
+  const [menu, setMenu] = useState<{ point: MenuPoint; key: string }>()
+  const [libraryMenu, setLibraryMenu] = useState<MenuPoint>()
   const t = useStoryLocale()
   const labels = useMemo(() => new Map(nodes.map((node) => [node.id, node.label])), [nodes])
-  const title = (note: Annotation) => labels.get(`${note.type}:${note.node_id}`) ?? `${nodeLabel(note.type)} #${note.node_id}`
+  const nodeActions = useNoteActions((note) => locate(targetOf(note), note.id))
+  const records = annotations?.notes ?? empty
+  const entries = [
+    ...records.map((note) => ({
+      key: 'annotation:' + note.id,
+      title: labels.get(`${note.type}:${note.node_id}`) ?? `${nodeLabel(note.type)} #${note.node_id}`,
+      kind: note.quote ? 'quote' : note.field ? 'field' : 'record',
+      scope: note.field ? FIELD_LABELS[note.field] ?? note.field : t('整个节点', 'Whole record'),
+      quote: note.quote,
+      body: note.body,
+      open: () => open(targetOf(note)),
+      edit: () => annotations?.edit(note),
+      actions: nodeActions(note),
+    })),
+    ...bodyNotes.map((entry) => ({
+      key: 'note:' + entry.note.id,
+      title: entry.title,
+      kind: 'body',
+      scope: t('正文', 'Manuscript'),
+      quote: entry.note.quote,
+      body: entry.note.body,
+      open: () => openBody(entry),
+      edit: entry.locked ? undefined : () => openBody(entry, true),
+      actions: [
+        { label: t('在正文中查看', 'View in Manuscript'), run: () => openBody(entry) },
+        ...(!entry.locked ? [
+          { label: t('修改批注', 'Edit Annotation'), run: () => openBody(entry, true) },
+          { label: t('删除批注', 'Delete Annotation'), run: () => removeBody([entry]), danger: true },
+        ] : []),
+      ],
+    })),
+  ]
   const search = query.trim().toLocaleLowerCase()
-  const notes = (annotations?.notes ?? empty).filter((note) => {
-    const kind = note.quote ? 'quote' : note.field ? 'field' : 'record'
-    return (scope === 'all' || kind === scope) && [title(note), note.body, note.quote, note.field && (FIELD_LABELS[note.field] ?? note.field)]
-      .some((value) => value?.toLocaleLowerCase().includes(search))
-  })
-  const actions = useNoteActions((note) => locate(targetOf(note), note.id))
-  const activeNote = menu && notes.find((note) => note.id === menu.note.id)
-  const openMenu = (event: MouseEvent, note: Annotation) => setMenu({ point: annotationMenuPoint(event), note })
-  const [libraryMenu, setLibraryMenu] = useState<MenuPoint>()
+  const notes = entries.filter((entry) =>
+    (scope === 'all' || entry.kind === scope || (scope === 'quote' && entry.kind === 'body'))
+      && [entry.title, entry.body, entry.quote, entry.scope].some((value) => value?.toLocaleLowerCase().includes(search)))
+  const activeNote = menu && notes.find((note) => note.key === menu.key)
+  const clear = async () => {
+    const choice = await sdk.confirm({
+      title: t('删除所有批注', 'Delete All Annotations'),
+      message: t('要删除这个故事库里的所有批注吗？', 'Delete all annotations in this library?'),
+      buttons: [t('取消', 'Cancel'), t('删除所有', 'Delete All')], cancelId: 0, defaultId: 0,
+    })
+    if (choice !== 1 || (records.length && !await annotations?.clear())) return
+    if (bodyNotes.length) removeBody(bodyNotes)
+  }
   return <section className="annotation-manager">
     <header className="annotation-manager-header">
-      <div><h2>{t('批注', 'Annotations')}</h2><p>{t(`故事库共 ${annotations?.notes.length ?? 0} 条批注`, `${annotations?.notes.length ?? 0} annotations in this library`)}</p></div>
-      <button type="button" className="annotation-more" disabled={!annotations?.notes.length}
+      <div><h2>{t('批注', 'Annotations')}</h2><p>{t(`故事库共 ${entries.length} 条批注`, `${entries.length} annotations in this library`)}</p></div>
+      <button type="button" className="annotation-more" disabled={!entries.length || bodyNotes.some((entry) => entry.locked)}
         aria-label={t('批注管理操作', 'Manage annotations')} aria-haspopup="menu" aria-expanded={Boolean(libraryMenu)} onClick={(event) => {
           const bounds = event.currentTarget.getBoundingClientRect()
           setLibraryMenu({ x: bounds.right - 166, y: bounds.bottom + 5 })
@@ -220,34 +257,35 @@ export function AnnotationManager({ nodes, locate, open }: {
         <option value="record">{t('节点', 'Record')}</option>
         <option value="field">{t('栏目', 'Field')}</option>
         <option value="quote">{t('选取文字', 'Selected text')}</option>
+        <option value="body">{t('正文', 'Manuscript')}</option>
       </select>
     </div>
     <p className="annotation-results" aria-live="polite">{(search || scope !== 'all') && t(`${notes.length} 条结果`, `${notes.length} results`)}</p>
     <ul className="annotation-library">
-      {notes.map((note) => <li key={note.id} className="annotation-library-row" tabIndex={0}
-        onContextMenu={(event) => openMenu(event, note)}
-        onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) annotations?.edit(note) }}
+      {notes.map((note) => <li key={note.key} className="annotation-library-row" tabIndex={0}
+        onContextMenu={(event) => setMenu({ point: annotationMenuPoint(event), key: note.key })}
+        onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) (note.edit ?? note.open)() }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return
-          if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); annotations?.edit(note) }
+          if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); (note.edit ?? note.open)() }
           if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
             event.preventDefault()
             const bounds = event.currentTarget.getBoundingClientRect()
-            setMenu({ point: { x: bounds.left, y: bounds.top + 24 }, note })
+            setMenu({ point: { x: bounds.left, y: bounds.top + 24 }, key: note.key })
           }
         }}>
         <div className="annotation-library-title">
-          <button className="annotation-title-link" onClick={() => open(targetOf(note))}>{title(note)}</button>
-          <small>{note.field ? FIELD_LABELS[note.field] ?? note.field : t('整个节点', 'Whole record')}</small>
+          <button className="annotation-title-link" onClick={note.open}>{note.title}</button>
+          <small>{note.scope}</small>
         </div>
         {note.quote && <blockquote>{note.quote}</blockquote>}
-        <p className="annotation-body">{note.body}</p><Backlinks target={'annotation:'+note.id}/>
+        <p className="annotation-body">{note.body}</p><Backlinks target={note.key} />
       </li>)}
     </ul>
     {!notes.length && <div className="annotation-empty">{search || scope !== 'all' ? t('没有匹配的批注', 'No matching annotations') : t('暂无批注', 'No annotations yet')}</div>}
-    {menu && activeNote && <AnnotationMenu key={activeNote.id} point={menu.point} actions={actions(activeNote)} onClose={() => setMenu(undefined)} />}
+    {menu && activeNote && <AnnotationMenu key={activeNote.key} point={menu.point} actions={activeNote.actions} onClose={() => setMenu(undefined)} />}
     {libraryMenu && <AnnotationMenu point={libraryMenu} onClose={() => setLibraryMenu(undefined)} actions={[
-      { label: t('删除所有批注', 'Delete All Annotations'), danger: true, run: () => void annotations?.clear() },
+      { label: t('删除所有批注', 'Delete All Annotations'), danger: true, run: () => void clear() },
     ]} />}
   </section>
 }

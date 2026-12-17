@@ -197,7 +197,8 @@ print(json.dumps(data))
   try {
     await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test-key' } })
     const folder = await sm.createWindow({ typeId: 'folder', geometry: { x: 20, y: 100, width: 360, height: 470 } })
-    await sm.command('window.show:story-new')
+    // Start with separate groups to exercise dragging during a running job.
+    await sm.createWindow({ typeId: 'story-new', geometry: { x: 420, y: 80, width: 660, height: 640 } })
     await sm.command('window.show:story-new')
     expect(await sm.windows({ typeId: 'story-new' })).toHaveLength(1)
     const [group] = await sm.windows({ typeId: 'story-new' })

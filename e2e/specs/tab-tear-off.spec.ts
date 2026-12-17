@@ -22,11 +22,8 @@ function seedFiles(tmpDir: string) {
 async function launch(sm: StoryMakerApp, count: number, root: string): Promise<WindowGroupInfo> {
   await sm.waitForReady('g1')
   for (const name of FILES.slice(0, count)) {
-    await sm.focusWindow('g1')
-    await sm.frame('g1').getByTitle(path.join(root, name), { exact: true }).click()
-    await expect.poll(async () => (await sm.windows({ typeId: 'editor' })).length).toBe(1)
-    const editor = (await sm.windows({ typeId: 'editor' }))[0]!
-    await sm.waitForReady(editor.id)
+    // These tests need a separate editor group before moving or closing tabs.
+    await sm.openEditor(path.join(root, name))
   }
   return (await sm.windows({ typeId: 'editor' }))[0]!
 }

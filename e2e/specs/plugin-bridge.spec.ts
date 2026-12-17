@@ -44,7 +44,7 @@ test.describe('插件桥', () => {
       ]))
       await expect.poll(() => page.evaluate(async () => {
         const group = await window.__sm!.hub.request('test' as Address, 'main', 'window.get', { id: 'g1' }) as WindowGroupInfo | null
-        return group?.tabs.find((tab) => tab.id === group.activeTabId)
+        return group?.tabs.find((tab) => tab.id === 'w1')
       })).toMatchObject({ id: 'w1', pluginId: 'folder', ready: true })
       const read = await page.evaluate((dir) => window.__sm!.hub.request('test' as Address, 'plugin:folder', 'folder.readDir', { path: dir }), root)
       expect(read).toEqual([expect.objectContaining({ name: 'launch.txt', kind: 'file' })])
@@ -73,7 +73,8 @@ test.describe('插件桥', () => {
         .toBe(1)
 
       const [editor] = await sm.windows({ typeId: 'editor' })
-      const editorTab = editor!.tabs[0]!
+      expect(editor.id).toBe('g1')
+      const editorTab = editor.tabs.find(tab => tab.id === editor.activeTabId)!
       expect(editorTab.pluginId).toBe('editor')
       expect(editorTab.dedupeKey).toBe(`file:${realFile}`)
       expect(editor!.focused).toBe(true)

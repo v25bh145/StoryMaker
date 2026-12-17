@@ -95,6 +95,7 @@ function Settings() {
               ))}
             </div>
           </fieldset>
+          <FontSettings t={t} />
         </>
       )}
       {error && <p role="alert">{error}</p>}
@@ -191,4 +192,54 @@ function Shortcuts() {
         ))}
     </main>
   )
+}
+
+function FontSettings({ t }: { t: (zh: string, en: string) => string }) {
+  const [saved, setSaved] = useState<string>()
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const name = draft.trim()
+  useEffect(() => {
+    void sdk.request<string>('main', 'settings.font.get').then((font) => {
+      setSaved(font)
+      setDraft(font)
+    }).catch((cause) => setError(cause.message))
+  }, [])
+
+  async function save(font: string) {
+    setBusy(true)
+    setError('')
+    try {
+      const value = await sdk.request<string>('main', 'settings.font.set', { font })
+      setSaved(value)
+      setDraft(value)
+    } catch (cause) {
+      setError((cause as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <form onSubmit={(event) => { event.preventDefault(); void save(name) }}>
+    <fieldset className="font-settings" disabled={busy || saved === undefined}>
+      <legend>{t('自定义字体', 'Custom font')}</legend>
+      <label>
+        {t('界面与正文字体', 'Interface and writing font')}
+        <input maxLength={128} value={draft} onChange={(event) => setDraft(event.target.value)}
+          placeholder={t('输入本机已安装的字体名称', 'Enter an installed font family')} />
+      </label>
+      <div className="font-presets">
+        {['Songti SC', 'PingFang SC', 'Microsoft YaHei', 'Georgia'].map((font) =>
+          <button type="button" style={{ fontFamily: JSON.stringify(font) }} key={font}
+            aria-pressed={draft === font} onClick={() => setDraft(font)}>{font}</button>)}
+      </div>
+      <small>{t('使用本机字体。找不到字体或缺少字形时会自动回退。', 'Uses installed fonts. Missing fonts or glyphs fall back automatically.')}</small>
+      <p style={{ fontFamily: name ? JSON.stringify(name) + ', system-ui, sans-serif' : 'system-ui, sans-serif' }}>
+        {t('雾散了，第一班渡船驶出旧码头。', 'The fog lifted. The first ferry left the old pier.')} <span>Aa 0123</span>
+      </p>
+      <button type="submit" disabled={name === saved}>{t('应用字体', 'Apply font')}</button>
+      <button type="button" disabled={!saved && !draft} onClick={() => void save('')}>{t('恢复默认字体', 'Restore default font')}</button>
+      {error && <div role="alert">{error}</div>}
+    </fieldset>
+  </form>
 }

@@ -54,7 +54,6 @@
 }
 .writing button,
 .writing-bubble button,
-.body-index button,
 .body-links button {
   font: inherit;
   background: transparent;
@@ -67,7 +66,6 @@
 }
 .writing button:hover,
 .writing-bubble button:hover,
-.body-index button:hover,
 .body-links button:hover {
   background: var(--bg);
   color: var(--accent);
@@ -118,8 +116,7 @@
   margin: 0 0 12px;
   font-size: 16px;
 }
-.writing :is(input:not([type='checkbox']), select, textarea),
-.body-index input {
+.writing :is(input:not([type='checkbox']), select, textarea) {
   font: inherit;
   padding: 7px 9px;
   max-width: 100%;
@@ -214,7 +211,7 @@
   min-height: 55vh;
   outline: none;
   line-height: 1.95;
-  font-family: Georgia, 'Songti SC', 'SimSun', serif;
+  font-family: var(--sm-font, Georgia), 'Songti SC', 'SimSun', serif;
   font-size: 18px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -244,21 +241,12 @@
   width: clamp(180px, 22vw, 255px);
   font-size: 12px;
 }
-.writing-margin article {
-  background: var(--bg);
-  margin: 0;
-}
-.writing-margin article button,
 .body-links button {
   font-size: 12px;
   display: block;
   padding: 4px;
   color: var(--accent);
   overflow-wrap: anywhere;
-}
-.writing-margin footer {
-  display: flex;
-  gap: 4px;
 }
 .writing-bubble {
   display: flex;
@@ -275,15 +263,6 @@
   text-decoration-color: #41998c;
   text-underline-offset: 4px;
   cursor: pointer;
-}
-.body-index {
-  padding: 14px 20px;
-  max-height: 35%;
-  overflow: auto;
-}
-.body-index h3 {
-  display: inline-block;
-  margin: 0 16px 0 0;
 }
 .body-links {
   color: var(--accent);
@@ -724,4 +703,102 @@ button[aria-label]:hover:not(:disabled) {
 .writing .list-menu kbd {
   margin: 0;
   text-align: left;
+}
+
+
+.chapter-neighbors {
+  display: flex;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
+  white-space: nowrap;
+}
+.writing .chapter-neighbors button {
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.crumb-drop .crumb-summary {
+  position: static;
+  width: max-content;
+  max-width: min(355px, 82vw);
+  background: var(--card);
+  border-color: var(--line);
+}
+.crumb-summary button {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+}
+.writing-position {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.writing-margin article {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--card);
+}
+.writing-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 8px;
+}
+.writing .writing-card-heading small {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.writing-card-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 8px;
+  margin: 7px 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.writing .writing-card-quote button {
+  display: inline;
+  padding: 0;
+  border-radius: 0;
+}
+.writing-card-description {
+  margin: 7px 0;
+  line-height: 1.6;
+}
+.writing .writing-card-target {
+  padding: 4px 7px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+}
+.writing-margin footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 5px;
+}
+.writing-margin footer button {
+  color: var(--muted);
+  padding: 3px 6px;
+}
+.writing-margin footer button:last-child:hover {
+  color: var(--danger);
+}
+
+
+@media (max-width: 740px) {
+  .crumb-drop,
+  .crumb-drop.chapter {
+    inset-inline: 0;
+  }
+  .crumb-drop .crumb-summary,
+  .crumb-drop .writing-switch {
+    max-width: 100%;
+  }
 }

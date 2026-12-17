@@ -67,16 +67,42 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
     const before = draftRef.current
     const next = update(before)
     if (JSON.stringify(before) === JSON.stringify(next)) return
-    sdk.recordHistory(label, historyScope, before, next, group)
+    if (group) sdk.recordHistory(label, historyScope, before, next, group)
     applyDraft(next)
   }
   useEffect(() => {
     let active = true
-    const off = sdk.onHistoryApply<RawDraft>(historyScope, applyDraft)
+    const off = sdk.onHistoryApply<RawDraft>(historyScope, (value, previous) => {
+      const current = draftRef.current
+      const edits = { ...current.edits }
+      for (const key of new Set([...Object.keys(value.edits), ...Object.keys(previous.edits)])) {
+        const prior = previous.edits[key]
+        const target = value.edits[key]
+        const row = (edits[key] ?? target ?? prior)!.row
+        const values = { ...(edits[key]?.values ?? row) }
+        for (const column of Object.keys(values)) {
+          const before = (prior?.values ?? row)[column]
+          const after = (target?.values ?? row)[column]
+          if (values[column] === before) values[column] = after
+        }
+        if (Object.keys(values).some((column) => values[column] !== row[column])) edits[key] = { row, values }
+        else delete edits[key]
+      }
+      const inserts = current.inserts.map((row, index) => {
+        const from = previous.inserts[index]
+        const to = value.inserts[index]
+        if (!from || !to) return row
+        return Object.fromEntries(Object.entries(row).map(([column, cell]) =>
+          [column, cell === from[column] ? to[column] : cell]))
+      })
+      const next = { edits, inserts }
+      applyDraft(next)
+      return next
+    })
     void sdk.readHistory<RawDraft>(historyScope).then((saved) => {
       if (active && saved && draftRef.current === emptyDraft) applyDraft(saved)
     }).catch(() => undefined)
-    return () => { active = false; off() }
+    return () => { active = false; off(); if (draftRef.current !== emptyDraft) sdk.clearHistoryDraft(historyScope, true) }
   }, [applyDraft, historyScope])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -129,6 +155,8 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
     if ((payload as { dbPath?: string })?.dbPath === dbPath && !dirty) void load()
   }), [dbPath, dirty, load])
 
+  const discardDraft = () => { sdk.clearHistoryDraft(historyScope, true); applyDraft(emptyDraft) }
+
   const setCell = (row: Row, column: Column, value: unknown) => {
     if (!meta || readonly || isReadonly(column)) return
     const key = keyOf(meta, row)
@@ -140,7 +168,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
       if (changed) next[key] = { row: current.row, values }
       else delete next[key]
       return { ...previous, edits: next }
-    }, `${key}:${column.name}`)
+    }, isTextCell(column) ? `${key}:${column.name}` : undefined)
   }
 
 
@@ -224,7 +252,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
         inserts: inserts.map((row) => ({ values: Object.fromEntries(meta.columns.filter((column) => !isReadonly(column, true) && row[column.name] !== undefined).map((column) => [column.name, row[column.name]])) })),
       }
       await call('story.mutateRows', { path: dbPath, table, body }, 30_000)
-      sdk.clearHistoryDraft(historyScope)
+      sdk.clearHistoryDraft(historyScope, true)
       applyDraft(emptyDraft)
       setSaved(`已保存 ${new Date().toLocaleTimeString()}`)
       await load()
@@ -302,7 +330,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
         <div className="banner warn">
           数据已被外部修改，保存被拒绝。
           {conflictRows.length > 0 && <ul className="conflict-list">{conflictRows.map((row) => <li key={row}>{row}</li>)}</ul>}
-          <button onClick={() => { setConflict(false); setConflictRows([]); editDraft('放弃数据修改', () => emptyDraft); void load() }}>重新加载</button>
+          <button onClick={() => { setConflict(false); setConflictRows([]); discardDraft(); void load() }}>重新加载</button>
           <button onClick={() => { setConflict(false); setConflictRows([]) }}>取消</button>
         </div>
       )}
@@ -320,7 +348,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
             <button onClick={() => setOffset(Math.max(0, offset - PAGE))} disabled={busy || offset === 0}>上一页</button>
             <button onClick={() => setOffset(offset + PAGE)} disabled={busy || offset + PAGE >= total}>下一页</button>
           </div>
-          <div className="raw-grid-wrap" data-history-edit>
+          <div className="raw-grid-wrap">
             <table className="raw-grid">
               <thead><tr><th><input type="checkbox" checked={display.length > 0 && display.every((item) => item.isNew || selected.has(item.key))} onChange={(event) => setSelected(event.target.checked ? new Set(display.filter((item) => !item.isNew).map((item) => item.key)) : new Set())} /></th><th>#</th><th>操作</th>{meta!.columns.map((column) => <th key={column.name} className={column.primaryKey ? 'pk' : ''}>{column.name}<small>{column.type}</small></th>)}</tr></thead>
               <tbody>
@@ -329,7 +357,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
                     <td><input type="checkbox" checked={selected.has(key)} disabled={isNew} onChange={(event) => { setSelected((previous) => { const next = new Set(previous); if (event.target.checked) next.add(key); else next.delete(key); return next }) }} /></td>
                     <td className="num">{rowIndex + 1}</td>
                     <td><button className="row-del" disabled={busy || readonly} onClick={() => {
-                      if (isNew) editDraft('移除未保存的数据行', (previous) => ({ ...previous, inserts: previous.inserts.filter((_, itemIndex) => itemIndex !== index) }))
+                      if (isNew) { sdk.clearHistoryDraft(historyScope, true); editDraft('移除未保存的数据行', (previous) => ({ ...previous, inserts: previous.inserts.filter((_, itemIndex) => itemIndex !== index) })) }
                       else { void removeRow(row) }
                     }}>删除</button></td>
                     {meta!.columns.map((column) => (
@@ -340,7 +368,7 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
                           readonly={readonly || isReadonly(column, isNew)}
                           disabled={busy}
                           onChange={(value) => isNew
-                            ? editDraft('编辑新增数据行', (previous) => ({ ...previous, inserts: previous.inserts.map((item, itemIndex) => itemIndex === index ? { ...item, [column.name]: value } : item) }), `${key}:${column.name}`)
+                            ? editDraft('编辑新增数据行', (previous) => ({ ...previous, inserts: previous.inserts.map((item, itemIndex) => itemIndex === index ? { ...item, [column.name]: value } : item) }), isTextCell(column) ? `${key}:${column.name}` : undefined)
                             : setCell(row, column, value)}
                         />
                       </td>
@@ -369,6 +397,10 @@ export function RawData({ dbPath, table, initialMatch, onDirty }: { dbPath: stri
   )
 }
 
+function isTextCell(column: Column) {
+  return !column.enum?.length && !/INT|REAL|NUM/i.test(column.type)
+}
+
 function Cell({ column, value, readonly, disabled, onChange }: { column: Column; value: unknown; readonly: boolean; disabled: boolean; onChange: (value: unknown) => void }) {
   if (readonly) return <span className="cell-text" title={cellText(value)}>{cellText(value)}</span>
   if (column.enum?.length) return <select disabled={disabled} value={value == null ? '' : String(value)} onChange={(event) => {
@@ -376,5 +408,5 @@ function Cell({ column, value, readonly, disabled, onChange }: { column: Column;
     onChange(raw === '' ? null : column.enum!.find((item) => String(item) === raw))
   }}><option value="">∅</option>{column.enum.map((item) => <option key={item} value={String(item)}>{item}</option>)}</select>
   const numeric = /INT|REAL|NUM/i.test(column.type)
-  return <input disabled={disabled} step={column.type.includes('INT') ? 1 : 'any'} type={numeric ? 'number' : 'text'} value={value == null ? '' : String(value)} onChange={(event) => { const raw = event.target.value; onChange(raw === '' ? null : numeric ? Number(raw) : raw) }} />
+  return <input data-history-edit={!numeric || undefined} disabled={disabled} step={column.type.includes('INT') ? 1 : 'any'} type={numeric ? 'number' : 'text'} value={value == null ? '' : String(value)} onChange={(event) => { const raw = event.target.value; onChange(raw === '' ? null : numeric ? Number(raw) : raw) }} />
 }

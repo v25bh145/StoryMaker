@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -149,6 +150,8 @@ export class PluginHost {
   #loaded: PluginHostResult = { registry: emptyRegistry(), plugins: [], warnings: [] }
   #windows: WindowInfo[] = []
   #seq = 0
+  // Keep the initiating tab across file pickers and concurrent plugin requests.
+  #opener = new AsyncLocalStorage<string | undefined>()
   #flushers: Array<() => void> = []
 
   constructor(options: PluginHostOptions) {
@@ -283,8 +286,11 @@ export class PluginHost {
       this.#reply(envelope, undefined, busError('E_UNKNOWN_TOPIC', `插件 ${pluginId} 没有处理 ${envelope.topic}`))
       return
     }
+    const opener = envelope.from.startsWith('win:') ? envelope.from.slice(4)
+      : envelope.from === 'main' && envelope.topic === 'command.execute'
+        ? (envelope.payload as { windowId?: string } | null)?.windowId : undefined
     Promise.resolve()
-      .then(() => handler(envelope.payload, envelope.from))
+      .then(() => this.#opener.run(opener, () => handler(envelope.payload, envelope.from)))
       .then(
         (payload) => this.#reply(envelope, payload, undefined),
         (error: unknown) => this.#reply(envelope, undefined, asBusError(error)),
@@ -413,8 +419,8 @@ export class PluginHost {
           typeId,
           params: options?.state,
           title: options?.title,
-        })) as { id: string }
-        return result.id
+        })) as { tabId: string }
+        return result.tabId
       },
       close: async (windowId) => {
         await request('main', 'window.close', { id: windowId })
@@ -461,6 +467,10 @@ export class PluginHost {
     payload?: unknown,
     timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<unknown> {
+    const openerTabId = this.#opener.getStore()
+    if (openerTabId && to === 'main' && (topic === 'window.create' || topic === 'settings.open')) {
+      payload = { ...(payload as object), openerTabId }
+    }
     const id = `plugin:${plugin.id}#${++this.#seq}`
     const envelope: Envelope = {
       id,

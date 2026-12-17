@@ -26,7 +26,7 @@ import {
   type Workspace,
 } from './model'
 import { Assistant, Review } from './Tools'
-import { defaults, combo, type Keys } from '../../../settings/ui/commands'
+import { defaults, combo, shortcutText, type Keys } from '../../../settings/ui/commands'
 
 type Props = {
   lib: Library
@@ -36,10 +36,11 @@ type Props = {
   id: number
   nodes: GraphNode[]
   bar: ReactNode
-  change: (value: Chapter, label: string, group?: string) => void
+  keys: Keys
+  change: (value: Chapter, label?: string, group?: string) => void
   jump: (dest: { id: number; anchor?: Anchor; block?: string }) => void
   open: (target: NodeTarget) => void
-  target?: { id: number; anchor?: Anchor; block?: string }
+  target?: { id: number; anchor?: Anchor; block?: string; editNote?: boolean }
   saving: boolean
   locked: boolean
   toggleLock: () => void
@@ -91,7 +92,7 @@ function Icon({ name }: { name: keyof typeof symbols }) {
   )
 }
 export function Page(props: Props) {
-  const { lib, work, id, change, locked, dbPath, workspace, nodes } = props
+  const { lib, work, id, change, locked, dbPath, workspace, nodes, keys } = props
   const value = work.value
   const { blocks, notes, links } = value
   const latest = useRef(value)
@@ -103,7 +104,6 @@ export function Page(props: Props) {
   const [error, setError] = useState('')
   const [collapsed, setCollapsed] = useState(false)
   const [positions, setPositions] = useState<Record<string, number>>({})
-  const [keys, setKeys] = useState<Keys>(defaults)
   const [cursor, setCursor] = useState(0)
   const scroller = useRef<HTMLDivElement>(null)
   const annotations = useAnnotations()
@@ -115,6 +115,24 @@ export function Page(props: Props) {
     extensions: markdownEngine('在这里开始写作…'),
     editable: !frozen,
     editorProps: {
+      // ProseMirror join() normalizes embedded newlines in the right paragraph.
+      // Only remove the boundary so soft breaks and inline marks survive.
+      handleKeyDown(view, event) {
+        if (!view.editable || (event.key !== 'Backspace' && event.key !== 'Delete')) return false
+        if (event.isComposing || view.composing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+        const { selection, doc, tr } = view.state
+        const { $from } = selection
+        if (!selection.empty || $from.depth !== 1) return false
+        const boundary = event.key === 'Backspace' && !$from.parentOffset ? $from.before()
+          : event.key === 'Delete' && $from.parentOffset === $from.parent.content.size ? $from.after() : null
+        if (boundary === null) return false
+        const { nodeBefore, nodeAfter } = doc.resolve(boundary)
+        if (nodeBefore?.type.name !== 'paragraph' || nodeAfter?.type.name !== 'paragraph') return false
+        if (!nodeBefore.content.size) tr.delete(boundary - nodeBefore.nodeSize, boundary)
+        else tr.delete(boundary - 1, boundary + 1)
+        view.dispatch(tr.scrollIntoView())
+        return true
+      },
       handleDOMEvents: {
         compositionend: () => {
           requestAnimationFrame(() => setComposition((c) => c + 1))
@@ -140,7 +158,8 @@ export function Page(props: Props) {
       a.stop > editor.state.doc.content.size ||
       editor.state.doc.textBetween(a.start, a.stop, '\n') !== a.quote
     ) {
-      setError('原文已变化，请重新定位')
+      setCollapsed(false)
+      requestAnimationFrame(() => document.getElementById('card-' + a.id)?.scrollIntoView({ block: 'nearest' }))
       return
     }
     editor.chain().focus().setTextSelection({ from: a.start, to: a.stop }).scrollIntoView().run()
@@ -232,15 +251,13 @@ export function Page(props: Props) {
   useEffect(() => {
     const dest = props.target
     if (!editor || dest?.id !== id) return
-    if (dest.anchor) focus(dest.anchor)
+    if (dest.editNote && dest.anchor && 'body' in dest.anchor && typeof dest.anchor.body === 'string' && !locked) {
+      setAnchor(dest.anchor)
+      setNoteBody(dest.anchor.body)
+      setTool('note')
+    } else if (dest.anchor) focus(dest.anchor)
     else if (dest.block) locate(blocks.findIndex((b) => b.id === dest.block))
   }, [editor, props.target])
-  useEffect(() => {
-    void call<Keys>('story.shortcuts')
-      .then((k) => setKeys({ ...defaults, ...k }))
-      .catch((e) => setError(messageOf(e)))
-    return sdk.onEvent('story.shortcutsChanged', (k) => setKeys({ ...defaults, ...(k as Keys) }))
-  }, [])
   function start(next: Tool) {
     if (!editor || (frozen && next !== 'assistant')) return
     const { from: start, to: stop } = editor.state.selection
@@ -275,11 +292,14 @@ export function Page(props: Props) {
       setTool(undefined)
       return
     }
+    if (cmd === 'undo' || cmd === 'redo') {
+      if (!locked && tool !== 'note' && tool !== 'link' && tool !== 'review')
+        void sdk.request('main', 'command.execute', { commandId: 'app.' + cmd }).catch(() => undefined)
+      return
+    }
     if (frozen && !['copy', 'selectAll', 'assistant'].includes(cmd)) return
     if (['note', 'link', 'assistant', 'review'].includes(cmd)) return start(cmd as Tool)
     if (cmd === 'save') return void props.persist()
-    if (cmd === 'undo' || cmd === 'redo')
-      return void sdk.request('main', 'command.execute', { commandId: 'app.' + cmd })
     if (cmd === 'bold') editor.chain().focus().toggleBold().run()
     if (cmd === 'italic') editor.chain().focus().toggleItalic().run()
     if (cmd === 'selectAll') editor.chain().focus().selectAll().run()
@@ -316,10 +336,13 @@ export function Page(props: Props) {
         setTool(undefined)
         return
       }
-      if (e.isComposing || (e.target instanceof Element && e.target.closest('input,textarea,select,.writing-panel')))
-        return
+      const field = e.target instanceof Element && e.target.closest('input, textarea, select')
+      if (field) return
       const chord = combo(e)
-      const action = Object.keys(keys).find((k) => keys[k] === chord && chord)
+      const action = chord === 'Mod+Y' && e.ctrlKey && !e.metaKey ? 'redo'
+        : Object.keys(keys).find((k) => k !== 'sidebar' && keys[k] === chord && chord)
+      if (chord === keys.sidebar || (action !== 'undo' && action !== 'redo'
+        && e.target instanceof Element && e.target.closest('.writing-panel'))) return
       if (action || Object.values(defaults).includes(chord)) {
         if (action && ['cut', 'copy', 'paste', 'selectAll'].includes(action) && defaults[action] === chord && !frozen)
           return
@@ -335,7 +358,7 @@ export function Page(props: Props) {
   const button = (cmd: string, label: string, content: ReactNode = label) => (
     <button
       key={cmd}
-      title={label + (keys[cmd] ? ' · ' + keys[cmd] : '')}
+      title={label + (keys[cmd] ? ' · ' + shortcutText(keys[cmd]) : '')}
       aria-label={label}
       onMouseDown={(e) => e.preventDefault()}
       disabled={frozen && !['compare', 'lock', 'assistant', 'copy'].includes(cmd)}
@@ -468,7 +491,7 @@ export function Page(props: Props) {
               }
             }}
           >
-            <EditorContent editor={editor} />
+            <EditorContent data-history-edit editor={editor} />
             {blocks[cursor] && <Backlinks target={paragraphKey(id, blocks[cursor])} />}
           </div>
           {!collapsed && cards.length > 0 && (
@@ -487,19 +510,22 @@ export function Page(props: Props) {
                       ),
                     }}
                   >
-                    <button onClick={() => focus(a)}>
-                      {a.start < 0 ? '待重新定位 · ' : ''}
-                      {a.quote.slice(0, 44)}
-                    </button>
+                    <div className="writing-card-heading">
+                      <small>{note ? '批注' : '关联'}</small>
+                      {a.start < 0 && <small>原文已变动</small>}
+                    </div>
+                    <blockquote className="writing-card-quote">
+                      {a.start < 0 ? a.quote : <button title="查看引用原文" onClick={() => focus(a)}>{a.quote}</button>}
+                    </blockquote>
                     {note ? (
                       <>
-                        <p>{a.body}</p>
+                        <p className="writing-card-description">{a.body}</p>
                         <Backlinks target={'note:' + a.id} />
                       </>
                     ) : (
-                      <button disabled={!item} onClick={item?.go}>
-                        {item ? '↗ ' + item.label : '目标已删除 · ' + a.label}
-                      </button>
+                      item
+                        ? <button className="writing-card-target" onClick={item.go}>{item.label} ↗</button>
+                        : <p className="writing-card-description muted">目标已删除 · {a.label}</p>
                     )}
                     {!frozen && (
                       <footer>
@@ -515,37 +541,13 @@ export function Page(props: Props) {
                           </button>
                         )}
                         <button
-                          onClick={() => {
-                            const { from: start, to: stop } = editor.state.selection
-                            const quote = editor.state.doc.textBetween(start, stop, '\n')
-                            if (!quote.trim()) {
-                              setError('请先选中新的原文')
-                              return
-                            }
-                            const move = <T extends Anchor>(n: T) => (n.id === a.id ? { ...n, start, stop, quote } : n)
-                            if (
-                              !note &&
-                              blocks
-                                .slice(editor.state.selection.$from.index(0), editor.state.selection.$to.index(0) + 1)
-                                .some((b) => paragraphKey(id, b) === a.target)
-                            ) {
-                              setError('不能关联自身段落')
-                              return
-                            }
-                            change({ ...value, notes: notes.map(move), links: links.map(move) }, '重新定位')
-                          }}
-                        >
-                          重新定位
-                        </button>
-                        <button
                           onClick={() =>
                             change(
                               {
                                 ...value,
                                 notes: notes.filter((n) => n.id !== a.id),
                                 links: links.filter((n) => n.id !== a.id),
-                              },
-                              note ? '删除批注' : '解除关联'
+                              }
                             )
                           }
                         >
@@ -626,8 +628,7 @@ export function Page(props: Props) {
                     onClick={() => {
                       if (excluded.has(t.target)) return
                       change(
-                        { ...value, links: [...links, { ...anchor, target: t.target, label: t.label }] },
-                        '关联正文'
+                        { ...value, links: [...links, { ...anchor, target: t.target, label: t.label }] }
                       )
                       close()
                     }}

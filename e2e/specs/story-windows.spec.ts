@@ -115,6 +115,44 @@ test.describe('故事图谱/详情窗口底座', () => {
   })
 })
 
+test('从文件夹打开故事库优先进入上一个故事组，文件夹组尺寸保持不变', async ({ tmpDir }) => {
+  const dbA = path.join(tmpDir, 'library-a.db')
+  const dbB = path.join(tmpDir, 'library-b.db')
+  fs.copyFileSync(currentDb, dbA)
+  fs.copyFileSync(currentDb, dbB)
+  const sm = await StoryMakerApp.launch({
+    env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1' },
+    prepare: (dir) => fs.writeFileSync(path.join(dir, 'workspace.json'),
+      JSON.stringify(folderWorkspace({ roots: [tmpDir], expanded: { [tmpDir]: true } }))),
+  })
+  try {
+    const [folder] = await sm.windows({ typeId: 'folder' })
+    const folderTab = folder.activeTabId
+    const openFromFolder = async (file: string) => {
+      await sm.focusWindow(folderTab)
+      await sm.frame(folder.id).locator('.tree-row').filter({ hasText: path.basename(file) }).click()
+    }
+    await openFromFolder(dbA)
+    await expect.poll(async () => (await sm.windows({ typeId: 'story-graph' }))[0]?.id).toBe(folder.id)
+    expect((await sm.windowById(folder.id))!.geometry).toEqual(folder.geometry)
+    const graph = (await sm.windowById(folder.id))!.activeTabId
+    const split = await sm.page.evaluate((id) => {
+      const runtime = window.__sm as unknown as { splitTab: (id: string, x: number, y: number) => boolean }
+      return runtime.splitTab(id, 400, 40)
+    }, graph)
+    expect(split).toBe(true)
+    const storyGroup = (await sm.windowById(graph))!.id
+    expect(storyGroup).not.toBe(folder.id)
+
+    await openFromFolder(dbB)
+    await expect.poll(async () => countTabs(sm, 'story-graph')).toBe(2)
+    expect((await sm.windowById(storyGroup))!.tabs.filter((tab) => tab.typeId === 'story-graph')).toHaveLength(2)
+    const remaining = (await sm.windowById(folder.id))!
+    expect(remaining.tabs.map((tab) => tab.typeId)).toEqual(['folder'])
+    expect(remaining.geometry).toEqual(folder.geometry)
+  } finally { await sm.dispose() }
+})
+
 test('全图默认显示全部节点，可筛选镜头', async () => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-graph-render-'))
@@ -593,15 +631,19 @@ test('folder：.db 批量探测并标记故事库', async () => {
     const row = frame.locator(`.tree-row[data-path="${path.join(folder, filename)}"]`)
     await expect(row.locator('.entry-tag')).toContainText('故事库', { timeout: 20_000 })
     await expect(frame.locator(`.tree-row[data-path="${path.join(folder, 'plain.db')}"] .entry-tag`)).toContainText('二进制')
+    const before = (await sm.windowById('g1'))!.geometry
     await row.click()
     await expect.poll(() => countTabs(sm, 'story-graph')).toBe(1)
+    const [opened] = await sm.windows({ typeId: 'story-graph' })
+    expect(opened.id).toBe('g1')
+    expect(opened.geometry).toEqual(before)
     expect(await countTabs(sm, 'editor')).toBe(0)
   } finally {
     await sm.dispose()
   }
 })
 
-test('独立的新建故事库窗口可创建并打开空白库', async () => {
+test('新建故事库可在同组查看任务并打开空白库', async () => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-new-db-'))
   const db = path.join(userDataDir, '新故事.db')
@@ -637,7 +679,8 @@ test('独立的新建故事库窗口可创建并打开空白库', async () => {
     const taskFrame = sm.frame(tasks.id)
     await expect(taskFrame.locator('.detail-head h2')).toHaveText('创建空白故事库')
     await expect(taskFrame.locator('.detail-head .pill')).toHaveText('已完成')
-    await sm.command('app.closeFocusedWindow')
+    expect(tasks.id).toBe(create.id)
+    await sm.closeWindow(tasks.activeTabId)
     await frame.getByRole('button', { name: '打开故事库', exact: true }).click()
     await expect.poll(async () => countTabs(sm, 'story-graph')).toBe(1)
     const [graph] = await sm.windows({ typeId: 'story-graph' })
@@ -1503,7 +1546,7 @@ with sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as origi
   } finally { await sm.dispose() }
 })
 
-test('故事摘要草稿、保存与窗口布局按同一历史顺序撤销和重做', async () => {
+test('只有当前节点的摘要文本进入编辑历史，保存后仍可撤销', async () => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-story-history-'))
   const db = path.join(userDataDir, 'history.db')
@@ -1522,33 +1565,30 @@ test('故事摘要草稿、保存与窗口布局按同一历史顺序撤销和�
     await sm.request('main', 'window.focus', { id: 'g1' })
 
     await sm.command('app.undo')
+    await expect(summary).toHaveText(modified)
+    await sm.focusWindow((await sm.windowById(groupId))!.activeTabId)
+    await sm.command('app.undo')
     await expect(summary).toHaveText(original)
-    expect(await sm.windowById(groupId)).toBeTruthy()
     await sm.command('app.redo')
     await expect(summary).toHaveText(modified)
 
     const save = frame.getByRole('button', { name: '保存', exact: true })
     await save.click()
     await expect.poll(async () => (await record()).fields.summary).toBe(modified)
-    await expect(save).toBeDisabled()
+    await expect(frame.locator('.detail-foot')).toHaveText(/^已保存 /)
     const before = (await sm.windowById(groupId))!.geometry
     await sm.request('main', 'window.maximize', { id: groupId })
     const maximized = (await sm.windowById(groupId))!.geometry
     expect(maximized).not.toEqual(before)
 
     await sm.command('app.undo')
-    await expect.poll(async () => (await sm.windowById(groupId))!.geometry).toEqual(before)
-    expect((await record()).fields.summary).toBe(modified)
-    await sm.command('app.undo')
-    await expect.poll(async () => (await record()).fields.summary).toBe(original)
     await expect(summary).toHaveText(original)
-    expect(await sm.windowById(groupId)).toBeTruthy()
+    expect((await record()).fields.summary).toBe(modified)
+    expect((await sm.windowById(groupId))!.geometry).toEqual(maximized)
 
     await sm.command('app.redo')
-    await expect.poll(async () => (await record()).fields.summary).toBe(modified)
     await expect(summary).toHaveText(modified)
-    await sm.command('app.redo')
-    await expect.poll(async () => (await sm.windowById(groupId))!.geometry).toEqual(maximized)
+    await expect(save).toBeDisabled()
 
     await summary.fill('这次通过键盘撤销。')
     await summary.press('ControlOrMeta+z')
@@ -1557,7 +1597,7 @@ test('故事摘要草稿、保存与窗口布局按同一历史顺序撤销和�
   } finally { await sm.dispose() }
 })
 
-test('后台建库完成后可以撤销和重做', async () => {
+test('后台建库操作不进入编辑历史', async () => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-job-history-'))
   const db = path.join(userDataDir, 'created.db')
@@ -1570,13 +1610,13 @@ test('后台建库完成后可以撤销和重做', async () => {
       .toBe('succeeded')
     expect(fs.existsSync(db)).toBeTruthy()
     await sm.command('app.undo')
-    expect(fs.existsSync(db)).toBeFalsy()
+    expect(fs.existsSync(db)).toBeTruthy()
     await sm.command('app.redo')
     expect(fs.existsSync(db)).toBeTruthy()
   } finally { await sm.dispose() }
 })
 
-test('故事页导航和侧边栏可按顺序撤销及重做', async ({ tmpDir }) => {
+test('编辑撤销保持当前故事页和侧边栏状态', async ({ tmpDir }) => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const db = path.join(tmpDir, 'navigation.db')
   fs.copyFileSync(currentDb, db)
@@ -1592,12 +1632,10 @@ test('故事页导航和侧边栏可按顺序撤销及重做', async ({ tmpDir }
     await frame.getByLabel('隐藏侧边栏').click()
     await expect(nav).toBeHidden()
     await sm.command('app.undo')
-    await expect(current).toHaveText('图谱')
-    await sm.command('app.undo')
-    await expect(current).toHaveText('概览')
-    await sm.command('app.redo')
-    await expect(current).toHaveText('图谱')
+    await expect(nav).toBeHidden()
     await sm.command('app.redo')
     await expect(nav).toBeHidden()
+    await frame.getByLabel('显示侧边栏').click()
+    await expect(current).toHaveText('图谱')
   } finally { await sm.dispose() }
 })

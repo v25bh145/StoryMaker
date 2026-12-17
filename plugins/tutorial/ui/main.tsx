@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { bridge, USER_INTERACTION_TIMEOUT_MS } from '@storymaker/plugin-sdk'
 import { lessons, quickStart, reference, type Action, type Lesson } from './content'
+import { Practice } from './Practice'
 import './styles.css'
 
 const sdk = bridge()
@@ -10,6 +11,7 @@ const graphImage = new URL('../../../docs/assets/readme/graph.png', import.meta.
 const byId = new Map(lessons.map((lesson) => [lesson.id, lesson]))
 const legacyTopics = ['create', 'graph', 'assistant', 'tasks']
 const actionLabels = {
+  writing: ['打开正文…', 'Open Writing…'],
   newLibrary: ['打开新建故事库', 'Open New Story Library'],
   openLibrary: ['打开已有故事库…', 'Open an Existing Library…'],
   assistant: ['打开创作助手…', 'Open Writing Assistant…'],
@@ -30,7 +32,7 @@ function restoreProgress(value: unknown): Progress {
 
 function searchableText(lesson: Lesson, language: number) {
   const { instructions, related, tip } = lesson
-  const details = 'steps' in instructions
+  const details = 'terms' in instructions ? instructions.terms.flat() : 'steps' in instructions
     ? instructions.steps
     : instructions.choices.flatMap(({ label, steps, outcome }) => [label, outcome, ...steps])
   return [lesson.nav, lesson.title, lesson.intro, lesson.keywords, instructions.title,
@@ -38,32 +40,48 @@ function searchableText(lesson: Lesson, language: number) {
   ].map((copy) => copy?.[language] ?? '').join(' ').toLowerCase()
 }
 
-async function openFeature(action: Action, libraryPickerTitle: string) {
+async function openFeature(action: Action, libraryPickerTitle: string, mode?: string) {
   if (action === 'newLibrary') {
-    await sdk.request('plugin:story', 'story.openNewProject')
+    await sdk.request('plugin:story', 'story.openNewProject', { mode })
   } else if (action === 'settings') {
     await sdk.request('main', 'settings.open', { section: 'story-settings' })
   } else if (action === 'tasks') {
     await sdk.request('plugin:tasks', 'tasks.open')
   } else {
     const files = await sdk.request<string[]>('main', 'dialog.openFile', {
-      title: libraryPickerTitle,
+      title: libraryPickerTitle, filters: [{ name: 'StoryMaker', extensions: ['db'] }],
     }, { timeoutMs: USER_INTERACTION_TIMEOUT_MS })
     if (files?.[0]) {
       await sdk.request('plugin:story', 'story.openGraph', {
-        path: files[0], generation: action === 'assistant',
+        path: files[0], page: action === 'openLibrary' ? 'graph' : action === 'writing' ? 'writing' : undefined, generation: action === 'assistant',
       }, { timeoutMs: 30_000 })
     }
   }
 }
 
-function InstructionList({ lesson, language }: { lesson: Lesson; language: number }) {
+function InstructionList({ lesson, language, selected, setSelected }: {
+  lesson: Lesson; language: number; selected: number; setSelected: (index: number) => void
+}) {
   const { instructions } = lesson
-  const [selected, setSelected] = useState(0)
+  const [filter, setFilter] = useState('')
+  const t = (zh: string, en: string) => language ? en : zh
+  if ('terms' in instructions) {
+    const terms = instructions.terms.filter(pair => pair.flat().join(' ').toLowerCase().includes(filter.trim().toLowerCase()))
+    return <section className="instructions glossary">
+      <input type="search" placeholder={t('筛选术语或释义', 'Filter terms and definitions')}
+        aria-label={t('筛选术语或释义', 'Filter terms and definitions')} value={filter} onChange={e => setFilter(e.target.value)} />
+      {!terms.length && <p role="status">{t('没有匹配的术语。', 'No matching terms.')}</p>}
+      <dl>{terms.map(([name, description]) => <div key={name[0]}>
+        <dt>{name[language]}</dt><dd>{description[language]}</dd>
+      </div>)}</dl>
+    </section>
+  }
   const title = instructions.title[language]
   const choice = 'choices' in instructions ? instructions.choices[selected] : undefined
   const steps = 'steps' in instructions ? instructions.steps : choice!.steps
   return <section className="instructions" aria-labelledby="instructions-title">
+    {(lesson.id === 'writing' || lesson.id === 'graph') &&
+      <Practice key={language} t={t} lesson={lesson.id} />}
     <h2 id="instructions-title">{title}</h2>
     {'choices' in instructions && <div className="choice-set" role="group" aria-labelledby="instructions-title">
       {instructions.choices.map(({ id, label }, index) => <button key={id} type="button"
@@ -71,6 +89,7 @@ function InstructionList({ lesson, language }: { lesson: Lesson; language: numbe
         {label[language]}
       </button>)}
     </div>}
+    {lesson.id === 'assistant' && <Practice key={language + ':' + selected} t={t} lesson={lesson.id} choice={choice?.id} />}
     <div id="instructions-content" className="instruction-card" aria-live={choice ? 'polite' : undefined}>
       <ol className="step-list">
         {steps.map((step) => <li key={step[0]}>{step[language]}</li>)}
@@ -85,6 +104,7 @@ function Tutorial() {
   const language = locale === 'en' ? 1 : 0
   const t = (zh: string, en: string) => language ? en : zh
   const [progress, setProgress] = useState<Progress | null>(null)
+  const [choices, setChoices] = useState<Record<string, number>>({})
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -121,11 +141,11 @@ function Tutorial() {
     setError('')
     try {
       if (action === 'close') await sdk.request('main', 'window.close', { id: sdk.windowId })
-      else await openFeature(action, actionLabels.openLibrary[language])
+      else await openFeature(action, actionLabels.openLibrary[language], lesson.id === 'video' ? 'video' : selectedId)
     } catch {
       if (action === 'close') {
         setError(t('暂时无法关闭教程，请使用窗口的关闭按钮。', 'Could not close the guide. Use the window’s close button.'))
-      } else if (action === 'openLibrary' || action === 'assistant') {
+      } else if (action === 'openLibrary' || action === 'writing' || action === 'assistant') {
         setError(t('无法打开故事库。请确认文件是可读取的 StoryMaker .db 故事库，再重试。', 'Could not open the library. Make sure you selected a readable StoryMaker .db file and try again.'))
       } else {
         setError(t('暂时无法打开此功能。请重试，或检查相应插件是否已启用。', 'Could not open this feature. Try again or check that its plugin is enabled.'))
@@ -136,6 +156,9 @@ function Tutorial() {
   }
 
   const lesson = byId.get(progress?.topic ?? 'create')!
+  const selected = choices[lesson.id] ?? 0
+  const selectedId = 'choices' in lesson.instructions ? lesson.instructions.choices[selected]?.id : undefined
+  const action = selectedId === 'inline' ? 'writing' : lesson.action
   const quickIndex = quickStart.indexOf(lesson)
   const viewed = quickStart.filter(({ id }) => progress?.viewed.includes(id)).length
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -159,7 +182,7 @@ function Tutorial() {
             setQuery(event.target.value)
             pane.current?.scrollTo(0, 0)
           }} onKeyDown={(event) => {
-            if (event.key === 'Enter' && results?.length === 1) navigate(results[0]!.id)
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && results?.length === 1) navigate(results[0]!.id)
             if (event.key === 'Escape') {
               event.preventDefault()
               setQuery('')
@@ -212,21 +235,34 @@ function Tutorial() {
         </ul> : <p className="empty">{t('试试更短的词，例如「密钥」「图谱」或「导出」。', 'Try a shorter term such as “key”, “graph”, or “export”.')}</p>}
       </section> : <article className="lesson" aria-labelledby="lesson-title">
         <header className="lesson-header">
+          <svg className="harbor" viewBox="0 0 210 144" aria-hidden="true" fill="none">
+            <circle cx="156" cy="62" r="31" fill="#e6ae66" opacity=".57" />
+            <path fill="currentColor" opacity=".11" d="M10 117Q60 91 95 100T164 93L210 64V144H0Z" />
+            <path fill="currentColor" opacity=".14" d="M2 129L58 117Q110 102 140 109L210 83V144H0Z" />
+            <g stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5">
+              <path d="M67 103h69l-11 11H78z" fill="currentColor"/>
+              <path d="M102 102V45L72 96H98M108 57l20 39h-20z" fill="var(--surface)" />
+              <path d="M101 46l-12 3 12 3" fill="currentColor"/>
+              <path d="M68 39q5 -2 9 3q2 -6 8 -6M104 22q4 -1 7 3q1 -5 6 -5" opacity=".7"/>
+              <path d="M47 114h114m-83 6h64m-86 6h42m13 5h34m14 -11h31" opacity=".55" />
+            </g>
+          </svg>
           <p className="section-label">{quickIndex < 0 ? t('进阶与排查', 'Workflows and troubleshooting')
             : t(`快速上手 · 第 ${quickIndex + 1} 课，共 ${quickStart.length} 课`, `Quick start · Lesson ${quickIndex + 1} of ${quickStart.length}`)}</p>
           <h1 id="lesson-title" tabIndex={-1} ref={heading}>{lesson.title[language]}</h1>
           <p className="intro">{lesson.intro[language]}</p>
         </header>
 
-        <InstructionList key={lesson.id} lesson={lesson} language={language} />
-        <div className="lesson-actions">
-          <button type="button" className="primary" disabled={!progress || busy} onClick={() => void run(lesson.action)}>
-            {actionLabels[lesson.action][language]} <span aria-hidden="true">↗</span>
+        <InstructionList key={lesson.id} lesson={lesson} language={language} selected={selected}
+          setSelected={index => setChoices({ ...choices, [lesson.id]: index })} />
+        {action && <div className="lesson-actions">
+          <button type="button" className="primary" disabled={!progress || busy} onClick={() => void run(action)}>
+            {actionLabels[action][language]} <span aria-hidden="true">↗</span>
           </button>
           {lesson.related && <button type="button" className="text-button" onClick={() => navigate(lesson.related!.id)}>
             {lesson.related.label[language]} <span aria-hidden="true">→</span>
           </button>}
-        </div>
+        </div>}
         {error && <p className="error" role="alert">{error}</p>}
 
         {lesson.tip && <aside className="tip">

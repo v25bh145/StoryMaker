@@ -9,7 +9,7 @@
   --line: light-dark(#d8dde8, #3a4763);
   --desktop-dots: rgba(59,85,113,.13);
   --desktop-gradient: radial-gradient(1200px 800px at 20% 10%, #eef3fa 0%, #dbe5f1 55%, #c9d8e9 100%);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+  font-family: var(--sm-font, -apple-system), BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
 }
 

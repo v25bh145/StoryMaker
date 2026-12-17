@@ -67,6 +67,8 @@ window.addEventListener(
 const api: HostApi = {
   bootstrap: () => ipcRenderer.invoke(CHANNELS.bootstrap) as Promise<BootstrapResult>,
   setLocale: (locale) => ipcRenderer.invoke(CHANNELS.localeSet, locale),
+  getFont: () => ipcRenderer.invoke(CHANNELS.fontGet),
+  setFont: (font) => ipcRenderer.invoke(CHANNELS.fontSet, font),
   getTheme: () => ipcRenderer.invoke(CHANNELS.themeGet),
   setTheme: (theme) => ipcRenderer.invoke(CHANNELS.themeSet, theme),
   saveWorkspace: (snapshot: WorkspaceSnapshot) =>

@@ -1,5 +1,5 @@
 export type Copy = readonly [zh: string, en: string]
-export type Action = 'newLibrary' | 'openLibrary' | 'assistant' | 'settings' | 'tasks'
+export type Action = 'writing' | 'newLibrary' | 'openLibrary' | 'assistant' | 'settings' | 'tasks'
 
 interface Choice {
   id: string
@@ -14,8 +14,8 @@ export interface Lesson {
   title: Copy
   intro: Copy
   keywords: Copy
-  action: Action
-  instructions: { title: Copy; steps: Copy[] } | { title: Copy; choices: Choice[] }
+  action?: Action
+  instructions: { title: Copy; terms: [Copy, Copy][] } | { title: Copy; steps: Copy[] } | { title: Copy; choices: Choice[] }
   related?: { id: string; label: Copy }
   tip?: { title: Copy; text: Copy }
 }
@@ -27,8 +27,8 @@ export const quickStart: Lesson[] = [
     title: ['建立第一个故事库', 'Create your first story library'],
     intro: ['故事库把人物、情节和伏笔存成可以互相引用的记录。选一种起点，跟着步骤建立自己的库。',
       'A story library keeps characters, events, and plot threads in records you can link. Choose a starting point and follow the steps to create your own.'],
-    keywords: ['新建 故事库 .db 小说 剧本 短剧 开场 导入 建库 txt markdown epub mp4 模板',
-      'new database db novel screenplay script opening import TXT Markdown EPUB MP4 template'],
+    keywords: ['新建 故事库 .db 小说 剧本 短剧 开场 导入 建库 txt markdown epub mp4',
+      'new database db novel screenplay script opening import TXT Markdown EPUB MP4'],
     action: 'newLibrary',
     instructions: {
       title: ['你手头有什么？', 'What are you starting with?'],
@@ -43,7 +43,7 @@ export const quickStart: Lesson[] = [
           outcome: ['你会得到一个本地 .db 文件。空白库可以离线创建。', 'You’ll have a local .db file. You can create a blank library offline.'],
         },
         {
-          id: 'premise', label: ['一句话设想', 'A premise'],
+          id: 'seed', label: ['一句话设想', 'A premise'],
           steps: [
             ['先保存文本模型配置。在「新建故事库」中选「从一句话创建」。', 'Save your text model settings first. In New Story Library, choose Start from a Premise.'],
             ['写一句带冲突的设想。选择体裁和开场方案数量（默认 3 个，最多 16 个），再点「生成开场方案」。', 'Enter a premise with a conflict. Choose a genre and the number of openings (3 by default, up to 16), then select Generate Openings.'],
@@ -69,54 +69,76 @@ export const quickStart: Lesson[] = [
           ],
           outcome: ['视频会被整理为带时间信息的拍、场景和镜头。', 'The import creates beats, scenes, and shots with timing information.'],
         },
-        {
-          id: 'template', label: ['已有模板', 'A template'],
-          steps: [
-            ['先保存文本模型配置，再选「从模板创建」。', 'Save your text model settings, then choose Create from Template.'],
-            ['点「选择模板…」选择模板 .db，写下新的创作要求。也可以提供写作技能文件。', 'Select a template .db under Choose Template and enter new writing instructions. You can also supply a writing skill file.'],
-            ['为新库选择保存位置，点「创建故事库」，完成后打开核对。', 'Choose where to save the new library, select Create Story Library, and open it to review the result.'],
-          ],
-          outcome: ['新库沿用模板的叙事结构，供你发展自己的故事。', 'The new library uses the template’s narrative structure as a starting point for your own story.'],
-        },
       ],
     },
     related: { id: 'models', label: ['先配置模型', 'Set up a model first'] },
   },
   {
-    id: 'graph',
-    nav: ['浏览故事图谱', 'Explore the graph'],
-    title: ['从图谱找回前情', 'Find the context in the graph'],
-    intro: ['图谱把人物、拍和伏笔连起来。每个节点是一条故事记录。「拍」记录一个行动怎样改变局面。',
-      'The graph links characters, beats, and plot threads. Each node is a story record. A beat captures how an action changes the situation.'],
-    keywords: ['双击 搜索 全图 概览 详情 关联 图谱 批注 斜杠 引用 新增拍',
-      'double click search overview node graph link related detail annotation slash reference beat'],
-    action: 'openLibrary',
+    id: 'writing',
+    nav: ['开始创作', 'Start writing'],
+    title: ['开始创作', 'Start writing'],
+    intro: ['打开故事库，默认进入「正文」。空白库先填稿件和章节标题，点「创建并开始写作」。已有章节可用标题旁的下拉箭头切换。',
+      'A library opens in Writing. For a blank library, name the manuscript and chapter, then create them to start writing. Use the arrows beside their titles to switch.'],
+    keywords: ['正文 章节 稿件 工作空间 未入库 草稿 锁定 蓝色 段落 查找 替换 保存 快捷键 关联 批注 增量 对比 改动 撤销',
+      'writing manuscript chapter workspace draft lock paragraph find replace save shortcuts link note delta compare changes undo'],
+    action: 'writing',
     instructions: {
-      title: ['试着找到一条记录', 'Find a story record'],
+      title: ['写完一段之后', 'After drafting a paragraph'],
       steps: [
-        ['打开已有的故事库 .db 文件，在左侧选「图谱」。', 'Open a story library .db file and choose Graph in the sidebar.'],
-        ['搜索一个人物或事件，再按节点类型缩小范围。双击节点打开详情。', 'Search for a character or event and narrow the results by record type. Double-click a node to open its details.'],
-        ['到「拍」里打开一条记录。在摘要中输入 /，选择要引用的人物、事件或批注。', 'Go to Beats and open a record. Type / in its summary to reference a character, event, or annotation.'],
+        ['选中文字，用浮动工具栏加粗、写批注或关联节点、批注和其他段落。在目标处可以沿反向引用回到原文。', 'Select text to format it, add a note, or link a record, note or another paragraph. Follow the backlink from the destination to return.'],
+        ['用 Ctrl / ⌘ + F 查找，Ctrl / ⌘ + H 替换。锁定编辑后仍可查找。快捷键可在设置中调整。', 'Use Ctrl / ⌘ + F to find and Ctrl / ⌘ + H to replace. Find still works when locked. You can customize shortcuts in Settings.'],
+        ['段号旁的绿线表示新增，蓝线表示修改，红线表示删除。打开「查看对比改动」，可逐处恢复库中正文。', 'Green marks additions, blue marks edits and red marks deletions. Open Compare Changes to restore individual passages.'],
+        ['「整理入库」可直接写入正文和批注，保留编排。也可先「分析入库内容」，核对场、镜头、拍和关联，勾选后「确认并写入」。', 'Save directly to keep the arrangement and store your text and notes. Or analyze changes, review scenes, shots, beats and links, then confirm your selection.'],
       ],
     },
     tip: {
-      title: ['打开的是空白库？', 'Working in a blank library?'],
-      text: ['从左侧「拍」点「新增拍」。写下一次改变局面的行动，保存后回到全图查看这条记录。',
-        'Go to Beats and add a beat. Describe an action that changes the situation, then save it and find the new record in the graph.'],
+      title: ['标题旁的 M 是什么？', 'What does M mean?'],
+      text: ['这一章还有未入库修改。保存到工作空间只保留本机草稿。换电脑前先整理入库，双向引用只留在原工作空间。', 'This chapter has local changes. Saving the workspace keeps a local draft. Save to the library before moving computers. Two-way links stay in the original workspace.'],
+    },
+    related: { id: 'assistant', label: ['试用正文页助手', 'Try the in-page assistant'] },
+  },
+  {
+    id: 'graph',
+    nav: ['故事图谱', 'Story graph'],
+    title: ['从图谱找回前情', 'Find the context in the graph'],
+    intro: ['人物、拍和伏笔各是一条记录。点选节点，看它与谁有关，再沿线索回到正文。', 'A character, beat or hint is a record. Select a node, follow its connections and return to the passage.'],
+    keywords: ['双击 标题搜索 全库搜索 筛选 全图 概览 详情 关联 图谱 批注 斜杠 引用 新增拍 跳转到正文',
+      'double click search overview node graph link related detail annotation slash reference beat filter jump writing'],
+    action: 'openLibrary',
+    instructions: {
+      title: ['在自己的库里查找', 'Find it in your library'],
+      steps: [
+        ['在侧栏打开「图谱」。用「标题搜索」找人名，记得一句对白就换「全库搜索」。按节点类型筛选，按回车定位首个结果。', 'Open Graph. Use Title search for names and Full library search for a line of dialogue. Filter by type and press Enter to locate the first match.'],
+        ['双击节点打开详情。在「关联图谱」切换一层或两层，沿线索找到相关的拍。', 'Double-click a node to open its details. Explore one or two hops in Related Graph to find a connected beat.'],
+        ['右键点拍、场或镜头，选「跳转到正文」。若没有对应段落，先在「节点列表 → 编排」核对归属。', 'Right-click a beat, scene or shot and jump to Writing. If there is no linked passage, check Arrangements under Story records.'],
+      ],
+    },
+    tip: {
+      title: ['图谱还是空的？', 'Still an empty graph?'],
+      text: ['在「节点列表 → 拍」中新增一拍，写下改变局面的行动。在摘要中输入 / 引用其他记录或批注，保存后回到图谱。', 'Add a beat under Story records and describe an action that changes the situation. Type / in the summary to reference a record or note, then save and return to the graph.'],
     },
   },
   {
     id: 'assistant',
     nav: ['使用创作助手', 'Use Writing Assistant'],
     title: ['让创作助手接着写', 'Continue with Writing Assistant'],
-    intro: ['打开有内容的故事库，在左侧选「创作助手」。提交前先确认文本模型已保存，再选你想要的结果。',
-      'Open a library with some story records and select Writing Assistant in the sidebar. Make sure you have saved a text model, then choose the result you want.'],
-    keywords: ['ai 续写 自动 仅回答 预览 核对 变更 确认 写入 连续性 # /',
-      'AI continue writing automatic reply only preview review confirm save continuity slash hash'],
+    intro: ['改一句话，用正文里的狐狸图标。推敲全书情节，打开侧栏「创作助手」。先在这里练习，实际发送前再配置文本模型。',
+      'Use the fox in Writing to edit a passage, or the sidebar assistant to develop the story. Practice here before setting up a text model.'],
+    keywords: ['正文 页内 狐狸 采纳 忽略 定位 ai 续写 自动 仅回答 预览 核对 变更 确认 写入 连续性 # /',
+      'inline accept ignore fox AI continue writing automatic reply only preview review confirm save continuity slash hash'],
     action: 'assistant',
     instructions: {
       title: ['这次想做什么？', 'What do you want to do?'],
       choices: [
+        {
+          id: 'inline', label: ['正文页助手', 'In-page assistant'],
+          steps: [
+            ['选中一段正文，点浮动工具栏或顶部的狐狸图标。未选中文字时，助手会使用光标位置。', 'Select a passage and click the fox in the floating or top toolbar. Without a selection, the assistant uses your cursor position.'],
+            ['写下要求，检查「正文增量改动」和上下文。发送时会带上本章原文、选区和增量。', 'Give instructions and check the context and changes. The request includes the chapter, selection and edits.'],
+            ['用「定位」核对原句，逐条采纳或忽略。可取消采纳，也能全部采纳。原文已变时请重新生成。', 'Locate each sentence, then accept or ignore suggestions. You can undo acceptance or accept all. Regenerate if the original changed.'],
+          ],
+          outcome: ['采纳只改工作空间草稿。核对后再回正文「整理入库」。', 'Acceptance changes your local draft. Review it before saving to the library.'],
+        },
         {
           id: 'reply', label: ['先讨论写法', 'Discuss an idea'],
           steps: [
@@ -136,6 +158,10 @@ export const quickStart: Lesson[] = [
           outcome: ['确认时只会应用你选中的变更。', 'Confirmation applies the changes you selected.'],
         },
       ],
+    },
+    tip: {
+      title: ['侧栏助手的 # 任务', 'Sidebar tasks with #'],
+      text: ['输入 # 可选择「渲染」「追加新视频作为新章节」或「连续性校验」。抽模板在「新建故事库」中。', 'Type # to write chapters, append a video as a chapter or check continuity. Extract Template is in New Story Library.'],
     },
     related: { id: 'arrange', label: ['探索渲染与导出', 'Explore rendering and export'] },
   },
@@ -184,8 +210,8 @@ export const reference: Lesson[] = [
     },
     tip: {
       title: ['已有第一集？', 'Already have the first episode?'],
-      text: ['在同一个库打开「创作助手」，输入 # 选择「追加新视频作为新章节」，选中要追加到的稿件后再提交。',
-        'In the same library, open Writing Assistant, type # to select Add New Video as New Chapter, and choose the manuscript to append it to before starting the task.'],
+      text: ['在同一个库打开「创作助手」，输入 # 选择「追加新视频作为新章节」，选中要追加到的剧本稿件后再提交。',
+        'In the same library, open Writing Assistant, type # to select Add New Video as New Chapter, and choose the script to append it to before starting the task.'],
     },
     related: { id: 'models', label: ['配置视觉模型', 'Set up a vision model'] },
   },
@@ -212,6 +238,32 @@ export const reference: Lesson[] = [
         'Type # and choose Check Continuity for findings and suggestions. To reuse the structure, open New Story Library → Extract Template and save the narrative structure as a template .db file.'],
     },
     related: { id: 'tasks', label: ['查看任务和输出', 'Find tasks and their output'] },
+  },
+  {
+    id: 'glossary',
+    nav: ['术语表', 'Glossary'],
+    title: ['术语表', 'Glossary'],
+    intro: ['用故事里的同一个场面，读懂写作和图谱中的常用词。', 'One scene illustrates the terms you’ll see in Writing and Graph.'],
+    keywords: ['术语 概念 名词 解释', 'glossary terms definitions'],
+    instructions: {
+      title: ['写作与故事结构', 'Writing and story structure'],
+      terms: [
+        [['故事库', 'Story library'], ['一个 .db 文件，保存已入库的正文、批注、故事节点和关联。', 'A .db file containing saved writing, notes, records and connections.']],
+        [['稿件与章节', 'Manuscript and chapter'], ['稿件是一个作品版本，如《渡口》的小说版或剧本版。章节是正文的编辑单位，剧本中称为集。', 'A manuscript is a version such as a novel or script. Write one chapter at a time, or one episode in a script.']],
+        [['场与镜头', 'Scene and shot'], ['场把同一时空的行动放在一起，如凌晨的码头。镜头是场中的一个画面，如怀表特写。', 'A scene groups action in one time and place, like a pier at dawn. A shot is a single view, like a close-up of a watch.']],
+        [['拍', 'Beat'], ['让局面发生变化的一次行动。例如程青认出怀表，决定折返。', 'An action that changes the situation. Qing recognizes the watch and turns back.']],
+        [['节点与关联', 'Node and connection'], ['图谱上一条记录是一个节点。连接人物和拍的线可以表示谁参与了行动。', 'A node is a record. A line between a character and a beat can show who participated.']],
+        [['实体与称谓', 'Entity and alias'], ['人物、地点或物件都可以是实体。「小程」是程青的另一种称呼。', 'A person, place or object can be an entity. “Q” might be an alias for Qing.']],
+        [['伏笔与回收', 'Foreshadowing and payoff'], ['先写怀表停在六点，后来揭晓那是渡船失事的时刻。后者回收了前面的线索。', 'A watch stops at six. Revealing that the ferry sank at six pays off the earlier hint.']],
+        [['事实与知晓', 'Fact and knowledge'], ['事实记录发生了什么，知晓记录谁在何时知道这件事。读者和角色掌握的信息可以不同。', 'A fact records what happened. Knowledge records who learned it and when.']],
+        [['情节线与时间线', 'Plotline and timeline'], ['情节线串起相关的拍，如追查怀表来历。时间线记录事件的先后。', 'A plotline connects related beats, like tracing the watch. A timeline orders events.']],
+        [['批注与双向引用', 'Note and backlink'], ['批注是贴在原文或节点上的说明。关联可从选区跳到目标，也可从目标反查来源。', 'A note comments on text or a record. A link leads to the target, and its backlink returns to the source.']],
+        [['工作空间与入库', 'Workspace and saving'], ['工作空间保留本机草稿。整理入库才会把正文和批注写进故事库。', 'The workspace holds local drafts. Saving to the library writes the text and notes to the database.']],
+        [['增量改动', 'Changes since last save'], ['当前草稿与库中正文相比新增、删除或改写的段落。', 'Paragraphs added, removed or edited since the last save to the library.']],
+        [['上下文与连续性', 'Context and continuity'], ['上下文是提供给助手的故事资料。连续性校验帮助找出前后矛盾，比如怀表失而复现却没有解释。', 'Context is the story material provided to the assistant. Continuity checks can flag a lost watch reappearing without explanation.']],
+        [['渲染与抽模板', 'Rendering and template extraction'], ['渲染把稿件写成 Markdown。抽模板把叙事结构保存为可复用的模板库。', 'Rendering produces Markdown from a manuscript. Template extraction saves reusable story structure.']],
+      ],
+    },
   },
   {
     id: 'tasks',

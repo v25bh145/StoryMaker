@@ -13,6 +13,8 @@ import type {
 export const CHANNELS = {
   bootstrap: 'host:bootstrap',
   localeSet: 'host:settings:locale:set',
+  fontGet: 'host:settings:font:get',
+  fontSet: 'host:settings:font:set',
   themeGet: 'host:settings:theme:get',
   themeSet: 'host:settings:theme:set',
   workspaceSave: 'host:workspace:save',
@@ -98,6 +100,8 @@ export interface QuitResponse {
 export interface HostApi {
   bootstrap(): Promise<BootstrapResult>
   setLocale(locale: AppLocale): Promise<AppLocale>
+  getFont(): Promise<string>
+  setFont(font: string): Promise<string>
   getTheme(): Promise<ThemeSource>
   setTheme(theme: ThemeSource): Promise<ThemeSource>
   saveWorkspace(snapshot: WorkspaceSnapshot): Promise<{ ok: boolean; error?: string }>

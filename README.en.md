@@ -20,7 +20,9 @@ It's for people who build a story piece by piece. If you want a model to produce
 
 ## How it works
 
-StoryMaker opens the user guide on first launch. Follow three lessons to create a library, explore the graph, and try Writing Assistant. Open **Help → User Guide** anytime to pick up where you left off or search for a topic like “API key”, “import”, or “export”.
+StoryMaker opens the user guide on first launch. Follow four lessons to create a library, practice writing, explore the graph, and try Writing Assistant. Open **Help → User Guide** anytime to pick up where you left off or search for a topic like “API key”, “import”, or “export”.
+
+New pages open as tabs in the same group. Drag a tab out to create a separate group. In **Settings → Appearance**, enter an installed font name to preview and change the interface and writing font.
 
 A story is a local SQLite library. Inside are records that point at each other: characters, beats, relationships, facts, who knows what, setups, timelines, scenes, shots.
 
@@ -66,7 +68,7 @@ To rewrite a beat, describe what should happen in the summary and click 分析�
 
 Select text in a summary and right-click to add a note. You can also annotate a whole node or field, then find the note in Annotations in the sidebar.
 
-Open Tasks → Writing Assistant and type `/` to reference a character, plot point, or note. Choose Reply Only to discuss the story. In Automatic mode the assistant can propose library changes, which you can review and apply individually.
+Open Writing Assistant in the sidebar and type `/` to reference a character, plot point, or note. Choose Reply Only to discuss the story. In Automatic mode the assistant can propose library changes, which you can review and apply individually.
 
 <p align="center">
   <img src="docs/assets/readme/preview.png" alt="A beat change preview showing the original summary, suggested revision, and Apply Changes button" width="880"><br>
@@ -82,7 +84,7 @@ Open Tasks → Writing Assistant and type `/` to reference a character, plot poi
 
 Once a video is imported, the story gets a timeline: beats, scenes, and shots laid out in time. Drag a shot to move it, drag its edge to change the duration, and the linked scene and beat follow.
 
-For example, give the shot where the rabbit pulls out his watch two extra seconds so the audience actually sees the clue. Save when you're done. The timeline and the detail panel use the same timing. Use Edit → Undo to revert a saved timeline edit.
+For example, give the shot where the rabbit pulls out his watch two extra seconds so the audience actually sees the clue. Save when you're done. The timeline and the detail panel use the same timing.
 
 <p align="center">
   <img src="docs/assets/readme/tracks.gif" alt="Dragging a shot on the timeline and changing its duration while the linked scene and details update" width="880"><br>

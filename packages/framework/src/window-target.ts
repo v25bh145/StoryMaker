@@ -13,12 +13,15 @@ export interface CreateRoutingRequest {
   dedupeKey?: string
   /** 调用方指定的组；组不存在时按后面的规则回落。 */
   groupId?: string
+  /** 普通打开操作发起者所在的组。 */
+  openerGroupId?: string
 }
 
 export interface RoutingTab {
   id: string
   typeId: string
   dedupeKey?: string
+  activity?: number
 }
 
 export interface RoutingGroup {
@@ -38,10 +41,11 @@ export type CreateTarget =
  * 判定顺序（见 docs/specs/window-groups.md 的创建路由）：
  * 1. 去重命中 → 激活已有标签；
  * 2. 指定了存在的组 → 追加到该组；
- * 3. 已有同类型的组 → 追加到序号最前（`groups` 顺序）的那组；
- * 4. 都没有 → 新组。
+ * 3. 已有同类型的标签 → 加入最近使用的同类标签所在组；
+ * 4. 打开者所在的组 → 加入该组；
+ * 5. 都没有 → 新组。
  *
- * `groups` 必须按组的序号排好（调用方负责），这里不再排序。
+ * 没有访问记录时，优先选择最近分配的同类标签。
  */
 export function resolveCreateTarget(
   request: CreateRoutingRequest,
@@ -62,8 +66,21 @@ export function resolveCreateTarget(
     if (named) return { kind: 'group', groupId: named.id }
   }
 
-  const sameType = groups.find((group) => group.tabs.some((tab) => tab.typeId === request.typeId))
-  if (sameType) return { kind: 'group', groupId: sameType.id }
+  let sameType: { groupId: string; activity: number; sequence: number } | undefined
+  for (const group of groups) {
+    for (const tab of group.tabs) {
+      if (tab.typeId !== request.typeId) continue
+      const activity = tab.activity ?? 0
+      const sequence = Number(tab.id.slice(1)) || 0
+      if (!sameType || activity > sameType.activity || (activity === sameType.activity && sequence > sameType.sequence)) {
+        sameType = { groupId: group.id, activity, sequence }
+      }
+    }
+  }
+  if (sameType) return { kind: 'group', groupId: sameType.groupId }
+
+  const opener = groups.find((group) => group.id === request.openerGroupId)
+  if (opener) return { kind: 'group', groupId: opener.id }
 
   return { kind: 'new' }
 }

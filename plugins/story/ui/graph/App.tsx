@@ -3,7 +3,7 @@ import { AnnotationMenu, annotationMenuPoint, type MenuPoint } from '../Annotati
 import { useStoryLocale } from '../locale'
 import { NewNodeSelect } from './NewNodeSelect'
 import { useDeleteRecord } from '../DeleteRecord'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { call, messageOf } from '../api'
 import { englishFieldLabel, englishNodeLabel, GRAPH_FIELDS, nodeLabel, NODE_TYPES } from '../copy'
 import { useGraphActions } from './Actions'
@@ -36,6 +36,17 @@ interface Props {
   location?: GraphLocation | null
   onChange: () => void
   onRawMatch?: (match: RawMatch) => void
+}
+
+export function RecordSummary({ node, connections, children }: { node: GraphNode; connections: number; children: ReactNode }) {
+  const t = useStoryLocale()
+  return <>
+    <small>{t(nodeLabel(node.type), englishNodeLabel(node.type))} · ID {node.id.split(':')[1]} · {t(`${connections} 条连线`, `${connections} links`)}</small>
+    <strong>{node.label}</strong>
+    {Object.entries(node.attrs ?? {}).filter(([field, value]) => field in GRAPH_FIELDS && value != null && value !== '').slice(0, 3).map(([field, value]) =>
+      <span key={field}>{t(GRAPH_FIELDS[field], englishFieldLabel(field))} · {String(value)}</span>)}
+    <div>{children}</div>
+  </>
 }
 
 export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch }: Props) {
@@ -274,13 +285,10 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
         </aside>
         <div className="graph-main">
           <GraphCanvas ref={canvas} layout={layout} nodes={visible.nodes} edges={visible.edges} active={selected} noteCards={noteCards}
-            selection={selectedNode ? { id: selectedNode.id, content: <>
-              <small>{recordLabel(selectedNode.type)} · ID {selectedNode.id.split(':')[1]} · {t(`${connected} 条可见连线`, `${connected} visible links`)}</small>
-              <strong>{selectedNode.label}</strong>
-              {Object.entries(selectedNode.attrs ?? {}).filter(([field, value]) => field in GRAPH_FIELDS && value != null && value !== '').slice(0, 3).map(([field, value]) =>
-                <span key={field}>{t(GRAPH_FIELDS[field], englishFieldLabel(field))} · {String(value)}</span>)}
-              <div><button onClick={() => locate(selectedNode.id)}>{t('居中', 'Center')}</button>{selectedNode.id !== center && <button onClick={() => open(selectedNode)}>{t('打开详情', 'Open Details')}</button>}</div>
-            </> } : undefined}
+            selection={selectedNode ? { id: selectedNode.id, content: <RecordSummary node={selectedNode} connections={connected}>
+              <button onClick={() => locate(selectedNode.id)}>{t('居中', 'Center')}</button>
+              {selectedNode.id !== center && <button onClick={() => open(selectedNode)}>{t('打开详情', 'Open Details')}</button>}
+            </RecordSummary> } : undefined}
             onSelect={(node) => setSelected(node?.id ?? null)}
             onDrop={(source, target) => { if (source.type !== 'annotation' && target.type !== 'annotation') actions.dropNode(source, target) }}
             onOpen={openGraphNode} onDelete={() => { if (selectedNode && !center) deleteNode(selectedNode) }}

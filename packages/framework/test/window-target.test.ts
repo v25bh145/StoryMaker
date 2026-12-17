@@ -36,23 +36,28 @@ describe('创建路由 resolveCreateTarget', () => {
     expect(target).toEqual({ kind: 'group', groupId: 'g1' })
   })
 
-  it('没指定组时归并到序号最前的同类型组', () => {
+  it('最近访问的同类标签所在组优先于打开者所在组', () => {
     const groups: RoutingGroup[] = [
       { id: 'g1', tabs: [{ id: 'w1', typeId: 'folder' }] },
       {
         id: 'g2',
         tabs: [
-          { id: 'w2', typeId: 'editor', dedupeKey: 'file:/tmp/a.txt' },
+          { id: 'w2', typeId: 'editor', dedupeKey: 'file:/tmp/a.txt', activity: 12 },
           { id: 'w3', typeId: 'editor', dedupeKey: 'file:/tmp/b.txt' },
         ],
       },
-      { id: 'g5', tabs: [{ id: 'w9', typeId: 'editor', dedupeKey: 'file:/tmp/z.txt' }] },
+      { id: 'g5', tabs: [{ id: 'w9', typeId: 'editor', dedupeKey: 'file:/tmp/z.txt', activity: 5 }] },
     ]
     const target = resolveCreateTarget(
-      { typeId: 'editor', singleton: false, dedupeKey: 'file:/tmp/c.txt' },
+      { typeId: 'editor', singleton: false, dedupeKey: 'file:/tmp/c.txt', openerGroupId: 'g1' },
       groups,
     )
     expect(target).toEqual({ kind: 'group', groupId: 'g2' })
+  })
+
+  it('首个同类标签在打开者所在组打开', () => {
+    const target = resolveCreateTarget({ typeId: 'story-graph', singleton: false, openerGroupId: 'g1' }, [folderGroup])
+    expect(target).toEqual({ kind: 'group', groupId: 'g1' })
   })
 
   it('指定的组不存在、也没有同类型组时另起一组', () => {

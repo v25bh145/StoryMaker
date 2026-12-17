@@ -1,5 +1,6 @@
 import { fakeModel } from '../support/story-model'
 import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, StoryMakerApp } from '../support/fixtures'
 import { storyTestPython as python, hasStoryTestPython } from '../support/story-runtime'
@@ -124,6 +125,12 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     await assistant.getByText('取消采纳').click()
     await assistant.getByText('采纳', { exact: true }).first().click()
     await expect(editor).toContainText('终于到了。')
+    await sm.page.keyboard.press('ControlOrMeta+z')
+    await expect(editor).toContainText('终于。')
+    await expect(assistant.getByRole('button', { name: '取消采纳' })).toHaveCount(0)
+    await sm.page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(editor).toContainText('终于到了。')
+    await expect(assistant.getByRole('button', { name: '取消采纳' })).toHaveCount(1)
     await frame.locator('.writing-close').click()
     await sm.command('app.undo')
     await expect(editor).toContainText('终于。')
@@ -229,6 +236,10 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     const tab = graph.tabs.find((t) => t.typeId === 'story-graph')!
     for (const i of [0, 1]) {
       await restored.locator('.crumb-title').nth(i).click()
+      const summary = restored.getByRole('dialog', { name: '节点简介' })
+      await expect(summary.getByRole('button', { name: '在图谱上显示' })).toBeVisible()
+      await expect(summary.getByRole('button', { name: '重命名' })).toBeVisible()
+      await summary.getByRole('button', { name: '打开详情' }).click()
       await expect
         .poll(
           async () =>
@@ -304,6 +315,182 @@ with create_db(sys.argv[1]) as db:
     await sm.request('plugin:story', 'story.openGraph', { path: db, focus: { type: 'scene', id: 1, writing: true } })
     await expect(editor).toBeVisible()
     await expect.poll(() => editor.evaluate((el) => el.ownerDocument.getSelection()?.toString())).toBe('我')
+  } finally {
+    await sm.dispose()
+  }
+})
+
+test('跨场景段首、段中和段尾拆段再合并，改动与段落归属恢复原状', async ({ tmpDir }) => {
+  test.skip(!hasStoryTestPython)
+  const db = path.join(tmpDir, 'paragraphs.db')
+  execFileSync(python, ['-c', `
+from storydb.db import create_db
+import sys
+with create_db(sys.argv[1]) as db:
+ db.executescript("""
+ INSERT INTO T0_1_meta(title) VALUES ('海雾');
+ INSERT INTO T3_5_manuscript(id,title,form) VALUES(1,'海雾','novel');
+ INSERT INTO T3_1_episode(id,no,manuscript_id,title) VALUES(1,1,1,'起航');
+ INSERT INTO T3_2_scene(id,episode_id,ordinal,body_md) VALUES
+ (1,1,1,'雾散了。'), (2,1,2,'船开了。'), (3,1,3,'船开了。'), (4,1,4,'到了**码头**。'),
+ (5,1,5,'　　雾散了。'), (6,1,6,'——“你好吗？”'), (7,1,7,'风吹过。\n船开了。'), (8,1,8,'她说 &amp; 他答。'),
+ (9,1,9,'船*开了。'), (10,1,10,'1.2 船到了。');
+ """)
+`, db])
+  const sm = await StoryMakerApp.launch({
+    userDataDir: tmpDir,
+    env: { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1' },
+  })
+  try {
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    const editor = frame.locator('.writing-editor')
+    const paragraphs = editor.locator('p')
+    await expect(paragraphs).toHaveCount(10)
+    const expected = await paragraphs.allTextContents()
+    expect(expected[6]).toBe('风吹过。\n船开了。')
+    for (const [index, offset] of [[1, 0], [2, 2], [3, 1], [0, 4], [0, 0], [4, 2], [5, 1], [6, 2], [7, 1], [8, 1], [9, 1]]) {
+      await paragraphs.nth(index).click({ position: { x: 2, y: 10 } })
+      await sm.page.keyboard.press('Home')
+      for (let i = 0; i < offset; i++) await sm.page.keyboard.press('ArrowRight')
+      await sm.page.keyboard.press('Enter')
+      await expect(paragraphs).toHaveCount(11)
+      await sm.page.keyboard.press('Backspace')
+      await expect(paragraphs).toHaveCount(10)
+      await expect(paragraphs).toHaveText(expected, { timeout: 1500 })
+      await expect(editor.locator('.modify, .add, .deleted-above, .deleted-below'), '段落 ' + (index + 1)).toHaveCount(0, { timeout: 1500 })
+      await expect(frame.locator('.crumbs .modified')).toHaveCount(0)
+    }
+    await paragraphs.nth(6).click({ position: { x: 2, y: 10 } })
+    await sm.page.keyboard.press('Home')
+    await sm.page.keyboard.press('ArrowRight')
+    await sm.page.keyboard.press('Enter')
+    await sm.page.keyboard.press('ArrowLeft')
+    await sm.page.keyboard.press('Delete')
+    await expect(paragraphs).toHaveText(expected)
+    await frame.getByRole('button', { name: '查看对比改动' }).click()
+    await expect(frame.getByText('共 0 处改动')).toBeVisible()
+    await frame.locator('.writing-close').click()
+    await paragraphs.nth(1).click()
+    await sm.page.keyboard.insertText('又')
+    await expect(editor.locator('.modify')).toHaveAttribute('data-line', '2')
+  } finally {
+    await sm.dispose()
+  }
+})
+
+test('插入章节、相邻导航和撤销各自定位正文，也能从批注和实体反查', async ({ tmpDir }) => {
+  test.skip(!hasStoryTestPython)
+  const db = path.join(realpathSync(tmpDir), 'chapters.db')
+  execFileSync(python, ['-c', `
+import sqlite3, sys
+from storydb.serve.runners import run_init_story
+run_init_story({"args":{"db_path":sys.argv[1],"title":"夜航"}})
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("INSERT INTO T1_2_entity(name,kind) VALUES ('林舟','character')")
+`, db])
+  const sm = await StoryMakerApp.launch({ env: { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1' } })
+  try {
+    const opened = await sm.request<{ groupId: string; windowId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(opened.groupId)
+    const body = frame.locator('.writing-editor')
+    const chapter = frame.locator('.crumb-title').nth(1)
+    const submit = frame.getByRole('button', { name: '创建并开始写作' })
+    const showChapters = () => frame.getByRole('button', { name: '切换章节' }).click()
+    const createChapter = async (title: string, after?: string) => {
+      await showChapters()
+      await frame.getByRole('button', { name: '＋ 新建章节' }).click()
+      await frame.getByPlaceholder('章节标题').fill(title)
+      if (after) await frame.getByLabel('插入位置').selectOption({ label: after })
+      await submit.click()
+      await expect(chapter).toContainText(title)
+    }
+    await frame.getByPlaceholder('稿件标题').fill('夜航')
+    await frame.getByPlaceholder('章节标题').fill('离港')
+    await submit.click()
+    await expect(chapter).toHaveText('第 1 章 离港')
+    await body.click()
+    await sm.page.keyboard.insertText('汽笛响起。')
+    await createChapter('灯塔')
+    await createChapter('潮汐', '在「1 · 离港」之后')
+    await expect(chapter).toHaveText('第 2 章 潮汐')
+    await body.click()
+    await sm.page.keyboard.insertText('林舟望向海面。')
+    await frame.getByRole('button', { name: '下一章' }).click()
+    await expect(chapter).toHaveText('第 3 章 灯塔')
+    await sm.command('app.undo')
+    await expect(chapter).toHaveText('第 3 章 灯塔')
+    await frame.getByRole('button', { name: '上一章' }).click()
+    await expect(body).toHaveText('林舟望向海面。')
+    await sm.command('app.undo')
+    await expect(body).toHaveText('')
+    await frame.getByRole('button', { name: '上一章' }).click()
+    await expect(body).toHaveText('汽笛响起。')
+    await frame.getByRole('button', { name: '下一章' }).click()
+    await sm.command('app.redo')
+    await expect(body).toHaveText('林舟望向海面。')
+
+    await chapter.click()
+    await frame.getByRole('dialog', { name: '节点简介' }).getByRole('button', { name: '重命名' }).click()
+    await frame.getByRole('textbox', { name: '标题', exact: true }).fill('涨潮')
+    await frame.locator('.writing-form').getByRole('button', { name: '保存' }).click()
+    await expect(chapter).toHaveText('第 2 章 涨潮')
+
+    const selectName = () => body.evaluate((element) => {
+      const text = element.ownerDocument.createTreeWalker(element.querySelector('p')!, NodeFilter.SHOW_TEXT).nextNode()!
+      window.getSelection()!.setBaseAndExtent(text, 0, text, 2)
+    })
+    await body.click()
+    await selectName()
+    await frame.locator('.writing-bubble [aria-label=批注]').click()
+    await frame.getByPlaceholder('输入批注').fill('记下主角视线')
+    await frame.getByRole('button', { name: '保存批注' }).click()
+    await selectName()
+    await frame.locator('.writing-bubble [aria-label=关联]').click()
+    await frame.locator('.writing-choice').filter({ hasText: '林舟' }).first().click()
+    await expect(frame.locator('.writing-margin')).toContainText('林舟')
+    await expect(frame.getByRole('button', { name: '重新定位' })).toHaveCount(0)
+
+    const sidebar = frame.getByRole('button', { name: '隐藏侧边栏' })
+    const expandedIcon = await sidebar.locator('svg').innerHTML()
+    await expect(sidebar).toHaveAttribute('title', /Alt\+B/)
+    await body.press('Control+Alt+b')
+    const collapsed = frame.getByRole('button', { name: '显示侧边栏' })
+    await expect(collapsed).toBeVisible()
+    expect(await collapsed.locator('svg').innerHTML()).not.toBe(expandedIcon)
+    await collapsed.click()
+    for (const name of ['创作助手', '整理入库', '查看对比改动', '锁定编辑'])
+      await expect(frame.locator('.writing-bar').getByRole('button', { name })).toHaveAttribute('title', /Shift/)
+
+    await sm.request('plugin:story', 'story.addAnnotation', {
+      path: db, body: { nodeId: 1, type: 'entity', body: '人物设定' },
+    })
+    await frame.getByRole('button', { name: '批注', exact: true }).first().click()
+    await expect(frame.locator('.annotation-manager-header')).toContainText('共 2 条批注')
+    await expect(frame.locator('.annotation-library-row').filter({ hasText: '人物设定' })).toBeVisible()
+    const note = frame.locator('.annotation-library-row').filter({ hasText: '记下主角视线' })
+    await expect(note.locator('blockquote')).toHaveText('林舟')
+    await frame.getByRole('searchbox', { name: '搜索批注' }).fill('主角视线')
+    await expect(note).toBeVisible()
+    await note.locator('.annotation-title-link').click()
+    await expect(body.locator('.note-mark')).toHaveText('林舟')
+
+    await frame.locator('.writing-card-target').filter({ hasText: '林舟' }).click()
+    await expect.poll(async () => (await sm.windows({ typeId: 'story-detail' })).length).toBe(1)
+    const [group] = await sm.windows({ typeId: 'story-detail' })
+    const detail = sm.frame(group.id)
+    await detail.getByRole('button', { name: '正文', exact: true }).click()
+    const backlink = detail.locator('.detail-body-links li').filter({ hasText: '林舟' })
+    await expect(backlink.locator('blockquote')).toHaveText('林舟')
+    await backlink.getByRole('button', { name: /涨潮/ }).click()
+    await expect.poll(async () => (await sm.windowById(opened.groupId))?.activeTabId).toBe(opened.windowId)
+    await expect(frame.locator('.crumb-title').nth(1)).toContainText('涨潮')
+    await expect.poll(() => body.evaluate((element) => element.ownerDocument.getSelection()?.toString())).toBe('林舟')
+
+    await chapter.click()
+    await frame.getByRole('dialog', { name: '节点简介' }).getByRole('button', { name: '在图谱上显示' }).click()
+    await expect(frame.getByRole('button', { name: '图谱', exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(frame.locator('.graph-selection strong')).toContainText('涨潮')
   } finally {
     await sm.dispose()
   }

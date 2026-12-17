@@ -31,7 +31,7 @@ test('folder 窗口切走再切回来，树还在', async ({ tmpDir }) => {
 
     await expect(tree.locator(`.tree-row[title="${path.join(root, 'a.txt')}"]`)).toBeVisible()
 
-    // 点文件打开 editor，再把焦点在两个窗口之间来回切
+    // 点文件打开 editor，再把焦点在同组两个标签间来回切
     await tree.locator(`.tree-row[title="${path.join(root, 'a.txt')}"]`).click()
     const editor = await expect
       .poll(async () => (await sm.windows({ typeId: 'editor' }))[0], { timeout: 10_000 })
@@ -45,8 +45,8 @@ test('folder 窗口切走再切回来，树还在', async ({ tmpDir }) => {
       if (frame.url().startsWith('plugin://')) navigations.push(frame.url())
     })
 
-    await sm.page.locator(`[data-window-id="${editor.id}"] .window-titlebar`).click()
-    await sm.page.locator('[data-window-id="g1"] .window-titlebar').click()
+    expect(editor.id).toBe('g1')
+    await sm.page.locator('.window-tab[data-tab-id="w1"]').click()
 
     // 重新加载过的话，这里会退回建窗时的空状态
     await expect(tree.locator(`.tree-row[title="${path.join(root, 'a.txt')}"]`)).toBeVisible()

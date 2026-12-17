@@ -179,7 +179,7 @@ export function SummaryInput({ label, placeholder, value, document, nodes, tasks
     onKeyDownCapture={onKeyDown}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMatch(null) }}>
     <span id={id} className="annotation-field-label">{label}</span>
-    <EditorContent editor={editor} />
+    <EditorContent data-history-edit editor={editor} />
     {match && <div className="summary-references" role="group" aria-label={taskMenu ? "选择创作任务" : "引用故事节点或批注"}>
       {!taskMenu && Boolean(records.length || notes.length) && <select aria-label="引用的节点类型" value={type} onChange={(event) => { setType(event.target.value); setIndex(0) }}>
         <option value="">所有类型</option>

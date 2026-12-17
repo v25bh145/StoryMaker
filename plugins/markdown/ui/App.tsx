@@ -8,7 +8,7 @@ import { bridge } from '@storymaker/plugin-sdk'
 import { setImagePicker, setLatexPrompt, SlashCommands } from './slash-menu'
 
 const sdk = bridge()
-sdk.enableHistoryShortcuts()
+sdk.enableHistoryShortcuts('.md-prose')
 const historyScope = (path: string) => JSON.stringify(['markdown', path])
 
 const MARKDOWN_EXTENSIONS = ['.md', '.markdown', '.mkd']
@@ -343,7 +343,9 @@ export function App(): ReactElement {
         .then((file) => {
           mtimeRef.current = file.mtimeMs
           setMissingState(false)
+          const before = savedDocument.current
           applyContent(file.content)
+          if (before !== savedDocument.current) sdk.clearHistoryDraft(historyScope(pathRef.current), true)
           flash('info', '文件已在外部更新，已重新载入')
         })
         .catch(() => setExternal('文件已被删除或移动'))
@@ -371,7 +373,8 @@ export function App(): ReactElement {
     return () => setImagePicker(null)
   }, [])
 
-  useEffect(() => sdk.onHistoryApply<JSONContent>(historyScope(filePath), (document) => {
+  useEffect(() => sdk.onHistoryApply<JSONContent>(historyScope(filePath), (document, previous) => {
+    if (!editor || JSON.stringify(editor.getJSON()) !== JSON.stringify(previous)) throw new Error('当前 Markdown 已变化，无法应用这次编辑')
     editor?.commands.setContent(document, { emitUpdate: false })
     setDirtyFlag(JSON.stringify(document) !== savedDocument.current)
   }), [editor, filePath, setDirtyFlag])

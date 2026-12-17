@@ -49,7 +49,7 @@ test.describe('markdown 图片', () => {
         .toMatch(/!\[[^\]]*\]\(.*\/resource\/image\/img-.*\.png\)/)
 
       // 关掉重新打开：从磁盘读回来的绝对路径也要能渲染（asset:// 协议）。
-      await sm.closeWindow(group!.id)
+      await sm.closeWindow(group!.activeTabId)
       await expect.poll(async () => (await sm.windows({ typeId: 'markdown' })).length).toBe(0)
       await sm.frame('g1').locator(`.tree-row[title="${file}"]`).click()
       await expect.poll(async () => (await sm.windows({ typeId: 'markdown' })).length).toBe(1)

@@ -1,4 +1,4 @@
-:root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; color: light-dark(#1d2939, #e5edf4); background: light-dark(#f4f6f8, #181e28); }
+:root { color-scheme: light dark; font: 14px/1.5 var(--sm-font, system-ui), sans-serif; color: light-dark(#1d2939, #e5edf4); background: light-dark(#f4f6f8, #181e28); }
 body { margin: 0; }
 main { padding: 22px; }
 h1 { font-size: 21px; margin: 0 0 17px; }
@@ -34,3 +34,15 @@ html[data-settings-panel] { overflow: hidden; }
 .reset-overlay { position:fixed; inset:0; z-index:20; display:grid; place-items:center; background:#17233855 }
 .reset-overlay section { background:light-dark(white,#222d3c); padding:24px; border-radius:12px; box-shadow:0 10px 40px #0002 }
 .reset-overlay button+button { background:#225fc6; color:white; margin-left:10px }
+.font-settings { margin-top: 16px; min-width: 0; }
+.font-settings :is(input,button) { font: inherit; color: inherit; border: 1px solid light-dark(#bdc9d8,#536178); border-radius: 6px; padding: 6px 10px; }
+.font-settings input { min-width: 0; }
+.font-settings small { display: block; margin-top: 5px; opacity: .8; }
+.font-settings p { padding: 14px; font-size: 18px; background: light-dark(#fff,#212b39); border-radius: 7px; }
+.font-settings p span { margin-left: 6px; opacity: .7; }
+.font-settings button { margin: 0 8px 4px 0; cursor: pointer; }
+.font-settings button:disabled { opacity: .55; cursor: default; }
+.font-settings button[type=submit] { background: #2859aa; color: white; border-color: transparent; }
+.font-presets { margin-top: 8px; }
+.font-presets button { font-size: 13px; padding: 4px 8px; background: transparent; }
+.font-presets button[aria-pressed=true] { border-color: light-dark(#2859aa,#87b2ef); }

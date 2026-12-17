@@ -52,7 +52,7 @@ test.describe('撤销与重做', () => {
       await expect.poll(async () => fs.readFileSync(markdown, 'utf8')).toContain('abc')
 
       // 源码编辑器：同样的命令，走 CodeMirror 自己的历史栈。
-      await sm.closeWindow(mdGroup!.id)
+      await sm.closeWindow(mdGroup!.activeTabId)
       await expect.poll(async () => (await sm.windows({ typeId: 'markdown' })).length).toBe(0)
       await sm.frame('g1').locator(`.tree-row[title="${text}"]`).click()
       await expect.poll(async () => (await sm.windows({ typeId: 'editor' })).length).toBe(1)

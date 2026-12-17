@@ -61,7 +61,7 @@ export function RelatedPanel({ drafts, tables, parent, parentId, disabled, looku
   disabled: boolean
   lookup: (column: Column, value: unknown) => string | undefined
   field: (column: Column, value: unknown, setValue: (value: unknown) => void, fieldKey: string) => ReactNode
-  change: (table: string, rows: RelatedItem[]) => void
+  change: (table: string, rows: RelatedItem[], field?: { column: Column; key: string }) => void
 }) {
   const [selected, setSelected] = useState('')
   const [editing, setEditing] = useState('')
@@ -72,7 +72,8 @@ export function RelatedPanel({ drafts, tables, parent, parentId, disabled, looku
   if (!group || !meta) return <div className="related-empty">这类节点没有直接管理的关联记录。</div>
   const rows = drafts[group] ?? []
   const anchors = meta.columns.filter((column) => column.foreignKey?.table === parent)
-  const update = (key: string, transform: (item: RelatedItem) => RelatedItem) => change(group, rows.map((row) => row.key === key ? transform(row) : row))
+  const update = (key: string, transform: (item: RelatedItem) => RelatedItem, column?: Column) =>
+    change(group, rows.map((row) => row.key === key ? transform(row) : row), column ? { key, column } : undefined)
   const add = () => {
     const key = `new-${crypto.randomUUID()}`
     const fields = anchors.length > 0 ? { [anchors[0]!.name]: parentId } : {}
@@ -109,7 +110,7 @@ export function RelatedPanel({ drafts, tables, parent, parentId, disabled, looku
           </header>
           {expanded && <fieldset className="field-grid relation-fields" disabled={disabled}>
             {meta.columns.filter((column) => !column.readonly && !(anchors.length === 1 && column.name === anchors[0]!.name)).map((column) =>
-              field(column, item.fields[column.name], (value) => update(item.key, (row) => ({ ...row, fields: { ...row.fields, [column.name]: value } })), `${item.key}-${column.name}`))}
+              field(column, item.fields[column.name], (value) => update(item.key, (row) => ({ ...row, fields: { ...row.fields, [column.name]: value } }), column), `${item.key}-${column.name}`))}
           </fieldset>}
         </article>
       })}

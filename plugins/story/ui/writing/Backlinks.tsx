@@ -1,6 +1,8 @@
 import { createContext, useContext } from 'react'
 import type { Link } from './model'
 
+export type BodyLocation = { episode: number; linkId: string }
+
 export type Source = { episode: number; title: string; link: Link }
 export const References = createContext<{
   sources: Source[]
@@ -21,7 +23,7 @@ export function Backlinks({ target }: { target: string }) {
       {list.map((s) => (
         <button key={s.link.id} onClick={() => jump(s)}>
           {s.title} · {s.link.quote.slice(0, 55)}
-          {s.link.start < 0 ? '（待重新定位）' : ''}
+          {s.link.start < 0 ? '（原文已变动）' : ''}
         </button>
       ))}
     </details>

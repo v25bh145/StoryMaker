@@ -6,7 +6,14 @@ export type { AppLocale, SettingsSection }
 
 /* --------------------------- iframe ↔ shell 协议 --------------------------- */
 
+export function applyFont(font: string) {
+  const style = document.documentElement.style
+  if (font) style.setProperty('--sm-font', JSON.stringify(font))
+  else style.removeProperty('--sm-font')
+}
+
 export interface WindowInit {
+  font?: string
   bootstrap: BootstrapPayload
   state: unknown
   context: Record<string, unknown>
@@ -20,6 +27,7 @@ export type HostToWindowMessage =
   | { type: 'sm:init'; init: WindowInit }
   | { type: 'sm:bus'; envelope: Envelope }
   | { type: 'sm:focus'; focused: boolean }
+  | { type: 'sm:font'; font: string }
   | { type: 'sm:theme'; theme: ThemeSource }
   | { type: 'sm:locale'; locale: AppLocale }
   | { type: 'sm:settings-section'; section: SettingsSection }
@@ -277,11 +285,16 @@ export class WindowBridge {
       this.#applySettingsSection(message.section)
       return
     }
+    if (message.type === 'sm:font') {
+      applyFont(message.font)
+      return
+    }
     if (message.type === 'sm:theme') {
       document.documentElement.style.colorScheme = message.theme === 'system' ? '' : message.theme
       return
     }
     if (message.type === 'sm:init') {
+      applyFont(message.init.font ?? '')
       document.documentElement.style.colorScheme = message.init.theme === 'system' ? '' : message.init.theme ?? ''
       this.#applyLocale(message.init.bootstrap.locale ?? 'zh-CN')
       if (message.init.settingsSection) this.#applySettingsSection(message.init.settingsSection)
@@ -488,27 +501,31 @@ export class WindowBridge {
     return this.request<T | null>('main', 'history.read', { scope })
   }
 
-  clearHistoryDraft(scope: string): void {
-    void this.request('main', 'history.clearDraft', { scope }).catch(() => undefined)
+  /** Clear recovery data after saving. Reset the edit stack when discarding a draft. */
+  clearHistoryDraft(scope: string, reset = false): void {
+    void this.request('main', 'history.clearDraft', { scope, reset }).catch(() => undefined)
   }
 
-  onHistoryApply<T>(scope: string, apply: (value: T) => void): () => void {
-    return this.onRequest('window.history.apply', (payload) => {
-      const entry = payload as { scope: string; value: T }
+  onHistoryApply<T>(scope: string, apply: (value: T, previous: T) => T | void): () => void {
+    const offScope = this.onRequest('window.history.scope', () => scope)
+    const offApply = this.onRequest('window.history.apply', (payload) => {
+      const entry = payload as { scope: string; value: T; previous: T }
       if (entry.scope !== scope) return undefined
-      apply(entry.value)
-      return { applied: true }
+      const draft = apply(entry.value, entry.previous)
+      return { applied: true, draft }
     })
+    return () => { offScope(); offApply() }
   }
 
-  enableHistoryShortcuts(editableScope?: string): () => void {
+  enableHistoryShortcuts(editableScope?: string, exclude?: string): () => void {
     const keydown = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase()
       const redo = (key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.metaKey)
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || (key !== 'z' && !redo)) return
       const target = event.target
-      if (editableScope && target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')
-        && !target.closest(editableScope)) return
+      if (exclude && target instanceof Element && target.closest(exclude)) return
+      if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')
+        && editableScope && !target.closest(editableScope)) return
       event.preventDefault()
       event.stopImmediatePropagation()
       void this.request('main', 'command.execute', { commandId: redo ? 'app.redo' : 'app.undo' }).catch(() => undefined)

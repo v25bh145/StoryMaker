@@ -16,11 +16,8 @@ async function open(
 ): Promise<WindowGroupInfo> {
   await sm.waitForReady('g1')
   for (const name of names) {
-    await sm.focusWindow('g1')
-    await sm.frame('g1').getByTitle(path.join(root, name), { exact: true }).click()
-    await expect.poll(async () => (await sm.windows({ typeId: 'editor' })).length).toBe(1)
-    const editor = (await sm.windows({ typeId: 'editor' }))[0]!
-    await sm.waitForReady(editor.id)
+    // These tests need a separate editor group before moving or closing tabs.
+    await sm.openEditor(path.join(root, name))
   }
   return (await sm.windows({ typeId: 'editor' }))[0]!
 }
@@ -149,7 +146,7 @@ test.describe('标签菜单与组关闭', () => {
   })
 })
 
-test('关闭 D 返回最近使用的 B，撤销和重做保持切页顺序', async ({ tmpDir }) => {
+test('关闭 D 返回最近使用的 B，编辑撤销保持当前标签', async ({ tmpDir }) => {
   const names = ['a.txt', 'b.txt', 'c.txt', 'd.txt']
   const { root, workspace } = seed(tmpDir, names)
   const sm = await StoryMakerApp.launch({
@@ -166,11 +163,8 @@ test('关闭 D 返回最近使用的 B，撤销和重做保持切页顺序', asy
     await tab(d!).locator('.window-tab-close').click()
     await active().toBe(b)
     await sm.command('app.undo')
-    await active().toBe(d)
-    await sm.command('app.undo')
     await active().toBe(b)
-    await sm.command('app.redo')
-    await active().toBe(d)
+    await expect(tab(d!)).toHaveCount(0)
     await sm.command('app.redo')
     await active().toBe(b)
     await sm.focusWindow(a!)

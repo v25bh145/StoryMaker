@@ -78,6 +78,26 @@ export function NewProject() {
   const openings = job?.result?.openings
   const running = Boolean(jobId && isStoryJobActive(job))
   const disabled = !restored || submitting || running
+  const selectMode = (next: Mode) => {
+    if (next === mode) return
+    if (disabled) {
+      setError(t('请等当前任务完成后再切换建立方式。', 'Wait for the current task before switching modes.'))
+      return
+    }
+    if (mode === 'seed') setSeedSession({ output, jobId, created, edit: seedEdit })
+    const seed = next === 'seed' ? seedSession : undefined
+    setMode(next)
+    setSource('')
+    setError('')
+    setOutput(seed?.output ?? '')
+    setJobId(seed?.jobId ?? '')
+    setCreated(seed?.created ?? '')
+    setSeedEdit(seed?.edit)
+  }
+  useEffect(() => sdk.onEvent('story.creationMode', (next) => {
+    const entry = modes.find(({ id }) => id === next)
+    if (entry) selectMode(entry.id)
+  }))
   const pickSource = async () => {
     try {
       const selected = modes.find((entry) => entry.id === mode)!
@@ -134,18 +154,7 @@ export function NewProject() {
     <header className="bar"><h1>{t('新建故事库', 'New Story Library')}</h1></header>
     <main className="body">
       <div className="project-modes">
-        {modes.map((entry) => <button key={entry.id} disabled={disabled} aria-pressed={mode === entry.id} onClick={() => {
-          if (entry.id === mode) return
-          if (mode === 'seed') setSeedSession({ output, jobId, created, edit: seedEdit })
-          const seed = entry.id === 'seed' ? seedSession : undefined
-          setMode(entry.id)
-          setSource('')
-          setError('')
-          setOutput(seed?.output ?? '')
-          setJobId(seed?.jobId ?? '')
-          setCreated(seed?.created ?? '')
-          setSeedEdit(seed?.edit)
-        }}>{entry.label}</button>)}
+        {modes.map((entry) => <button key={entry.id} disabled={disabled} aria-pressed={mode === entry.id} onClick={() => selectMode(entry.id)}>{entry.label}</button>)}
       </div>
       <section className="card project-form">
         {mode !== 'blank' && mode !== 'seed' && <div className="project-file"><button disabled={disabled} onClick={() => void pickSource()}>{mode === 'template' ? t('选择模板…', 'Choose Template…') : mode === 'extract' ? t('选择故事库…', 'Choose Story Library…') : t('选择源文件…', 'Choose Source File…')}</button><span title={source}>{source ? basename(source) : t('尚未选择', 'No file selected')}</span></div>}
