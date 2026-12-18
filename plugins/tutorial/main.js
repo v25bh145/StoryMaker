@@ -14,14 +14,17 @@ module.exports = {
     })
 
     ctx.bus.onRequest('tutorial.progress', () => ctx.storage.get(PROGRESS) ?? null)
-    ctx.bus.onRequest('tutorial.visit', ({ topic } = {}, from) => {
+    ctx.bus.onRequest('tutorial.visit', ({ topic, position, choice } = {}, from) => {
       if (typeof topic !== 'string' || !ctx.windows.list().some(({ id }) => from === `win:${id}`)) {
         throw new Error('Invalid tutorial visit')
       }
       const saved = ctx.storage.get(PROGRESS)
-      if (saved?.topic === topic) return { ok: true }
-      const previous = saved?.viewed ?? []
-      ctx.storage.set(PROGRESS, { topic, viewed: [...new Set([...previous, topic])] })
+      const previous = Array.isArray(saved?.viewed) ? saved.viewed : []
+      ctx.storage.set(PROGRESS, {
+        topic, viewed: [...new Set([...previous, topic])],
+        position: Number.isInteger(position) ? position : 0,
+        choice: typeof choice === 'string' ? choice : undefined,
+      })
       return { ok: true }
     })
   },

@@ -661,9 +661,6 @@ button.ghost {
 .chip.rebuild {
   margin-left: auto;
 }
-.recent-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
-.recent-row{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line,light-dark(#e6e0d4, #65573a));padding:8px 0}
-.recent-row p{margin:2px 0;font-size:12px;word-break:break-all}
 .new-story h1 { font-size:17px; margin:0; }
 .project-modes { display:grid; grid-template-columns:repeat(2,1fr); gap:7px; }
 .project-modes button { min-height:42px; text-align:left; padding-inline:10px; }

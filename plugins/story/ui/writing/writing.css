@@ -211,8 +211,8 @@
   min-height: 55vh;
   outline: none;
   line-height: 1.95;
-  font-family: var(--sm-font, Georgia), 'Songti SC', 'SimSun', serif;
-  font-size: 18px;
+  font-family: var(--sm-editor-font, Georgia), 'Songti SC', 'SimSun', serif;
+  font-size: var(--sm-editor-size, 18px);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -574,7 +574,7 @@ button[aria-label]:hover:not(:disabled) {
   border-right: 3px solid transparent;
   text-align: right;
   font:
-    12px/35px ui-monospace,
+    12px/calc(var(--sm-editor-size, 18px) * 1.95) ui-monospace,
     monospace;
   color: var(--muted);
   user-select: none;

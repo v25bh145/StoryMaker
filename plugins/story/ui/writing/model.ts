@@ -45,12 +45,12 @@ export function units(lib: Library, episode: number): Unit[] {
       const title =
         '场 ' +
         scene.ordinal +
-        (scene.slugline && scene.slugline !== '场 ' + scene.ordinal ? ' · ' + scene.slugline : '')
+        (scene.slugline && scene.slugline !== '场 ' + scene.ordinal ? ' ' + scene.slugline : '')
       const shots = byScene.get(scene.id) ?? []
       if (!shots.length) return [{ key: 'scene:' + scene.id, title, md: scene.body_md }]
       return shots.map((shot, i) => ({
         key: 'shot:' + shot.id,
-        title: '镜 ' + shot.ordinal + (shot.description ? ' · ' + shot.description.slice(0, 32) : ''),
+        title: '镜 ' + shot.ordinal + (shot.description ? ' ' + shot.description.slice(0, 32) : ''),
         scene: i === 0 ? 'scene:' + scene.id + '|' + title : undefined,
         md: shot.body_md,
       }))

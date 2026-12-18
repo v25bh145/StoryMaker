@@ -205,31 +205,31 @@ export function Find({
             setIndex(0)
           }}
         />
-        <button title="区分大小写 · Alt+C" aria-pressed={exact} onClick={() => setExact(!exact)}>
+        <button title="区分大小写 Alt+C" aria-pressed={exact} onClick={() => setExact(!exact)}>
           Aa
         </button>
-        <button title="全字匹配 · Alt+W" aria-pressed={word} onClick={() => setWord(!word)}>
+        <button title="全字匹配 Alt+W" aria-pressed={word} onClick={() => setWord(!word)}>
           ab
         </button>
-        <button title="使用正则表达式 · Alt+R" aria-pressed={regex} onClick={() => setRegex(!regex)}>
+        <button title="使用正则表达式 Alt+R" aria-pressed={regex} onClick={() => setRegex(!regex)}>
           .*
         </button>
         <small>{error || (hits.length ? active + 1 + ' / ' + hits.length : '无结果')}</small>
-        <button title="上一个 · Shift+Enter" onClick={() => step(-1)}>
+        <button title="上一个 Shift+Enter" onClick={() => step(-1)}>
           ↑
         </button>
-        <button title="下一个 · Enter" onClick={() => step(1)}>
+        <button title="下一个 Enter" onClick={() => step(1)}>
           ↓
         </button>
         <button
-          title="在选定内容中查找 · Alt+L"
+          title="在选定内容中查找 Alt+L"
           aria-pressed={selection}
           disabled={scope.current.from === scope.current.to}
           onClick={() => setSelection(!selection)}
         >
           ☷
         </button>
-        <button title="关闭 · Esc" onClick={exit}>
+        <button title="关闭 Esc" onClick={exit}>
           ×
         </button>
       </div>
@@ -243,13 +243,13 @@ export function Find({
             value={sub}
             onChange={(e) => setSub(e.target.value)}
           />
-          <button title="保留大小写 · Alt+P" aria-pressed={preserve} onClick={() => setPreserve(!preserve)}>
+          <button title="保留大小写 Alt+P" aria-pressed={preserve} onClick={() => setPreserve(!preserve)}>
             AB
           </button>
-          <button disabled={locked || !hits.length} title="替换 · Enter" onClick={() => apply(false)}>
+          <button disabled={locked || !hits.length} title="替换 Enter" onClick={() => apply(false)}>
             替换
           </button>
-          <button disabled={locked || !hits.length} title="全部替换 · Ctrl+Enter" onClick={() => apply(true)}>
+          <button disabled={locked || !hits.length} title="全部替换 Ctrl+Enter" onClick={() => apply(true)}>
             全部替换
           </button>
         </div>

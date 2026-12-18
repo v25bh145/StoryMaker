@@ -194,9 +194,11 @@ def analyze(job: dict, *, llm=None) -> dict:
     for index, opening in enumerate(openings, 1):
         title = opening["title"]
         if title in seen:
-            suffix = f" ({index})"
+            number = index
+            suffix = f" ({number})"
             while title[:2000 - len(suffix)] + suffix in titles:
-                suffix = "·" + suffix
+                number += 1
+                suffix = f" ({number})"
             opening["title"] = title[:2000 - len(suffix)] + suffix
             titles.add(opening["title"])
         seen.add(title)

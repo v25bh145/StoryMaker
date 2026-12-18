@@ -80,7 +80,7 @@ export function SkillPicker({ value, onChange, disabled }: { value: string[]; on
   return <details className="skill-picker" open={value.length > 0 || undefined} onToggle={(event) => {
     if (event.currentTarget.open) refreshHistory()
   }}>
-    <summary>{t('提示技能', 'Prompt Skills')} {value.length > 0 ? `· ${value.length}` : ''}</summary>
+    <summary>{t('提示技能', 'Prompt Skills')} {value.length > 0 ? String(value.length) : ''}</summary>
     <div className="skill-items">{value.map((path) => <div key={path} title={path}>
       <span>{fileLabel(path)}</span>
       <button type="button" disabled={disabled} aria-label={t(`移除技能 ${fileName(path)}`, `Remove skill ${fileName(path)}`)}

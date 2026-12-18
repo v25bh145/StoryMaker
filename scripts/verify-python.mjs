@@ -82,7 +82,7 @@ async function main() {
   }
   if (!options.quiet) {
     log(
-      `✓ python ${release.python.version} · ffmpeg ${release.components.ffmpeg} · ffprobe ${release.components.ffprobe} · ${release.files.length} 个文件`,
+      `✓ python ${release.python.version}  ffmpeg ${release.components.ffmpeg}  ffprobe ${release.components.ffprobe}  ${release.files.length} 个文件`,
     )
   }
 }

@@ -402,7 +402,7 @@ def _render_manuscript(
         pending = {}
         for offset, episode in enumerate(selected):
             observe.emit_phase("撰写章节正文", done=done + offset, total=total,
-                               note=f"{manuscript.title} · 第 {episode.no} 章")
+                               note=f"{manuscript.title} 第 {episode.no} 章")
             try:
                 if not pending:
                     for upcoming in selected[offset:offset + width]:

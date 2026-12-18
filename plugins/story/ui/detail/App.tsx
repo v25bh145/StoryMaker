@@ -460,7 +460,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
     if (embedded) return
     document.title = filename
     const node = state.draft ? draftTitle : label || typeLabel
-    sdk.setTitle(`${node} · ${filename}${dirty ? ' •' : ''}`)
+    sdk.setTitle(`${node} ${filename}${dirty ? ' •' : ''}`)
   }, [filename, dirty, label, state.draft, draftTitle, typeLabel, embedded])
   const annotationTarget = state.type && state.id != null && !state.draft && record ? { type: state.type, id: state.id } : undefined
   const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null

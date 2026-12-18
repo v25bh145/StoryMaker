@@ -336,7 +336,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
           onChange={(event) => void changeSelection(Number(event.target.value))}>
           {!manuscripts.length && <option value="">暂无稿件</option>}
           {manuscripts.map((row) => <option key={String(row.id)} value={String(row.id)}>
-            {String(row.title || '未命名稿件')} · #{String(row.id)}
+            {String(row.title || '未命名稿件')} #{String(row.id)}
           </option>)}
         </select>
         <select aria-label="轨道章节" value={episodeId ?? ''} disabled={busy || !chapters.length}
@@ -390,7 +390,7 @@ export function Tracks({ rows, dbPath, loading, onDirty, onReload, onShotsSaved 
                 const shown = dragGhost?.[key] ?? clip
                 return <div key={key} className="track-clip" role="button" tabIndex={0}
                   aria-pressed={Boolean(selectedClip && keyOf(selectedClip) === key)}
-                  title={`${clip.label} · ${clock(shown.start)}–${clock(shown.end)}`}
+                  title={`${clip.label} ${clock(shown.start)}–${clock(shown.end)}`}
                   data-changed={key in draft || !sameSpan(shown, originalByKey.get(key))} data-id={nodeKey(clip)}
                   style={{ left: shown.start * scale, width: Math.max(11, (shown.end - shown.start) * scale) }}
                   onContextMenu={(event) => setNoteMenu(menuAt(event, clip))}

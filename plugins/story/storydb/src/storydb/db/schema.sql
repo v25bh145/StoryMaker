@@ -1,4 +1,4 @@
--- storyDB schema v26 · SQLite >= 3.45
+-- storyDB schema v26 SQLite >= 3.45
 -- 表/字段备注与枚举含义以 @table / @col 结构化注释紧贴建表语句；tools/schema_comments.py 可校验覆盖率。
 PRAGMA foreign_keys = ON;
 
@@ -837,7 +837,7 @@ SELECT 'scene', s.id, 'T3_2_scene', s.id, 'scene_without_shots', 'info',
                  AND EXISTS (SELECT 1 FROM T3_2_scene other JOIN T3_4_shot t ON t.scene_id=other.id WHERE other.episode_id=s.episode_id)
  UNION ALL
 SELECT 'shot', t.id, 'T3_4_shot', t.id, 'overlapping_shot', 'warn',
-                      '镜头时间与同章其他镜头重叠：' || COALESCE(s.slugline, '场景 ' || s.ordinal) || ' · 镜头 ' || t.ordinal
+                      '镜头时间与同章其他镜头重叠：' || COALESCE(s.slugline, '场景 ' || s.ordinal) || ' 镜头 ' || t.ordinal
                FROM T3_4_shot t JOIN T3_2_scene s ON s.id=t.scene_id
                WHERE EXISTS (
                    SELECT 1 FROM T3_2_scene other JOIN T3_4_shot earlier ON earlier.scene_id=other.id

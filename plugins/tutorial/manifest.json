@@ -2,7 +2,7 @@
   "id": "tutorial",
   "name": "教程",
   "version": "1.0.0",
-  "description": "可搜索的 StoryMaker 使用教程，包含首次上手、创作工作流和故障排查。",
+  "description": "通过实机演示、分步向导和可搜索文档学习使用 StoryMaker。",
   "engines": {
     "framework": "^0.1.0"
   },
@@ -16,7 +16,7 @@
       "launchable": true,
       "defaultSize": {
         "width": 930,
-        "height": 660
+        "height": 750
       },
       "minSize": {
         "width": 460,

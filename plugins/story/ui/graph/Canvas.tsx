@@ -286,7 +286,7 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
         if (!node) return null
         return <article key={card.id} className="graph-annotation-node" data-annotation-id={card.id}
           ref={(element) => { if (element) cards.current.set(card.id, element); else cards.current.delete(card.id) }}
-          style={{ visibility: 'hidden' }} data-selected={active === card.id} aria-label={`批注 · ${card.label}`} tabIndex={0}
+          style={{ visibility: 'hidden' }} data-selected={active === card.id} aria-label={`批注 ${card.label}`} tabIndex={0}
           onPointerDown={(event) => {
             if ((event.target as HTMLElement).closest('header') && !(event.target as HTMLElement).closest('button')) pointerDown(event, node)
           }}
@@ -315,7 +315,7 @@ export const GraphCanvas = forwardRef<CanvasControls, Props>(function GraphCanva
         <button title="缩小" aria-label="缩小" onClick={() => scaleFromCenter(1 / 1.2)}>−</button>
         <span>{zoom}%</span>
         <button title="放大" aria-label="放大" onClick={() => scaleFromCenter(1.2)}>+</button>
-        <button title="适应窗口 · F" onClick={fit}>适应窗口</button>
+        <button title="适应窗口 F" onClick={fit}>适应窗口</button>
         <button disabled={loading || !nodes.length} onClick={relayoutVisible}>重新布局</button>
       </div>
     </div>

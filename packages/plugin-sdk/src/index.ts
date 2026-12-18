@@ -1,4 +1,4 @@
-import { USER_INTERACTION_TIMEOUT_MS } from '@storymaker/manifest'
+import { defaultFonts, type FontSettings, USER_INTERACTION_TIMEOUT_MS } from '@storymaker/manifest'
 import type { Address, AppLocale, BootstrapPayload, BusError, Envelope, SettingsSection, ThemeSource } from '@storymaker/manifest'
 
 export { USER_INTERACTION_TIMEOUT_MS }
@@ -6,14 +6,16 @@ export type { AppLocale, SettingsSection }
 
 /* --------------------------- iframe ↔ shell 协议 --------------------------- */
 
-export function applyFont(font: string) {
+export function applyFont({ ui, editor }: FontSettings = defaultFonts) {
   const style = document.documentElement.style
-  if (font) style.setProperty('--sm-font', JSON.stringify(font))
-  else style.removeProperty('--sm-font')
+  style.setProperty('--sm-font', ui.family ? JSON.stringify(ui.family) : '')
+  style.setProperty('--sm-ui-size', ui.size ? ui.size + 'px' : '')
+  style.setProperty('--sm-editor-font', editor.family ? JSON.stringify(editor.family) : '')
+  style.setProperty('--sm-editor-size', editor.size ? editor.size + 'px' : '')
 }
 
 export interface WindowInit {
-  font?: string
+  font?: FontSettings
   bootstrap: BootstrapPayload
   state: unknown
   context: Record<string, unknown>
@@ -27,7 +29,7 @@ export type HostToWindowMessage =
   | { type: 'sm:init'; init: WindowInit }
   | { type: 'sm:bus'; envelope: Envelope }
   | { type: 'sm:focus'; focused: boolean }
-  | { type: 'sm:font'; font: string }
+  | { type: 'sm:font'; font: FontSettings }
   | { type: 'sm:theme'; theme: ThemeSource }
   | { type: 'sm:locale'; locale: AppLocale }
   | { type: 'sm:settings-section'; section: SettingsSection }
@@ -210,7 +212,7 @@ export class WindowBridge {
       const label = button.getAttribute('aria-label')
       if (label) {
         button.setAttribute('data-auto-title', '')
-        button.setAttribute('title', [label, button.getAttribute('aria-keyshortcuts')].filter(Boolean).join(' · '))
+        button.setAttribute('title', [label, button.getAttribute('aria-keyshortcuts')].filter(Boolean).join(' '))
       }
     })
     const params = new URLSearchParams(window.location.search)
@@ -294,7 +296,7 @@ export class WindowBridge {
       return
     }
     if (message.type === 'sm:init') {
-      applyFont(message.init.font ?? '')
+      applyFont(message.init.font)
       document.documentElement.style.colorScheme = message.init.theme === 'system' ? '' : message.init.theme ?? ''
       this.#applyLocale(message.init.bootstrap.locale ?? 'zh-CN')
       if (message.init.settingsSection) this.#applySettingsSection(message.init.settingsSection)

@@ -19,10 +19,10 @@ export function Backlinks({ target }: { target: string }) {
   if (!list.length) return null
   return (
     <details className="body-links" onClick={(e) => e.stopPropagation()}>
-      <summary>引用我的段落 · {list.length}</summary>
+      <summary>引用我的段落 {list.length}</summary>
       {list.map((s) => (
         <button key={s.link.id} onClick={() => jump(s)}>
-          {s.title} · {s.link.quote.slice(0, 55)}
+          {s.title} {s.link.quote.slice(0, 55)}
           {s.link.start < 0 ? '（原文已变动）' : ''}
         </button>
       ))}

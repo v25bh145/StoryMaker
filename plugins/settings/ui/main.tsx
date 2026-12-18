@@ -2,7 +2,8 @@ import { defaults, labels, combo, type Keys } from './commands'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { bridge, type AppLocale } from '@storymaker/plugin-sdk'
-import type { ThemeSource } from '@storymaker/manifest'
+import { defaultFonts, fontSizes, type FontSettings as Fonts, type SystemFont, type ThemeSource } from '@storymaker/manifest'
+import { FontPicker } from './FontPicker'
 import './styles.css'
 
 const sdk = bridge()
@@ -135,7 +136,7 @@ function Shortcuts() {
   }
   return (
     <main className="shortcuts">
-      <h1>快捷键 · 正文</h1>
+      <h1>正文快捷键</h1>
       <p>Mod 在 Mac 上为 ⌘，在 Windows 上为 Ctrl。点击按键框后按下新组合。</p>
       <input type="search" placeholder="搜索操作或快捷键" value={query} onChange={(e) => setQuery(e.target.value)} />
       <button onClick={() => setConfirmReset(true)}>全部恢复默认</button>
@@ -195,23 +196,27 @@ function Shortcuts() {
 }
 
 function FontSettings({ t }: { t: (zh: string, en: string) => string }) {
-  const [saved, setSaved] = useState<string>()
-  const [draft, setDraft] = useState('')
+  const [saved, setSaved] = useState<Fonts>()
+  const [draft, setDraft] = useState(defaultFonts)
+  const [fonts, setFonts] = useState<SystemFont[]>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const name = draft.trim()
   useEffect(() => {
-    void sdk.request<string>('main', 'settings.font.get').then((font) => {
+    const order = new Intl.Collator(sdk.getLocale(), { numeric: true, sensitivity: 'base' })
+    void sdk.request<SystemFont[]>('main', 'settings.font.list')
+      .then(list => setFonts(list.sort((a, b) => order.compare(a.family, b.family))))
+      .catch(() => setFonts([]))
+    void sdk.request<Fonts>('main', 'settings.font.get').then(font => {
       setSaved(font)
       setDraft(font)
-    }).catch((cause) => setError(cause.message))
+    }).catch(cause => setError(cause.message))
   }, [])
 
-  async function save(font: string) {
+  async function save(font: Fonts) {
     setBusy(true)
     setError('')
     try {
-      const value = await sdk.request<string>('main', 'settings.font.set', { font })
+      const value = await sdk.request<Fonts>('main', 'settings.font.set', { font })
       setSaved(value)
       setDraft(value)
     } catch (cause) {
@@ -220,26 +225,40 @@ function FontSettings({ t }: { t: (zh: string, en: string) => string }) {
       setBusy(false)
     }
   }
-  return <form onSubmit={(event) => { event.preventDefault(); void save(name) }}>
-    <fieldset className="font-settings" disabled={busy || saved === undefined}>
-      <legend>{t('自定义字体', 'Custom font')}</legend>
-      <label>
-        {t('界面与正文字体', 'Interface and writing font')}
-        <input maxLength={128} value={draft} onChange={(event) => setDraft(event.target.value)}
-          placeholder={t('输入本机已安装的字体名称', 'Enter an installed font family')} />
-      </label>
-      <div className="font-presets">
-        {['Songti SC', 'PingFang SC', 'Microsoft YaHei', 'Georgia'].map((font) =>
-          <button type="button" style={{ fontFamily: JSON.stringify(font) }} key={font}
-            aria-pressed={draft === font} onClick={() => setDraft(font)}>{font}</button>)}
-      </div>
-      <small>{t('使用本机字体。找不到字体或缺少字形时会自动回退。', 'Uses installed fonts. Missing fonts or glyphs fall back automatically.')}</small>
-      <p style={{ fontFamily: name ? JSON.stringify(name) + ', system-ui, sans-serif' : 'system-ui, sans-serif' }}>
-        {t('雾散了，第一班渡船驶出旧码头。', 'The fog lifted. The first ferry left the old pier.')} <span>Aa 0123</span>
-      </p>
-      <button type="submit" disabled={name === saved}>{t('应用字体', 'Apply font')}</button>
-      <button type="button" disabled={!saved && !draft} onClick={() => void save('')}>{t('恢复默认字体', 'Restore default font')}</button>
-      {error && <div role="alert">{error}</div>}
-    </fieldset>
+
+  return <form className="font-settings" onSubmit={event => { event.preventDefault(); void save(draft) }}>
+    {(['ui', 'editor'] as const).map(key => {
+      const { family, size } = draft[key]
+      const editor = key === 'editor'
+      const label = editor ? t('编辑器字体', 'Editor font') : t('全局默认字体', 'Default interface font')
+      const fallback = editor ? "Georgia, 'Songti SC', serif" : 'system-ui, sans-serif'
+      const { min, max } = fontSizes[key]
+      const update = (patch: Partial<Fonts[typeof key]>) => setDraft({ ...draft, [key]: { ...draft[key], ...patch } })
+      return <fieldset key={key} disabled={busy || !saved}>
+        <legend>{label}</legend>
+        <div className="font-fields">
+          <FontPicker fonts={fonts} label={label} family={family} t={t} onChange={value => update({ family: value })} />
+          <label>{t('字号', 'Size')} (px)
+            <input aria-label={editor ? t('编辑器字号', 'Editor size') : t('全局默认字号', 'Interface size')}
+              type="number" min={min} max={max} step={1} placeholder={t('默认', 'Auto')}
+              value={size ?? ''} onChange={event => update({ size: event.target.value ? Number(event.target.value) : null })} />
+          </label>
+        </div>
+        <p style={{ fontFamily: family.trim() ? JSON.stringify(family.trim()) + ', ' + fallback : fallback,
+          fontSize: size && size >= min && size <= max ? size : editor ? 18 : 13 }}>
+          {editor ? t('正文预览', 'Manuscript preview') : t('界面预览', 'Interface preview')} <span>Aa 0123</span>
+        </p>
+        <small>{editor ? t('用于正文、文本和 Markdown 编辑器。', 'For Writing, text and Markdown editors.')
+          : t('用于菜单、标签和面板。', 'For menus, tabs and panels.')} {min}–{max} px</small>
+      </fieldset>
+    })}
+    {fonts && <small role="status">{fonts.length
+      ? t(`可搜索本机的 ${fonts.length} 个字体家族。字号留空使用默认值。`,
+        `Search ${fonts.length} installed font families. Leave the size blank for its default.`)
+      : t('无法读取本机字体列表。可手动输入字体名称，留空使用默认值。',
+        'Cannot load installed fonts. Enter a font family manually or leave blank for the default.')}</small>}
+    <button type="submit" disabled={busy || !saved || JSON.stringify(draft) === JSON.stringify(saved)}>{t('应用字体', 'Apply fonts')}</button>
+    <button type="button" disabled={busy || !saved} onClick={() => void save(defaultFonts)}>{t('恢复默认字体', 'Restore default fonts')}</button>
+    {error && <div role="alert">{error}</div>}
   </form>
 }

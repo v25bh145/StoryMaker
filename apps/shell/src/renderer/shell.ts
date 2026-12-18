@@ -30,7 +30,11 @@ import {
   USER_INTERACTION_TIMEOUT_MS,
   MIN_WINDOW_SIZE,
   busError,
+  defaultFonts,
+  groupFontFaces,
   type Address,
+  type FontSettings,
+  type LocalFontFace,
   type AppLocale,
   type SettingsSection,
   type BootstrapPayload,
@@ -287,6 +291,7 @@ const messageOf = (error: unknown): string => {
 
 declare global {
   interface Window {
+    queryLocalFonts?(): Promise<LocalFontFace[]>
     /** 只在测试模式（?test=1）下定义：e2e 驱动通过它发信封、读快照。 */
     __sm?: ShellRuntime
   }
@@ -300,7 +305,7 @@ export class ShellRuntime {
   #typeMap = new Map<string, RegistryWindowType>()
   #commandMap = new Map<string, RegistryCommand>()
   #skillHistory: string[] = []
-  #font = ''
+  #font = defaultFonts
   #theme: ThemeSource = 'system'
   #z = 0
   #seq = 0
@@ -490,9 +495,17 @@ export class ShellRuntime {
       return locale
     })
     hub.handle('main', 'settings.font.get', () => this.#font)
+    hub.handle('main', 'settings.font.list', async (_payload, ctx) => {
+      if (!ctx.from.startsWith('win:') || this.getTab(ctx.from.slice(4))?.typeId !== 'settings') {
+        throw busError('E_INVALID', 'Only Settings can list system fonts')
+      }
+      // The top-level Electron document owns local font access. Keep font
+      // objects (including their blob readers) out of the plugin bridge.
+      return window.queryLocalFonts ? groupFontFaces(await window.queryLocalFonts()) : []
+    })
     hub.handle('main', 'settings.font.set', async (payload, ctx) => {
       if (this.getTab(ctx.from.slice(4))?.typeId !== 'settings') throw busError('E_INVALID', 'Only Settings can change the font')
-      this.#font = await window.host.setFont((payload as { font: string }).font)
+      this.#font = await window.host.setFont((payload as { font: FontSettings }).font)
       applyFont(this.#font)
       for (const id of this.#frames.keys()) this.postToWindow(id, { type: 'sm:font', font: this.#font })
       return this.#font

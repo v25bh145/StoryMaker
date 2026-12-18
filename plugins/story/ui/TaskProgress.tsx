@@ -35,8 +35,8 @@ export function TaskProgress({ id, job, cancelling = false, summary, label }: {
   return <div className="story-task-progress">
     <div role="status">
       <strong>{summary || stateLabel}</strong>
-      {activity && <span> · {activity}</span>}
-      {!summary && steps.value !== undefined && <span> · {Math.round(100 * steps.value / steps.max)}%</span>}
+      {activity && <span> {activity}</span>}
+      {!summary && steps.value !== undefined && <span> {Math.round(100 * steps.value / steps.max)}%</span>}
     </div>
     {(steps.value !== undefined || state === 'running') && <progress {...steps} aria-label={progressLabel} />}
     <TaskManagerButton id={id} />

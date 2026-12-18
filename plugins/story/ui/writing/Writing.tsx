@@ -386,7 +386,7 @@ export function Writing({
         <button
           className="writing-close"
           type="button"
-          title="关闭 · Esc"
+          title="关闭 Esc"
           aria-label="关闭"
           onClick={() => setMenu(undefined)}
         >
@@ -411,7 +411,7 @@ export function Writing({
         插入位置
         <select name="after" defaultValue="">
           <option value="">放在末尾</option>
-          {chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>在「{chapter.no} · {chapter.title}」之后</option>)}
+          {chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>在「{chapter.no} {chapter.title}」之后</option>)}
         </select>
       </label>}
       <div>
@@ -514,7 +514,7 @@ export function Writing({
                   ))
                 : chapters.map((c) => (
                     <button key={c.id} onClick={() => jump({ id: c.id })}>
-                      {c.no} · {c.title}
+                      {c.no} {c.title}
                     </button>
                   ))}
               <hr />

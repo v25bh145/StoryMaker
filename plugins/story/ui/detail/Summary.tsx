@@ -108,7 +108,7 @@ export function BeatSummary({ dbPath, id, summary, fields, beforeFields, labels,
     {job?.state === 'succeeded' && !changes.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
     {job?.state === 'succeeded' && job.result?.reply && <StoryReply text={job.result.reply} label={t('助手回答', 'Assistant reply')} />}
     {changes.length > 0 && <>
-      <header className="summary-actions"><strong>待确认变更 · {changes.length} 项</strong>
+      <header className="summary-actions"><strong>待确认变更 {changes.length} 项</strong>
         <button className="primary" disabled={busy || disabled || stale} onClick={() => void apply()}>{t('应用变更…', 'Apply Changes…')}</button></header>
       {stale && <p role="status">{t('分析输入已修改，请重新分析。', 'The inputs changed. Run the analysis again.')}</p>}
       <ChangePreview changes={changes} edits={edits} onEdits={setEdits} labels={labels} tables={tables}

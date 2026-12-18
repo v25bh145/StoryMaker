@@ -174,7 +174,8 @@ body {
   outline: none;
   user-select: text;
   color: var(--ink);
-  font-size: 14.5px;
+  font-family: var(--sm-editor-font, -apple-system), 'PingFang SC', system-ui, sans-serif;
+  font-size: var(--sm-editor-size, 14.5px);
   line-height: 1.75;
   max-width: 760px;
   margin: 0 auto;
@@ -193,15 +194,15 @@ body {
 }
 
 .md-prose h1 {
-  font-size: 26px;
+  font-size: 1.8em;
 }
 
 .md-prose h2 {
-  font-size: 21px;
+  font-size: 1.45em;
 }
 
 .md-prose h3 {
-  font-size: 17px;
+  font-size: 1.17em;
 }
 
 .md-prose p {

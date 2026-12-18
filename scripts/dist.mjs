@@ -33,7 +33,7 @@ function main() {
     log(`RELEASE.json 不可用：${checked.errors.join('；')}`)
     process.exit(1)
   }
-  log(`运行时：python ${release.python.version} · ffmpeg ${release.components.ffmpeg} · ${release.files.length} 个文件记账`)
+  log(`运行时：python ${release.python.version}  ffmpeg ${release.components.ffmpeg}  ${release.files.length} 个文件记账`)
 
   if (!fs.existsSync(path.join(ROOT, RUNTIME_LAYOUT.dir, RUNTIME_LAYOUT.ffmpeg))) {
     log('警告：没有 bin/ffmpeg，视频作业会在 preflight 阶段被拒。')

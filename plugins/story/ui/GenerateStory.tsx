@@ -164,7 +164,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
       {stale && <p role="status">{t('提示或上下文已修改，请重新生成预览。', 'The prompt or context has changed. Generate a new preview.')}</p>}
       {Boolean(job?.result?.issues?.length) && <div className="continuity-item" role="status">
         <strong>{t('这些变更会引入连续性问题', 'These changes would introduce continuity issues')}</strong>
-        {job?.result?.issues?.map((row) => <p key={`${row.issue}:${row.target_id}`}>{reviewIssueLabel(row.issue)} · {row.detail}</p>)}
+        {job?.result?.issues?.map((row) => <p key={`${row.issue}:${row.target_id}`}>{reviewIssueLabel(row.issue)} {row.detail}</p>)}
       </div>}
       <ChangePreview key={jobId} changes={changes} edits={edits} onEdits={setEdits} labels={FIELD_LABELS}
         tables={schema?.tables ?? []} nodes={nodes ?? []} nodeTypes={schema?.nodeTypes ?? {}} disabled={busy || !schema} showAll

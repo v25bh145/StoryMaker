@@ -311,7 +311,7 @@ export function GraphWindow({ dbPath, focus, generation, initialPage, initialDes
     <AnnotationProvider dbPath={dbPath}><References.Provider value={{sources,openBody: target=>void locate({...target,writing:true}),jump: ({ episode, link }) => jumpToLink({ episode, linkId: link.id })}}><div className="story-window">
       <header className="story-file">
         <button aria-expanded={sidebar} aria-label={sidebarLabel}
-          title={sidebarLabel + (keys.sidebar ? ' · ' + shortcutText(keys.sidebar) : '')} onMouseDown={e=>e.preventDefault()} onClick={() => setSidebar(!sidebar)}>
+          title={sidebarLabel + (keys.sidebar ? ' ' + shortcutText(keys.sidebar) : '')} onMouseDown={e=>e.preventDefault()} onClick={() => setSidebar(!sidebar)}>
           <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor"><rect x="1" y="1" width="16" height="14" rx="2"/><path d="M6 1v14"/><path d={sidebar ? 'M13 5l-3 3 3 3' : 'M10 5l3 3-3 3'} strokeLinecap="round" strokeLinejoin="round"/>{sidebar && <path d="M2 3h3v10H2z" fill="currentColor" stroke="none"/>}</svg>
         </button><strong title={dbPath}>{filename}</strong><span title={dbPath}>{dbPath}</span><button disabled={loading} onClick={() => void load()}>{loading ? t('正在读取…', 'Loading…') : t('刷新', 'Refresh')}</button></header>
       <div className="story-workspace">
@@ -416,7 +416,7 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
         <div className="overview-card">
           <h3>审阅</h3>
           <p className="big">{stats.review.total ?? 0} 个问题</p>
-          <p className="muted">{Object.entries(stats.review.byIssue ?? {}).map(([key, value]) => `${reviewIssueLabel(key)} ${value}`).join(' · ') || '没有待处理问题'}</p>
+          <p className="muted">{Object.entries(stats.review.byIssue ?? {}).map(([key, value]) => `${reviewIssueLabel(key)} ${value}`).join(' ') || '没有待处理问题'}</p>
           <button onClick={() => onJump('review')}>打开审阅</button>
         </div>
         <div className="overview-card">
@@ -426,7 +426,7 @@ function Overview({ stats, onJump }: { stats: Stats | null; onJump: (page: Page)
       </section>
       <section className="overview-card wide">
         <h3>规模</h3>
-        <p className="muted">总字数 {stats.words?.manuscript ?? 0} · 总时长 {Math.round((stats.durationSec ?? 0) / 60)} 分钟 · 边 {stats.counts.edges ?? 0}</p>
+        <p className="muted">总字数 {stats.words?.manuscript ?? 0} 总时长 {Math.round((stats.durationSec ?? 0) / 60)} 分钟 边 {stats.counts.edges ?? 0}</p>
       </section>
     </div>
   )
@@ -568,10 +568,10 @@ function ArrangePage({ rows, onOpen, onLocate, onCreate, onDelete }: {
     const label = type === 'manuscript' ? text(row.title) : type === 'episode' ? `第 ${text(row.no)} 章 ${text(row.title)}`
       : type === 'scene' ? text(row.slugline) || `第 ${text(row.ordinal)} 场` : `镜头 ${text(row.ordinal)}`
     const summary = type === 'shot'
-      ? [row.shot_size, row.camera_mov, row.camera_angle, `${text(row.time_ms)} ms`].filter(Boolean).join(' · ')
+      ? [row.shot_size, row.camera_mov, row.camera_angle, `${text(row.time_ms)} ms`].filter(Boolean).join(' ')
       : type === 'scene' ? `${nested.length} 镜`
-      : type === 'episode' ? `${nested.length} 场 · ${episodeShotCount(id)} 镜`
-      : `${nested.length} 章 · ${nested.reduce((count, chapter) => count + episodeShotCount(Number(chapter.id)), 0)} 镜`
+      : type === 'episode' ? `${nested.length} 场 ${episodeShotCount(id)} 镜`
+      : `${nested.length} 章 ${nested.reduce((count, chapter) => count + episodeShotCount(Number(chapter.id)), 0)} 镜`
     return <Fragment key={key}>
       <tr className={`tree-row ${type}`} onClick={() => onOpen(target)} onContextMenu={(event) => setMenu(menuAt(event, target))}>
         <td><div className="tree-cell" style={{ paddingLeft: depth * 18 }}>

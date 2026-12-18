@@ -355,10 +355,18 @@ export function Page(props: Props) {
     return () => window.removeEventListener('keydown', listener, true)
   })
   if (!editor) return null
+  const hints: Record<string, string> = {
+    compare: '逐段对照本机草稿与库中正文，可单独恢复一处改动。',
+    review: '检查草稿和批注，选择直接写入或先分析节点变化。',
+    assistant: '针对选区或光标所在位置提出修改要求。',
+    link: '把选中文字关联到节点、批注或段落。',
+    note: '在页边为选中的文字写批注。',
+  }
   const button = (cmd: string, label: string, content: ReactNode = label) => (
     <button
       key={cmd}
-      title={label + (keys[cmd] ? ' · ' + shortcutText(keys[cmd]) : '')}
+      title={label + (keys[cmd] ? ' ' + shortcutText(keys[cmd]) : '') + (hints[cmd] ? '\n' + hints[cmd] : '')}
+      aria-description={hints[cmd]}
       aria-label={label}
       onMouseDown={(e) => e.preventDefault()}
       disabled={frozen && !['compare', 'lock', 'assistant', 'copy'].includes(cmd)}
@@ -375,12 +383,12 @@ export function Page(props: Props) {
       ? [
           ...nodes.map((n) => ({
             target: n.id,
-            label: nodeLabel(n.type) + ' · ' + n.label,
+            label: nodeLabel(n.type) + ' ' + n.label,
             go: () => props.open({ type: n.type, id: Number(n.id.split(':')[1]) }),
           })),
           ...(annotations?.notes ?? []).map((n) => ({
             target: 'annotation:' + n.id,
-            label: '批注 · ' + n.body,
+            label: '批注 ' + n.body,
             go: () => annotations?.edit(n),
           })),
           ...lib.episodes.flatMap((ep) => {
@@ -390,12 +398,12 @@ export function Page(props: Props) {
             return [
               ...chapter.notes.map((n) => ({
                 target: 'note:' + n.id,
-                label: '批注 · ' + title + ' · ' + n.body,
+                label: '批注 ' + title + ' ' + n.body,
                 go: () => props.jump({ id: ep.id, anchor: n }),
               })),
               ...chapter.blocks.map((b, i) => ({
                 target: paragraphKey(ep.id, b),
-                label: title + ' · 段 ' + (i + 1) + ' ' + b.md.slice(0, 90),
+                label: title + ' 段 ' + (i + 1) + ' ' + b.md.slice(0, 90),
                 go: () => props.jump({ id: ep.id, block: b.id }),
               })),
             ]
@@ -525,7 +533,7 @@ export function Page(props: Props) {
                     ) : (
                       item
                         ? <button className="writing-card-target" onClick={item.go}>{item.label} ↗</button>
-                        : <p className="writing-card-description muted">目标已删除 · {a.label}</p>
+                        : <p className="writing-card-description muted">目标已删除 {a.label}</p>
                     )}
                     {!frozen && (
                       <footer>
@@ -593,7 +601,7 @@ export function Page(props: Props) {
       )}
       {(tool === 'note' || tool === 'link') && anchor && (
         <div className="writing-panel" role="dialog">
-          <button className="writing-close" aria-label="关闭" title="关闭 · Esc" onClick={close}>
+          <button className="writing-close" aria-label="关闭" title="关闭 Esc" onClick={close}>
             ×
           </button>
           <h3>{tool === 'note' ? '正文批注' : '关联到'}</h3>

@@ -688,7 +688,7 @@ export function App(): ReactElement {
     <div className="folder-app">
       <header className="toolbar">
         <button type="button" className="tool-button primary" onClick={() => void addRoots()}
-          title={t('添加文件夹', 'Add Folder') + ' · ' + modifier + '+O'}>
+          title={t('添加文件夹', 'Add Folder') + ' ' + modifier + '+O'}>
           {t('＋ 添加', '+ Add')}
         </button>
         <button type="button" className="tool-button" onClick={() => reloadLoaded()} title={t('刷新', 'Refresh')}>
@@ -701,7 +701,7 @@ export function App(): ReactElement {
             setShowHidden((value) => !value)
             window.setTimeout(() => reloadLoaded(), 0)
           }}
-          title={(showHidden ? t('隐藏隐藏文件', 'Hide Hidden Files') : t('显示隐藏文件', 'Show Hidden Files')) + ' · ' + modifier + '+Shift+H'}
+          title={(showHidden ? t('隐藏隐藏文件', 'Hide Hidden Files') : t('显示隐藏文件', 'Show Hidden Files')) + ' ' + modifier + '+Shift+H'}
         >
           👁
         </button>

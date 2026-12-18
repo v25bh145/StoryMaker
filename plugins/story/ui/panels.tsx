@@ -189,7 +189,7 @@ export function Plotlines({
           >
             <span className="row-main">{row.name}</span>
             <span className="row-side">
-              {row.kind} · {row.beats} 拍
+              {row.kind} {row.beats} 拍
             </span>
           </button>
         ))}
@@ -263,7 +263,7 @@ export function Manuscripts({
           >
             <span className="row-main">{row.title}</span>
             <span className="row-side">
-              {row.episodes} 集 · {row.word_count ?? 0} 字
+              {row.episodes} 集 {row.word_count ?? 0} 字
             </span>
           </button>
         ))}
@@ -441,7 +441,7 @@ export function Review({
                   onClick={() => onLocate ? onLocate(row) : onSelect({ kind: 'review', id: row.ref_id, label: row.issue })}
                 >
                   <span className="review-severity" data-severity={row.severity}>{SEVERITY_LABELS[row.severity] ?? '提示'}</span>
-                  <span className="row-main"><b>{reviewIssueLabel(row.issue)} <small>{nodeLabel(row.source)} #{row.target_id}</small></b><span>{row.detail.replace('kind=character 但', '标为人物，但')}</span></span>
+                  <span className="row-main"><b>{reviewIssueLabel(row.issue)} <small>{nodeLabel(row.source)} #{row.target_id}</small></b><span>{row.issue === 'overlapping_shot' ? row.detail.replace(/ \u00b7 镜头 (\d+)$/, ' 镜头 $1') : row.detail.replace('kind=character 但', '标为人物，但')}</span></span>
                 </button>
                 <div className="row-actions">
                   {editable(row) && <button type="button" className="link" onClick={() => void openEditor(row)}>{editing === key ? '收起' : '修改'}</button>}
@@ -545,7 +545,7 @@ function EntityDetailView({ projectPath, id }: { projectPath: string; id: number
     <div className="detail">
       <h2>{entity.name}</h2>
       <div className="muted">
-        {KIND_LABEL[entity.kind] ?? entity.kind} · 重要度 {compact(entity.importance)}
+        {KIND_LABEL[entity.kind] ?? entity.kind} 重要度 {compact(entity.importance)}
       </div>
       {entity.description ? <p>{entity.description}</p> : null}
       {detail.aliases.length ? (
@@ -577,7 +577,7 @@ function EntityDetailView({ projectPath, id }: { projectPath: string; id: number
             {detail.beats.map((beat) => (
               <li key={beat.id}>
                 #{beat.ordinal} {beat.title}
-                {beat.role ? ` · ${beat.role}` : ''}
+                {beat.role ? ` ${beat.role}` : ''}
               </li>
             ))}
           </ul>
@@ -607,17 +607,17 @@ function ManuscriptDetailView({ projectPath, id }: { projectPath: string; id: nu
     <div className="detail">
       <h2>{detail.manuscript.title}</h2>
       <div className="muted">
-        {detail.manuscript.form ?? '—'} · {detail.manuscript.word_count ?? 0} 字 · {detail.episodes.length} 集
+        {detail.manuscript.form ?? '—'} {detail.manuscript.word_count ?? 0} 字 {detail.episodes.length} 集
       </div>
       {detail.manuscript.logline ? <p>{detail.manuscript.logline}</p> : null}
       {detail.episodes.map((episode) => (
-        <Section key={episode.id} title={`第 ${episode.no} 集 · ${episode.title}`}>
+        <Section key={episode.id} title={`第 ${episode.no} 集 ${episode.title}`}>
           {episode.logline ? <p className="muted">{episode.logline}</p> : null}
           <ul className="plain">
             {episode.scenes.map((scene: SceneRow) => (
               <li key={scene.id}>
                 {scene.slugline}
-                {scene.beatIds.length ? <span className="muted"> · {scene.beatIds.length} 拍</span> : null}
+                {scene.beatIds.length ? <span className="muted"> {scene.beatIds.length} 拍</span> : null}
               </li>
             ))}
           </ul>

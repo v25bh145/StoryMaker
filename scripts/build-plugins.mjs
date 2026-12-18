@@ -54,6 +54,7 @@ for (const id of ids) {
     },
     resolve: {
       alias: {
+        '@storymaker/manifest': path.join(root, 'packages/manifest/src/index.ts'),
         '@storymaker/plugin-sdk': path.join(root, 'packages/plugin-sdk/src/index.ts'),
       },
     },

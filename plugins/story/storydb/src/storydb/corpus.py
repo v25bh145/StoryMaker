@@ -139,7 +139,7 @@ def _opf_spine(z: zipfile.ZipFile, opf: str) -> tuple[list[str], dict[str, str]]
                 label = cur or ""
                 parent = stack[-2] if len(stack) >= 2 else ""
                 if label.isdigit() and parent:
-                    label = f"{parent} · {label}"
+                    label = f"{parent} {label}"
                 labels[(base + src).lstrip("./")] = label
                 cur = None
     docs = [(base + hrefs[i]).lstrip("./") for i in order if i in hrefs]

@@ -295,20 +295,20 @@ export function useGraphActions(dbPath: string, data: GraphPayload | null, onCha
           {merge ? <>
             <p>保留「{merge.target}」的位置和 ID，移除「{merge.source}」。</p>
             {merge.changes.map((item, index) => <details className="merge-impact" key={`${item.table}:${index}`}>
-              <summary>{RELATION_LABELS[item.table] ?? nodeLabel(NODE_BY_TABLE[item.table] ?? '相关记录')} · {item.count} 项调整
-                {item.deduplicated > 0 && ` · ${item.deduplicated} 项移除或去重`}</summary>
-              {item.items && <ul>{item.items.map(({ label, action }, row) => <li key={row}>{label} · {ACTION_LABELS[action]}</li>)}</ul>}
+              <summary>{RELATION_LABELS[item.table] ?? nodeLabel(NODE_BY_TABLE[item.table] ?? '相关记录')} {item.count} 项调整
+                {item.deduplicated > 0 && ` ${item.deduplicated} 项移除或去重`}</summary>
+              {item.items && <ul>{item.items.map(({ label, action }, row) => <li key={row}>{label} {ACTION_LABELS[action]}</li>)}</ul>}
             </details>)}
             {Object.entries(merge.fields).filter(([name]) => !merge.conflicts.some(({ key }) => key === `record:${name}`)).map(([name, value]) =>
-              <p key={name}>{FIELD_LABELS[name] ?? '补充信息'} · {display(value, merge.columns.find((column) => column.name === name))}</p>)}
+              <p key={name}>{FIELD_LABELS[name] ?? '补充信息'} {display(value, merge.columns.find((column) => column.name === name))}</p>)}
             <div className="edge-edit-form">
               {merge.conflicts.map((conflict) => <div className="merge-choice" key={conflict.key}>
                 <label><span>{FIELD_LABELS[conflict.column] ?? '关联补充信息'}</span>
                   <select value={choices[conflict.key]?.mode ?? 'target'} onChange={(event) => setChoices({ ...choices, [conflict.key]: {
                     mode: event.target.value as 'target' | 'source' | 'custom', value: choices[conflict.key]?.value ?? String(conflict.target ?? ''),
                   } })}>
-                    <option value="target">保留目标 · {display(conflict.target, conflict.meta)}</option>
-                    <option value="source">使用来源 · {display(conflict.source, conflict.meta)}</option>
+                    <option value="target">保留目标 {display(conflict.target, conflict.meta)}</option>
+                    <option value="source">使用来源 {display(conflict.source, conflict.meta)}</option>
                     <option value="custom">重新填写</option>
                   </select>
                 </label>
@@ -357,8 +357,8 @@ export function useGraphActions(dbPath: string, data: GraphPayload | null, onCha
                 </select>
               </label>}
               {connectDialog.kind === 'link' && <div>
-                <p><strong>{connectDialog.link?.label}</strong> · {connectDialog.target.label}</p>
-                {connectDialog.link?.field && connectDialog.base != null && <p className="muted">原关联 · {
+                <p><strong>{connectDialog.link?.label}</strong> {connectDialog.target.label}</p>
+                {connectDialog.link?.field && connectDialog.base != null && <p className="muted">原关联 {
                   data?.nodes.find((node) => node.id === `${connectDialog.target.type}:${connectDialog.base}`)?.label ?? '已设置'
                 }</p>}
                 {!!connectDialog.link?.options?.length && <label><span>事件</span><select value={connectDialog.subtype} onChange={(event) => setConnectDialog({ ...connectDialog, subtype: event.target.value })}>

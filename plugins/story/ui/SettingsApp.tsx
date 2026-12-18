@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useStoryLocale } from './locale'
-import { call, codeOf, messageOf, sdk } from './api'
+import { call, codeOf, messageOf } from './api'
 
 type ModelKind = 'llm' | 'vlm'
 interface ModelLimits { contextTokens?: number; maxOutputTokens?: number }
@@ -28,9 +28,6 @@ export function SettingsApp() {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<[string, string]>()
   const [error, setError] = useState<{ code: string; message: string } | null>(null)
-  const [projects, setProjects] = useState<Array<{ path: string; name: string; addedAt?: number }>>([])
-  const [probes, setProbes] = useState<Record<string, { kind?: string; schemaVersion?: number; needsMigration?: boolean; title?: string }>>({})
-  const projectRequest = useRef(0)
 
   const loadSettings = useCallback(async () => {
     const payload = await call<{
@@ -46,78 +43,9 @@ export function SettingsApp() {
     setValues({ llm: form(llm), vlm: form(vlm), pythonPath, maxWorkers })
   }, [])
 
-  const loadProjects = useCallback(async () => {
-    const request = ++projectRequest.current
-    const { projects = [] } = await call<{ projects: Array<{ path: string; name: string; addedAt?: number }> }>('story.projects.list', undefined, 10_000)
-    if (request !== projectRequest.current) return
-    setProjects(projects)
-    if (projects.length === 0) {
-      setProbes({})
-      return
-    }
-    const { results = [] } = await call<{ results: Array<{ path: string; kind?: string; schemaVersion?: number; needsMigration?: boolean; title?: string }> }>(
-      'story.probePaths', { paths: projects.map((item) => item.path) }, 20_000,
-    )
-    if (request === projectRequest.current) setProbes(Object.fromEntries(results.map((item) => [item.path, item])))
-  }, [])
-
   useEffect(() => {
-    const showError = (cause: unknown) => setError({ code: codeOf(cause), message: messageOf(cause) })
-    const unsubscribe = sdk.onEvent('story.projects.changed', () => void loadProjects().catch(showError))
-    void Promise.all([loadSettings(), loadProjects()]).catch(showError)
-    return unsubscribe
-  }, [loadSettings, loadProjects])
-
-  const reveal = useCallback(async (path: string) => {
-    try { await sdk.request('main', 'fs.reveal', { path }) } catch (caught) { setError({ code: codeOf(caught), message: messageOf(caught) }) }
-  }, [])
-
-  const openRecent = useCallback(async (path: string) => {
-    try {
-      await call('story.projects.add', { path }, 20_000)
-      await call('story.openGraph', { path }, 20_000)
-    } catch (caught) {
-      setError({ code: codeOf(caught), message: messageOf(caught) })
-    }
-  }, [])
-
-  const removeRecent = useCallback(async (path: string) => {
-    try {
-      await call('story.projects.remove', { path }, 10_000)
-      await loadProjects()
-    } catch (caught) {
-      setError({ code: codeOf(caught), message: messageOf(caught) })
-    }
-  }, [loadProjects])
-
-  const migrate = useCallback(async (path: string) => {
-    const confirmed = await sdk.confirm({ title: t('迁移故事库', 'Update Story Library'), message: t('将在原目录创建并校验 .backup 备份后升级。继续？', 'Create and verify a .backup file beside the library before updating. Continue?'), buttons: [t('取消', 'Cancel'), t('迁移', 'Update')], cancelId: 0, defaultId: 0 })
-    if (confirmed !== 1) return
-    try {
-      setMessage(['正在迁移…', 'Updating…'])
-      await call('story.migrate', { path }, 60_000)
-      setMessage(['迁移完成。', 'Library updated.'])
-      await loadProjects()
-    } catch (caught) {
-      setError({ code: codeOf(caught), message: messageOf(caught) })
-    }
-  }, [loadProjects, t])
-
-  const openExisting = useCallback(async () => {
-    try {
-      const files = await sdk.request<string[]>('main', 'dialog.openFile', { title: t('打开故事库', 'Open Story Library'), filters: [{ name: 'storyDB', extensions: ['db'] }] }, { timeoutMs: 5 * 60_000 })
-      const path = (files ?? [])[0]
-      if (!path) return
-      const probe = await call<{ results: Array<{ path: string; kind?: string }> }>('story.probePaths', { paths: [path] }, 20_000)
-      if (probe.results?.[0]?.kind !== 'story') {
-        setMessage(['这个文件不是 storyDB 故事库。', 'This file is not a StoryDB library.'])
-        return
-      }
-      await openRecent(path)
-    } catch (caught) {
-      setError({ code: codeOf(caught), message: messageOf(caught) })
-    }
-  }, [openRecent, t])
+    void loadSettings().catch((cause) => setError({ code: codeOf(cause), message: messageOf(cause) }))
+  }, [loadSettings])
 
   const fetchModels = async (kind: ModelKind) => {
     const { baseUrl, key, clearKey, model } = values[kind]
@@ -179,10 +107,6 @@ export function SettingsApp() {
     <div className="app">
       <header className="bar story-settings-head">
         <h1 className="title">{t('故事设置', 'Story Settings')}</h1>
-        <div className="row">
-          <button type="button" onClick={() => void openExisting()}>{t('打开已有库…', 'Open Existing Library…')}</button>
-          <button type="button" onClick={() => void call('story.openNewProject').catch((cause) => setError({ code: codeOf(cause), message: messageOf(cause) }))}>{t('新建故事库…', 'New Story Library…')}</button>
-        </div>
       </header>
       <main className="body">
         <div className="card">
@@ -210,7 +134,7 @@ export function SettingsApp() {
             const hasKey = saved?.[kind].hasKey && saved[kind].provider === value.provider &&
               (value.provider !== 'custom' || value.baseUrl.trim().replace(/\/+$/, '') === saved[kind].baseUrl.replace(/\/+$/, ''))
             return <fieldset className="model-settings" key={kind} disabled={!saved || saving || list?.loading}>
-              <legend>{kind === 'llm' ? t('LLM · 文本', 'LLM · Text') : t('VLM · 视觉', 'VLM · Vision')}</legend>
+              <legend>{kind === 'llm' ? t('LLM 文本', 'LLM Text') : t('VLM 视觉', 'VLM Vision')}</legend>
               <label className="field"><span>{t('提供商', 'Provider')}</span><select aria-label={t('提供商', 'Provider')} value={value.provider} disabled={!saved || saving}
                 onChange={(event) => {
                   const id = event.target.value
@@ -298,32 +222,6 @@ export function SettingsApp() {
               {error.code}：{error.message}
             </div>
           ) : null}
-        </div>
-
-        <div className="card">
-          <p className="eyebrow">{t('故事库', 'Story libraries')}</p>
-          {projects.length === 0 ? <p className="muted">{t('还没有最近打开的故事库。', 'No recent story libraries.')}</p> : (
-            <div className="recent-list">
-              {projects.map((project) => {
-                const probe = probes[project.path]
-                return (
-                  <div className="recent-row" key={project.path}>
-                    <div>
-                      <strong>{probe?.title || project.name}</strong>
-                      <p className="muted">{project.path}</p>
-                      <span className="muted">{probe?.kind === 'story' ? t(`库版本 ${probe.schemaVersion ?? '?'}`, `Library version ${probe.schemaVersion ?? '?'}`) : t('无法读取', 'Unavailable')}{probe?.needsMigration ? t(' · 需要迁移', ' · Update required') : ''}</span>
-                    </div>
-                    <div className="row">
-                      <button type="button" onClick={() => void openRecent(project.path)}>{t('打开图谱', 'Open Graph')}</button>
-                      {probe?.needsMigration ? <button type="button" onClick={() => void migrate(project.path)}>{t('迁移', 'Update')}</button> : null}
-                      <button type="button" onClick={() => void reveal(project.path)}>{t('在文件夹显示', 'Show in Folder')}</button>
-                      <button type="button" onClick={() => void removeRecent(project.path)}>{t('移除', 'Remove')}</button>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
         </div>
 
         <p className="muted">{t('模型密钥保存在此设备上。保存后可以替换或清除密钥。',

@@ -24,7 +24,7 @@ from ..model_api import text_model, vision_model
 from . import observe, continuity, story_seed
 from .beat_summary import analyze as analyze_summary
 from .story_generate import analyze as analyze_story
-from ..db.database import create_db
+from ..db.database import StoryDB, create_db
 from ..errors import RenderError, StoryDBError
 from ..types import (
     AddEpisodeOptions,
@@ -235,6 +235,30 @@ def run_template(job: Mapping[str, Any]) -> dict[str, Any]:
     raise StoryDBError("未知模板动作", details={"action": action})
 
 
+def _add_practice_records(db: StoryDB, *, english: bool) -> None:
+    """Minimal linked records for the tutorial and its UI captures. No model calls."""
+    db.execute("INSERT INTO T1_2_entity(id,kind,name) VALUES (1,'character',?)",
+               ("Character 01" if english else "人物 01",))
+    db.execute("INSERT INTO T2_1_beat(id,timeline_id,ordinal,title) VALUES (1,1,1,?)",
+               ("Beat 01" if english else "拍 01",))
+    db.execute("INSERT INTO T2_2_beat_entity(beat_id,entity_id,role) VALUES (1,1,'actor')")
+    db.execute("INSERT INTO T2_4_foreshadow(id,subject,kind) VALUES (1,?,'mystery')",
+               ("Hint 01" if english else "伏笔 01",))
+    db.execute("INSERT INTO T2_8_foreshadow_beat(foreshadow_id,beat_id,status) VALUES (1,1,'planted')")
+    db.execute("INSERT INTO T3_5_manuscript(id,title,form) VALUES (1,?,'script')",
+               ("Practice" if english else "练习稿",))
+    db.execute("INSERT INTO T3_1_episode(id,no,manuscript_id,title) VALUES (1,1,1,?)",
+               ("Editing" if english else "正文练习",))
+    db.execute("INSERT INTO T3_2_scene(id,episode_id,ordinal,slugline) VALUES (1,1,1,?)",
+               ("Scene 01" if english else "场景 01",))
+    db.execute("INSERT INTO T3_3_scene_beat(scene_id,beat_id) VALUES (1,1)")
+    lines = (("Select this passage to add a note.", "Edit this paragraph and compare your changes.")
+             if english else ("选中这段文字，试着添加一条批注。", "改写这一段，再对比修改前后的正文。"))
+    for index, text in enumerate(lines):
+        db.execute("INSERT INTO T3_4_shot(scene_id,ordinal,start_ms,end_ms,time_ms,body_md) "
+                   "VALUES (1,?,?,?,?,?)", (index + 1, index * 5000, (index + 1) * 5000, 5000, text))
+
+
 def run_init_story(job: Mapping[str, Any]) -> dict[str, Any]:
     args = job["args"]
     path = Path(args["db_path"]).expanduser().resolve()
@@ -249,6 +273,8 @@ def run_init_story(job: Mapping[str, Any]) -> dict[str, Any]:
             with create_db(target) as db, db.transaction():
                 db.execute("INSERT INTO T0_1_meta(id,title,kind) VALUES (1,?,?)", (title, kind))
                 db.execute("INSERT INTO T1_1_timeline(name,kind) VALUES ('主线','main')")
+                if args.get("tutorial_locale") in ("zh-CN", "en"):
+                    _add_practice_records(db, english=args["tutorial_locale"] == "en")
             observe.begin_commit(str(path))
             os.link(target, path)
     except FileExistsError as exc:

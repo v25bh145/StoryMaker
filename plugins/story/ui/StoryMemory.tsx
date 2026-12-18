@@ -111,7 +111,7 @@ export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange
       ?? (pending ? '' : pinned ? '当前视角未纳入' : '未自动选入')
     return <div className="memory-row" key={key}>
       <details className="memory-entry">
-        <summary><strong>{label}</strong><small>{nodeLabel(node.type)}{note && ` · ${note}`}{value.edits?.[key] && ' · 已修改'}</small></summary>
+        <summary><strong>{label}</strong><small>{nodeLabel(node.type)}{note && ` ${note}`}{value.edits?.[key] && ' 已修改'}</small></summary>
         {entry && !removed && <MemoryDetails entry={entry} />}
         <button type="button" onClick={() => {
           setActionError('')
@@ -161,13 +161,13 @@ export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange
       </div>
       {data && data.scope.view !== 'objective' && <p className="muted">受限视角仅使用可见事实、近期实体和位置编号。全书简介、摘要、批注与技能不会发送。请检查自行输入的内容。</p>}
       {sent && <label><input type="checkbox" checked={viewingSent} onChange={(event) => setShowSent(event.target.checked)} />查看上次任务实际使用的记忆</label>}
-      {data && (viewingSent || !pending) && <p className="muted">截至第 {data.scope.ordinal} 拍 · {VIEW_NAMES[data.scope.view as keyof typeof VIEW_NAMES]} · {data.entries.length} 条上下文</p>}
+      {data && (viewingSent || !pending) && <p className="muted">截至第 {data.scope.ordinal} 拍 {VIEW_NAMES[data.scope.view as keyof typeof VIEW_NAMES]} {data.entries.length} 条上下文</p>}
       {!viewingSent && pending && <p className="muted">正在读取故事记忆…</p>}
       {!viewingSent && !pending && preview?.error && <p role="alert" className="error-text">{preview.error}</p>}
       {actionError && <p role="alert" className="error-text">{actionError}</p>}
       {viewingSent ? <section className="memory-section" aria-label="上次实际使用的记忆">
         {data?.entries.map((entry) => <details className="memory-entry" key={entry.key}>
-          <summary><strong>{entry.label}</strong><small>{nodeLabel(entry.type)} · {entry.reason}</small></summary>
+          <summary><strong>{entry.label}</strong><small>{nodeLabel(entry.type)} {entry.reason}</small></summary>
           <MemoryDetails entry={entry} />
         </details>)}
         {!data?.entries.length && <p className="muted">上次任务未使用故事记忆。</p>}

@@ -272,6 +272,9 @@ export class CanvasGraphRenderer {
       else if (k >= 0.55) regular.push(node)
     }
 
+    const style = document.documentElement.style
+    const family = style.getPropertyValue('--sm-font') || '-apple-system'
+    const labelSize = (parseFloat(style.getPropertyValue('--sm-ui-size')) || 13) - 2
     const occupied = new Set<string>()
     ctx.textAlign = 'center'
     ctx.textBaseline = 'top'
@@ -287,11 +290,11 @@ export class CanvasGraphRenderer {
       const emphasized = node.id === this.hovered || selected?.has(node.id) || focus?.has(node.id)
       const maxLength = emphasized ? 26 : 14
       const label = node.label.length > maxLength ? `${node.label.slice(0, maxLength - 1)}…` : node.label
-      ctx.font = `${emphasized ? 650 : 500} 11px -apple-system, "PingFang SC", sans-serif`
+      ctx.font = `${emphasized ? 650 : 500} ${labelSize}px ${family}, "PingFang SC", sans-serif`
       const half = ctx.measureText(label).width / 2 + 3
       const cells: string[] = []
       for (let col = Math.floor((px - half) / 14); col <= Math.floor((px + half) / 14); col += 1) {
-        for (let row = Math.floor(py / 14); row <= Math.floor((py + 13) / 14); row += 1) cells.push(`${col}:${row}`)
+        for (let row = Math.floor(py / 14); row <= Math.floor((py + labelSize + 2) / 14); row += 1) cells.push(`${col}:${row}`)
       }
       if (!emphasized && cells.some((cell) => occupied.has(cell))) continue
       for (const cell of cells) occupied.add(cell)

@@ -1,5 +1,5 @@
 import type {
-  AppLocale,
+  AppLocale, FontSettings,
   BootstrapPayload,
   DialogConfirmOptions,
   Envelope,
@@ -100,8 +100,8 @@ export interface QuitResponse {
 export interface HostApi {
   bootstrap(): Promise<BootstrapResult>
   setLocale(locale: AppLocale): Promise<AppLocale>
-  getFont(): Promise<string>
-  setFont(font: string): Promise<string>
+  getFont(): Promise<FontSettings>
+  setFont(font: FontSettings): Promise<FontSettings>
   getTheme(): Promise<ThemeSource>
   setTheme(theme: ThemeSource): Promise<ThemeSource>
   saveWorkspace(snapshot: WorkspaceSnapshot): Promise<{ ok: boolean; error?: string }>

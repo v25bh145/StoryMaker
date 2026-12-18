@@ -350,7 +350,7 @@ export function StoryApp() {
         <span className={`badge badge-${status?.status.state ?? 'idle'}`}>{status?.status.state ?? '未启动'}</span>
         {status?.status.state === 'running' ? (
           <span className="muted ready">
-            已就绪 · 端口 {status.status.port} · schema {status.status.schema} · Python {status.python.version ?? '?'}
+            已就绪 端口 {status.status.port} schema {status.status.schema} Python {status.python.version ?? '?'}
           </span>
         ) : null}
         <span className="spacer" />
@@ -468,8 +468,8 @@ export function StoryApp() {
             {projects.length === 0 ? <div className="muted pad">还没有项目。点「打开…」选一本构建好的 .db。</div> : null}
           </div>
           <div className="rail-foot muted small">
-            密钥：LLM {status?.settingsText.llm ?? '—'} · VLM {status?.settingsText.vlm ?? '—'} · 并发{' '}
-            {status?.settingsText.maxWorkers ?? 2} · ffmpeg {status?.video ? (status.video.ffmpeg ? '✓' : '✗') : '…'} ·
+            密钥：LLM {status?.settingsText.llm ?? '—'} VLM {status?.settingsText.vlm ?? '—'} 并发{' '}
+            {status?.settingsText.maxWorkers ?? 2} ffmpeg {status?.video ? (status.video.ffmpeg ? '✓' : '✗') : '…'}{' '}
             ffprobe {status?.video ? (status.video.ffprobe ? '✓' : '✗（OpenCV 兜底）') : '…'}
           </div>
         </aside>
@@ -536,7 +536,7 @@ export function StoryApp() {
 
       <footer className="jobsbar muted">
         <JobBar jobs={jobs} cancelling={cancelling} onCancel={(id) => void cancelJob(id)} onOpenTasks={() => setTab('tasks')} />
-        {status?.status.state === 'running' ? ` · 服务 v${status.status.version}` : ''}
+        {status?.status.state === 'running' ? ` 服务 v${status.status.version}` : ''}
       </footer>
     </div>
   )

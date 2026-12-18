@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="README.md">简体中文</a> · <strong>English</strong>
+  <a href="README.md">简体中文</a> &nbsp; <strong>English</strong>
 </p>
 
 <p align="center">
@@ -20,9 +20,9 @@ It's for people who build a story piece by piece. If you want a model to produce
 
 ## How it works
 
-StoryMaker opens the user guide on first launch. Follow four lessons to create a library, practice writing, explore the graph, and try Writing Assistant. Open **Help → User Guide** anytime to pick up where you left off or search for a topic like “API key”, “import”, or “export”.
+On first launch, watch a 36-second walkthrough using screenshots from the app, browse beginner and advanced lessons or tips, or go straight to Docs. The writing, graph and assistant lessons let you save a separate practice library to use in the actual editor. **Help → User Guide** returns to your last document. Choose **Walkthrough** to resume your last step.
 
-New pages open as tabs in the same group. Drag a tab out to create a separate group. In **Settings → Appearance**, enter an installed font name to preview and change the interface and writing font.
+New pages open as tabs in the same group. Drag a tab out to create a separate group. In **Settings → Appearance**, search installed fonts and set the family and size independently for the interface and editors. Use the arrow keys to browse, Enter to select and Esc to cancel. Editor preferences apply to Writing, text files and Markdown. Leave fields blank for defaults.
 
 A story is a local SQLite library. Inside are records that point at each other: characters, beats, relationships, facts, who knows what, setups, timelines, scenes, shots.
 
@@ -203,6 +203,8 @@ It splits the video into shots, extracts frames, reads subtitles and on-screen t
 Yes. Send the `.db` file; the other person needs the same or a newer version of StoryMaker. Older libraries prompt before migration.
 
 ## Contributing
+
+After changing a screen used in the guide, run `pnpm tutorial:refresh` with StoryDB Python installed. This builds the desktop app, runs both language workflows with a separate practice library, captures the screens and rebuilds the plugins. Review the steps, captions and screenshots together.
 
 StoryMaker is open source under AGPL-3.0. If you hit a bug or want a feature, open an issue.
 

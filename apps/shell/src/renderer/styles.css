@@ -1,4 +1,5 @@
 :root {
+  font-size: var(--sm-ui-size, 13px);
   color-scheme: light dark;
   --accent: light-dark(#5b8cff, #6f96f1);
   --accent-soft: rgba(91, 140, 255, 0.35);

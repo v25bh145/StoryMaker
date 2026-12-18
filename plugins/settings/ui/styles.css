@@ -43,6 +43,34 @@ html[data-settings-panel] { overflow: hidden; }
 .font-settings button { margin: 0 8px 4px 0; cursor: pointer; }
 .font-settings button:disabled { opacity: .55; cursor: default; }
 .font-settings button[type=submit] { background: #2859aa; color: white; border-color: transparent; }
-.font-presets { margin-top: 8px; }
-.font-presets button { font-size: 13px; padding: 4px 8px; background: transparent; }
-.font-presets button[aria-pressed=true] { border-color: light-dark(#2859aa,#87b2ef); }
+.font-settings fieldset { min-width: 0; margin: 12px 0; }
+.font-fields { display: grid; grid-template-columns: minmax(0, 1fr) 7em; gap: 12px; }
+.font-fields input { width: 100%; box-sizing: border-box; }
+.font-settings p { margin: 8px 0; overflow-wrap: anywhere; }
+.font-settings > small { margin-bottom: 12px; }
+@media (max-width: 410px) { .font-fields { grid-template-columns: minmax(0, 1fr); } }
+.font-picker { min-width: 0; display: grid; gap: 7px; }
+.font-combo { position: relative; min-width: 0; }
+.font-combo input { padding-right: 36px; }
+.font-combo button {
+  position: absolute; inset: 1px 1px 1px auto; width: 34px;
+  margin: 0; padding: 0; display: grid; place-items: center; border: none; background: transparent;
+}
+.font-combo input[aria-expanded=true] + button svg { transform: rotate(180deg); }
+.font-list {
+  position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 3; margin: 0; padding: 4px;
+  list-style: none; max-height: 172px; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 8px; border: 1px solid light-dark(#ccd4df, #536178);
+  background: light-dark(white, #232e3e); box-shadow: 0 6px 20px #09162626;
+}
+.font-list[data-above=true] { inset: auto 0 calc(100% + 4px); }
+.font-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 9px; border-radius: 5px; cursor: pointer;
+  content-visibility: auto; contain-intrinsic-block-size: auto 1.5em;
+}
+.font-list li span:first-child { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.font-list li span + span { white-space: nowrap; opacity: .8; }
+.font-list li[aria-selected=true] { color: light-dark(#2053a7, #afceff); font-weight: 600; }
+.font-list li[data-active=true], .font-list li[role=option]:hover { background: light-dark(#e9f1ff, #34496b); }
+.font-list li[role=status] { cursor: default; opacity: .8; }

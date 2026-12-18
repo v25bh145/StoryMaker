@@ -128,7 +128,7 @@ module.exports = {
         const title = job.state === 'succeeded' ? '任务完成' : job.state === 'failed' ? '任务失败' : '任务已取消'
         const notification = new Notification({
           title,
-          body: `${job.kind || job.id}${job.dbPath ? ` · ${job.dbPath}` : ''}`,
+          body: `${job.kind || job.id}${job.dbPath ? ` ${job.dbPath}` : ''}`,
         })
         notification.on('click', () => void openWindow({ provider: job.provider, id: job.id }).catch((error) => ctx.log(messageOf(error))))
         notification.show()

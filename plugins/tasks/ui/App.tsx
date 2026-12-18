@@ -95,7 +95,7 @@ const messageOf = (cause: unknown) => cause && typeof cause === 'object' && 'mes
 
 function errorText(error: NonNullable<Job['error']>): string {
   if (typeof error === 'string') return error
-  return [error.message, error.code].filter(Boolean).join(' · ') || jsonText(error)
+  return [error.message, error.code].filter(Boolean).join(' ') || jsonText(error)
 }
 
 function jsonText(value: unknown): string {
@@ -252,7 +252,7 @@ function TasksApp(): React.ReactElement {
     const offChanged = sdk.onEvent('tasks.changed', () => void load())
     const offNotice = sdk.onEvent('tasks.notice', (payload) => {
       const job = (payload as { job?: Job } | null)?.job
-      if (job) flash(`${taskState(job.state, locale)} · ${taskKind(job.kind || job.id, locale)}`)
+      if (job) flash(`${taskState(job.state, locale)} ${taskKind(job.kind || job.id, locale)}`)
     })
     return () => {
       window.clearInterval(timer)
@@ -382,7 +382,7 @@ function TasksApp(): React.ReactElement {
                   <span className={`state-dot ${rowState}`} />
                   <span className="task-main">
                     <span className="task-title">{taskKind(job.kind || job.id, locale)}</span>
-                    <span className="task-sub">{job.providerName || job.provider} · {taskActivity(job, locale) || '—'} · {timeText(job.createdAt, locale)}</span>
+                    <span className="task-sub">{job.providerName || job.provider} {taskActivity(job, locale) || '—'} {timeText(job.createdAt, locale)}</span>
                     {(indeterminate || progress !== null) && <span className={`task-progress ${indeterminate ? 'indeterminate' : ''}`}><i style={progress === null ? undefined : { width: `${progress}%` }} /></span>}
                   </span>
                   <span className="task-state">
@@ -412,7 +412,7 @@ function TasksApp(): React.ReactElement {
               <div className="detail-head">
                 <div>
                   <h2>{taskKind(current.kind || current.id, locale)}</h2>
-                  <p>{current.providerName || current.provider} · {current.id}</p>
+                  <p>{current.providerName || current.provider} {current.id}</p>
                 </div>
                 <span role="status" className={`pill ${currentState}`}>{taskState(currentState!, locale)}</span>
               </div>
@@ -440,8 +440,8 @@ function TasksApp(): React.ReactElement {
                 <dt>{t('开始', 'Started')}</dt><dd>{timeText(current.startedAt, locale)}</dd>
                 <dt>{t('结束', 'Finished')}</dt><dd>{timeText(current.finishedAt, locale)}</dd>
                 <dt>{t('Token 用量', 'Token usage')}</dt><dd>{usage?.total_tokens != null ? `${tokens.format(usage.total_tokens)} token` : '—'}
-                  {usage?.prompt_tokens != null && <small> · 输入 {tokens.format(usage.prompt_tokens)}</small>}
-                  {usage?.completion_tokens != null && <small> · 输出 {tokens.format(usage.completion_tokens)}</small>}</dd>
+                  {usage?.prompt_tokens != null && <small> 输入 {tokens.format(usage.prompt_tokens)}</small>}
+                  {usage?.completion_tokens != null && <small> 输出 {tokens.format(usage.completion_tokens)}</small>}</dd>
               </dl>
               {Boolean((detail?.outputs ?? current.outputs)?.length) && <section aria-label={t('输出文件', 'Output files')} className="task-outputs">
                 <h3>{t('输出文件', 'Output files')}</h3>
@@ -464,7 +464,7 @@ function TasksApp(): React.ReactElement {
               </details>
               <div className="logs-head">
                 <strong>{t('日志', 'Logs')}</strong>
-                <span>{logsFailed ? t('读取失败', 'Could not load') : logs ? `${logs.lines} 行${logs.truncated ? ' · 已截断' : ''}` : t('读取中…', 'Loading…')}</span>
+                <span>{logsFailed ? t('读取失败', 'Could not load') : logs ? `${logs.lines} 行${logs.truncated ? ' 已截断' : ''}` : t('读取中…', 'Loading…')}</span>
                 <button onClick={() => void copyLogs()} disabled={!logs?.text}>{t('复制', 'Copy')}</button>
               </div>
               <pre className="logs">{logs?.text || t('暂无日志', 'No logs yet')}</pre>

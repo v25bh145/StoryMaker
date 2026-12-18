@@ -152,7 +152,7 @@ function countsOf(job: JobView): string {
       if (typeof count === 'number') parts.push(`${table} ${count}`)
     }
   }
-  return parts.join(' · ')
+  return parts.join(' ')
 }
 
 export function JobsPanel(props: {
@@ -366,7 +366,7 @@ export function JobsPanel(props: {
             {manuscripts.length === 0 ? <option value="">（这本库还没有稿件）</option> : null}
             {manuscripts.map((manuscript) => (
               <option key={manuscript.id} value={manuscript.id}>
-                #{manuscript.id} {manuscript.title || '未命名'} · {manuscript.episodes ?? 0} 集
+                #{manuscript.id} {manuscript.title || '未命名'} {manuscript.episodes ?? 0} 集
               </option>
             ))}
           </select>

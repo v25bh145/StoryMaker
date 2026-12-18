@@ -77,10 +77,10 @@ function languageFor(target: string) {
 }
 
 const editorTheme = EditorView.theme({
-  '&': { height: '100%', fontSize: '13px' },
+  '&': { height: '100%', fontSize: 'var(--sm-editor-size, 13px)' },
   '.cm-scroller': {
     fontFamily:
-      "'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'PingFang SC', monospace",
+      "var(--sm-editor-font, 'SF Mono'), 'JetBrains Mono', Menlo, Consolas, 'PingFang SC', monospace",
     lineHeight: '1.65',
   },
   '.cm-content': { padding: '10px 0' },

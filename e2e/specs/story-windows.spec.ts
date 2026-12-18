@@ -652,17 +652,8 @@ test('新建故事库可在同组查看任务并打开空白库', async () => {
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_SAVE_FILE: db },
   })
   try {
-    await sm.command('story.settings')
-    const [group] = await sm.windows({ typeId: 'story-settings' })
-    await sm.waitForReady(group!.id)
-    const settings = sm.frame(group!.id)
-    await expect(settings.getByRole('button', { name: '打开已有库…' })).toBeVisible()
-    await expect(settings.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
-    await settings.getByRole('button', { name: '新建故事库…', exact: true }).click()
-    await expect.poll(async () => ({
-      windows: await countTabs(sm, 'story-new'),
-      errors: await settings.locator('.error-text').allTextContents(),
-    })).toEqual({ windows: 1, errors: [] })
+    await sm.command('story.newProject')
+    await expect.poll(() => countTabs(sm, 'story-new')).toBe(1)
     const [create] = await sm.windows({ typeId: 'story-new' })
     await sm.waitForReady(create!.id)
     const frame = sm.frame(create!.id)
@@ -800,39 +791,22 @@ test('详情：P0 六类节点都能打开', async () => {
   }
 })
 
-test('设置：打开已有故事库直接开正文', async () => {
-  test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-open-existing-'))
-  const db = path.join(userDataDir, 'open-existing.db')
-  fs.copyFileSync(currentDb, db)
-  const sm = await StoryMakerApp.launch({
-    userDataDir,
-    env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_OPEN_FILE: db },
-  })
+test('系统设置保留模型配置，不加载最近故事库或建库入口', async () => {
+  const sm = await StoryMakerApp.launch()
   try {
     await sm.command('story.settings')
-    const groups = await sm.windows({ typeId: 'story-settings' })
-    const settings = groups[0]!
-    await sm.waitForReady(settings.id)
-    const settingsTab = settings.tabs.find((tab) => tab.typeId === 'story-settings')!
-    await sm.command(`window.focus-tab:${settingsTab.id}`)
-    const frame = sm.page.frames().find((item) => item.url().includes(`windowId=${settingsTab.id}`))!
-    const openExisting = frame.locator('button', { hasText: '打开已有库' })
-    await expect(openExisting).toBeVisible({ timeout: 20_000 })
-    await openExisting.focus()
-    await openExisting.click()
-    await expect.poll(async () => ({
-      opened: (await sm.windows({ typeId: 'story-graph' })).length > 0,
-      errors: await frame.locator('.error-text').allTextContents(),
-    }), { timeout: 15_000 }).toEqual({ opened: true, errors: [] })
-    const graph = (await sm.windows({ typeId: 'story-graph' }))[0]!
-    await expect(sm.frame(graph.id).locator('.writing-editor')).toBeVisible({ timeout: 30_000 })
+    const [group] = await sm.windows({ typeId: 'story-settings' })
+    const frame = sm.frame(group.id)
+    await expect(frame.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+    await expect(frame.getByRole('button', { name: /打开已有库|新建故事库/ })).toHaveCount(0)
+    await expect(frame.getByText(/故事库/)).toHaveCount(0)
+    await expect(frame.locator('.recent-list')).toHaveCount(0)
   } finally {
     await sm.dispose()
   }
 })
 
-test('设置：从最近库迁移旧 schema', async () => {
+test('打开旧故事库后迁移旧 schema', async () => {
   test.skip(!fs.existsSync(PYTHON), '缺少 StoryDB 测试环境')
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storymaker-migrate-'))
   const db = path.join(userDataDir, 'old.db')
@@ -842,15 +816,9 @@ test('设置：从最近库迁移旧 schema', async () => {
     env: { STORYMAKER_STORY_PYTHON: PYTHON, STORYMAKER_STORY_SKIP_IMPORT: '1', STORYMAKER_TEST_CONFIRM: '1' },
   })
   try {
-    await sm.request('plugin:story', 'story.projects.add', { path: db })
-    await sm.command('story.settings')
-    const group = (await sm.windows({ typeId: 'story-settings' }))[0]!
-    await sm.waitForReady(group.id)
-    const tab = group.tabs.find((item) => item.typeId === 'story-settings')!
-    const frame = sm.page.frames().find((item) => item.url().includes(`windowId=${tab.id}`))!
-    const row = frame.locator('.recent-row', { hasText: db })
-    await expect(row).toBeVisible({ timeout: 20_000 })
-    await row.locator('button', { hasText: '迁移' }).click()
+    await sm.request('plugin:story', 'story.openGraph', { path: db })
+    const [group] = await sm.windows({ typeId: 'story-graph' })
+    await sm.frame(group.id).getByRole('button', { name: '迁移故事库' }).click()
     await expect.poll(async () => {
       const schema = await sm.request<{ schemaVersion: number }>('plugin:story', 'story.schema', { path: db })
       return schema.schemaVersion

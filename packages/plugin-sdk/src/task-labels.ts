@@ -90,5 +90,5 @@ export function taskActivity(task: { phase?: string; activity?: string; progress
   const phase = task.phase ?? ''
   const label = locale === 'en' && Object.hasOwn(phases, phase) ? phases[phase] : phase
   const detail = task.activity || task.progress?.note
-  return [label, detail === phase ? '' : detail].filter(Boolean).join(' · ')
+  return [label, detail === phase ? '' : detail].filter(Boolean).join(' ')
 }

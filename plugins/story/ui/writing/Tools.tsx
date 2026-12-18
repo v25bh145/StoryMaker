@@ -98,7 +98,7 @@ function Changes({ work }: { work: Work }) {
       {!diff.changed.length && !diff.removed.length && <p>正文没有变化</p>}
       {diff.removed.map((b) => (
         <article key={b.paragraph}>
-          删除 · 原第 {b.paragraph} 段<del>{b.md}</del>
+          删除 原第 {b.paragraph} 段<del>{b.md}</del>
         </article>
       ))}
       {diff.changed.map(({ before, after }) => {
@@ -111,7 +111,7 @@ function Changes({ work }: { work: Work }) {
         return (
           <article key={after.paragraph}>
             <small>
-              {!old ? '新增' : !next ? '删除' : old === next ? '移动' : '修改'} · 第 {after.paragraph} 段
+              {!old ? '新增' : !next ? '删除' : old === next ? '移动' : '修改'} 第 {after.paragraph} 段
             </small>
             <div>
               {next.slice(0, i)}
@@ -228,7 +228,7 @@ export function Assistant({
   }
   return (
     <section className="writing-panel" role="dialog" aria-label="页内创作助手">
-      <button className="writing-close" title="关闭 · Esc" aria-label="关闭" onClick={close}>
+      <button className="writing-close" title="关闭 Esc" aria-label="关闭" onClick={close}>
         ×
       </button>
       <h3>创作助手</h3>
@@ -257,7 +257,7 @@ export function Assistant({
       </label>
       <SkillPicker value={skills} onChange={setSkills} disabled={busy} />
       <details>
-        <summary>正文增量改动 · {writing.delta.changed.length + writing.delta.removed.length} 段</summary>
+        <summary>正文增量改动 {writing.delta.changed.length + writing.delta.removed.length} 段</summary>
         <Changes work={work} />
       </details>
       <button className="primary" disabled={(!prompt.trim() && !skills.length) || busy} onClick={send}>
@@ -282,7 +282,7 @@ export function Assistant({
         return (
           <article key={n} className={skipped ? 'ignored' : done ? 'accepted' : ''}>
             <b>
-              第 {s.paragraph} 段 · {{ before: '段前插入', after: '段后插入', replace: '替换', delete: '删除' }[s.op]}
+              第 {s.paragraph} 段 {{ before: '段前插入', after: '段后插入', replace: '替换', delete: '删除' }[s.op]}
             </b>
             <p>{s.reason}</p>
             <blockquote>{s.original}</blockquote>
@@ -472,7 +472,7 @@ export function Review({
       }}
     >
       <section className="writing-panel review-body" role="dialog" aria-label="整理入库">
-        <button className="writing-close" title="关闭 · Esc" aria-label="关闭" disabled={saving} onClick={close}>
+        <button className="writing-close" title="关闭 Esc" aria-label="关闭" disabled={saving} onClick={close}>
           ×
         </button>
         <h2>整理入库</h2>
@@ -501,7 +501,7 @@ export function Review({
                 <strong>以下变更可能影响故事连续性</strong>
                 {generation.result.issues.map((row, i) => (
                   <p key={i}>
-                    {reviewIssueLabel(row.issue)} · {row.detail}
+                    {reviewIssueLabel(row.issue)} {row.detail}
                   </p>
                 ))}
               </div>

@@ -95,7 +95,7 @@ export function RelatedPanel({ drafts, tables, parent, parentId, disabled, looku
         const title = ['name', 'title', 'label', 'alias', 'statement', 'subject', 'slugline'].map((name) => item.fields[name]).find(Boolean)
         const refs = meta.columns.filter((column) => column.foreignKey && item.fields[column.name] != null)
           .map((column) => lookup(column, item.fields[column.name])).filter(Boolean)
-        const summary = refs.filter((value, i) => refs.indexOf(value) === i).join(' · ')
+        const summary = refs.filter((value, i) => refs.indexOf(value) === i).join(' ')
         const expanded = editing === item.key && !item.removed
         return <article className={item.removed ? 'relation-item removed' : 'relation-item'} key={item.key}>
           <header>

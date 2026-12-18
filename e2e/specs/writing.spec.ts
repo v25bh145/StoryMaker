@@ -191,7 +191,7 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     await expect(restored.locator('.link-mark')).toHaveCount(2)
     await expect(restored.locator('.writing-margin')).not.toContainText('目标已删除')
     await restored.locator('.writing-editor p').last().click()
-    await expect(restored.locator('.body-links summary')).toHaveText('引用我的段落 · 1')
+    await expect(restored.locator('.body-links summary')).toHaveText('引用我的段落 1')
     await restored.locator('.body-links summary').click()
     await restored.locator('.body-links button').click()
     await expect
@@ -412,7 +412,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     await body.click()
     await sm.page.keyboard.insertText('汽笛响起。')
     await createChapter('灯塔')
-    await createChapter('潮汐', '在「1 · 离港」之后')
+    await createChapter('潮汐', '在「1 离港」之后')
     await expect(chapter).toHaveText('第 2 章 潮汐')
     await body.click()
     await sm.page.keyboard.insertText('林舟望向海面。')

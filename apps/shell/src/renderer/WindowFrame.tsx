@@ -327,7 +327,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           <button
             type="button"
             className="window-control"
-            title={(maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')) + ' · ' + shortcutLabel(windowKeys.maximize)}
+            title={(maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')) + ' ' + shortcutLabel(windowKeys.maximize)}
             aria-label={maximized ? t('还原', 'Restore') : t('最大化', 'Maximize')}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
@@ -340,7 +340,7 @@ export function WindowFrame({ group, tabs }: { group: GroupView; tabs: TabView[]
           <button
             type="button"
             className="window-control window-close"
-            title={t('关闭', 'Close') + ' · ' + shortcutLabel(windowKeys.close)}
+            title={t('关闭', 'Close') + ' ' + shortcutLabel(windowKeys.close)}
             aria-label={t('关闭', 'Close')}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {

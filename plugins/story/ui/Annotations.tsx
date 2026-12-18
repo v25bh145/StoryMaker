@@ -115,7 +115,7 @@ function LibraryAnnotations({ dbPath, children }: { dbPath: string; children: Re
             .then((saved) => { if (saved) setDraft(undefined) }).finally(() => setBusy(false))
         }}>
         <h3 id="annotation-heading">{draft.note ? t('修改批注', 'Edit Annotation') : t('新增批注', 'Add Annotation')}</h3>
-        <div>{nodeLabel(draft.target.type)} #{draft.target.id}{draft.target.field && ` · ${FIELD_LABELS[draft.target.field] ?? draft.target.field}`}</div>
+        <div>{nodeLabel(draft.target.type)} #{draft.target.id}{draft.target.field && ` ${FIELD_LABELS[draft.target.field] ?? draft.target.field}`}</div>
         {draft.target.quote && <blockquote><mark>{draft.target.quote}</mark></blockquote>}
         <textarea aria-label={t('批注内容', 'Annotation text')} autoFocus rows={5} maxLength={12000}
           value={body} onChange={(event) => setBody(event.target.value)} />
@@ -247,7 +247,7 @@ export function AnnotationManager({ nodes, locate, open, bodyNotes, openBody, re
         aria-label={t('批注管理操作', 'Manage annotations')} aria-haspopup="menu" aria-expanded={Boolean(libraryMenu)} onClick={(event) => {
           const bounds = event.currentTarget.getBoundingClientRect()
           setLibraryMenu({ x: bounds.right - 166, y: bounds.bottom + 5 })
-        }}>···</button>
+        }}>…</button>
     </header>
     <div className="annotation-manager-tools">
       <input type="search" aria-label={t('搜索批注', 'Search annotations')} value={query}

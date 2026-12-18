@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
-  FRAMEWORK_VERSION,
+  FRAMEWORK_VERSION, defaultFonts, parseFonts,
   type AppLocale,
   type DialogConfirmOptions,
   type Envelope,
@@ -59,8 +59,6 @@ let testOpenFileCursor = 0
 let testImageCursor = 0
 
 const fontFile = () => path.join(app.getPath('userData'), 'font.json')
-const isFont = (value: unknown): value is string =>
-  typeof value === 'string' && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value)
 const themeFile = () => path.join(app.getPath('userData'), 'theme.json')
 const localeFile = () => path.join(app.getPath('userData'), 'locale.json')
 const isLocale = (value: unknown): value is AppLocale => value === 'zh-CN' || value === 'en'
@@ -502,15 +500,16 @@ const registerIpc = (): void => {
   ipcMain.handle(CHANNELS.fontGet, () => {
     try {
       const value: unknown = JSON.parse(fs.readFileSync(fontFile(), 'utf8'))
-      return isFont(value) ? value : ''
+      return parseFonts(value) ?? defaultFonts
     } catch {
-      return ''
+      return defaultFonts
     }
   })
   ipcMain.handle(CHANNELS.fontSet, (_event, value: unknown) => {
-    if (!isFont(value)) throw new Error('Invalid font name')
-    writePreference(fontFile(), value.trim())
-    return value.trim()
+    const settings = parseFonts(value)
+    if (!settings) throw new Error('Invalid font settings')
+    writePreference(fontFile(), settings)
+    return settings
   })
 
   ipcMain.handle(CHANNELS.themeGet, () => nativeTheme.themeSource)

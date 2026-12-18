@@ -276,8 +276,8 @@ test('设置聚合插件页面并保存主题，开发者工具以独立窗口�
     const storyTab = settings.tabs.find((tab) => tab.typeId === 'story-settings')!
     await sm.command(`window.focus-tab:${storyTab.id}`)
     const story = window.frameLocator(`iframe[data-tab-id="${storyTab.id}"]`)
-    const llm = story.getByRole('group', { name: 'LLM · 文本' })
-    const vlm = story.getByRole('group', { name: 'VLM · 视觉' })
+    const llm = story.getByRole('group', { name: 'LLM 文本' })
+    const vlm = story.getByRole('group', { name: 'VLM 视觉' })
     await llm.getByLabel('提供商').selectOption('openai')
     await expect(llm.getByLabel('模型', { exact: true })).toHaveValue('gpt-5.4-mini')
     await llm.getByLabel('思考强度').selectOption('high')

@@ -394,7 +394,7 @@ def _scene_shot_counts(db) -> dict[int, int]:
 def _node_label(kind: str, row: dict[str, Any], shot_counts: dict[int, int]) -> str:
     label = record_label(kind, row)
     if kind == "scene":
-        return f"{label} · 镜头 {shot_counts.get(row['id'], 0)}"
+        return f"{label} 镜头 {shot_counts.get(row['id'], 0)}"
     return label
 
 

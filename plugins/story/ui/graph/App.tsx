@@ -41,10 +41,10 @@ interface Props {
 export function RecordSummary({ node, connections, children }: { node: GraphNode; connections: number; children: ReactNode }) {
   const t = useStoryLocale()
   return <>
-    <small>{t(nodeLabel(node.type), englishNodeLabel(node.type))} · ID {node.id.split(':')[1]} · {t(`${connections} 条连线`, `${connections} links`)}</small>
+    <small>{t(nodeLabel(node.type), englishNodeLabel(node.type))} ID {node.id.split(':')[1]} {t(`${connections} 条连线`, `${connections} links`)}</small>
     <strong>{node.label}</strong>
     {Object.entries(node.attrs ?? {}).filter(([field, value]) => field in GRAPH_FIELDS && value != null && value !== '').slice(0, 3).map(([field, value]) =>
-      <span key={field}>{t(GRAPH_FIELDS[field], englishFieldLabel(field))} · {String(value)}</span>)}
+      <span key={field}>{t(GRAPH_FIELDS[field], englishFieldLabel(field))} {String(value)}</span>)}
     <div>{children}</div>
   </>
 }
@@ -303,7 +303,7 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
             {query.trim() && <div className="graph-search-results">
               <b aria-live="polite">{searching ? t('正在搜索…', 'Searching…') : t(`${searchCount} 个结果`, `${searchCount} results`)}</b>
               <ul>{matches.slice(0, resultLimit).map((item, index) => <li key={item.id}><button id={index === 0 ? 'graph-first-result' : undefined} aria-pressed={selected === item.id} onClick={() => locate(item.id)} onDoubleClick={() => { const node = visible.nodes.find((candidate) => candidate.id === item.id); if (node) openGraphNode(node) }}>
-                <span>{item.label}</span><small>{recordLabel(item.id.split(':')[0])}{item.matchedField !== 'label' ? ` · ${item.snippet}` : ''}</small>
+                <span>{item.label}</span><small>{recordLabel(item.id.split(':')[0])}{item.matchedField !== 'label' ? ` ${item.snippet}` : ''}</small>
               </button></li>)}
               {rawMatches.slice(0, Math.max(0, resultLimit - matches.length)).map((item, index) => <li key={`${item.table}:${item.field}:${index}`}><button id={matches.length === 0 && index === 0 ? 'graph-first-result' : undefined} onClick={() => onRawMatch?.(item)}><span>{item.table}</span><small>{item.snippet}</small></button></li>)}</ul>
               {searchCount > resultLimit && <button onClick={() => setResultLimit((limit) => limit + RESULT_PAGE)}>{t('显示更多结果', 'Show More Results')}</button>}
@@ -312,10 +312,10 @@ export function GraphApp({ dbPath, data, center, location, onChange, onRawMatch 
           </aside>}
         </div>
       </div>
-      <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} {t('节点', 'records')} · {visible.edges.length} {t('条连线', 'links')}</span><span>{notes?.length ? t('双击打开节点详情或修改批注', 'Double-click to open a record or edit an annotation.') : t('拖到节点上可关联或合并 · 双击打开详情', 'Drag to link or merge records. Double-click to open details.')}</span></footer>
+      <footer className="graph-meta"><span>{visible.nodes.length} / {layout.nodes.length} {t('节点', 'records')} {visible.edges.length} {t('条连线', 'links')}</span><span>{notes?.length ? t('双击打开节点详情或修改批注', 'Double-click to open a record or edit an annotation.') : t('拖到节点上可关联或合并，双击打开详情', 'Drag to link or merge records. Double-click to open details.')}</span></footer>
       {menu && <div className="graph-menu" style={{ left: menu.x, top: menu.y }}>
         {menu.node && <>
-          {['beat','scene','shot'].includes(menu.node.type) && <button onClick={()=>void call('story.openGraph',{path:dbPath,focus:{...target(menu.node!),writing:true}}).catch(e=>setError(messageOf(e)))}><span aria-hidden="true" data-symbol="↗" />跳转到正文</button>}
+          {['beat','scene','shot'].includes(menu.node.type) && <button onClick={()=>void call('story.openGraph',{path:dbPath,focus:{...target(menu.node!),writing:true}}).catch(e=>setError(messageOf(e)))}><span aria-hidden="true" data-symbol="↗" />{t('跳转到正文', 'Jump to Writing')}</button>}
           {menu.node.id !== center && <button onClick={() => open(menu.node!)}><span aria-hidden="true" data-symbol="▤" />{t('打开详情', 'Open Details')}</button>}
           {annotations && <button onClick={() => annotations.add(target(menu.node!))}><span aria-hidden="true" data-symbol="✎" />{t('新增批注', 'Add Annotation')}</button>}
           <button onClick={() => locate(menu.node!.id)}><span aria-hidden="true" data-symbol="◎" />{t('居中查看', 'Center View')}</button>

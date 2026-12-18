@@ -77,7 +77,7 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
       </label>}
       {change.impacts && <ul className="deletion-impacts">
         {(['cascade', 'dependent', 'blockers', 'softRefs'] as const).flatMap((kind) => (change.impacts?.[kind] ?? []).map((row) =>
-          <li key={`${kind}:${row.table}:${row.column}`}>{kind === 'cascade' ? '级联删除' : kind === 'dependent' ? '删除依赖' : kind === 'blockers' ? '解除关联' : '重置引用'} {row.count} 行 · {RELATION_LABELS[row.table] ?? nodeLabel(NODE_BY_TABLE[row.table] ?? row.table)}</li>))}
+          <li key={`${kind}:${row.table}:${row.column}`}>{kind === 'cascade' ? '级联删除' : kind === 'dependent' ? '删除依赖' : kind === 'blockers' ? '解除关联' : '重置引用'} {row.count} 行 {RELATION_LABELS[row.table] ?? nodeLabel(NODE_BY_TABLE[row.table] ?? row.table)}</li>))}
       </ul>}
       {(!deferClosed || open) && Object.keys({ ...change.before, ...change.after }).filter((key) => !['id', 'created_at', 'updated_at'].includes(key)).map((key) => {
         const column = tables.find((table) => table.name === (change.table ?? nodeTypes[change.type]?.table ?? change.type))?.columns.find((item) => item.name === key)

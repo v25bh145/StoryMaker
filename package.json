@@ -17,6 +17,7 @@
     "dist": "node scripts/dist.mjs",
     "dist:win": "node scripts/dist-windows.mjs",
     "test": "vitest run",
+    "tutorial:refresh": "pnpm build && playwright test e2e/specs/tutorial-captures.spec.ts --update-snapshots=all && pnpm build:plugins",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
