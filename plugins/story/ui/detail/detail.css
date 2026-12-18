@@ -78,6 +78,8 @@
 .summary-change summary .change-reason { margin-left:6px; color:light-dark(#536973, #becad0); }
 .summary-diff { display:grid; grid-template-columns:minmax(75px, auto) minmax(0, 1fr); gap:4px 8px; margin-top:5px; }
 .summary-diff > :is(.before, .after) { grid-column:2; padding:3px 6px; border-radius:4px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.summary-variant { display:flex; align-items:center; gap:6px; font-size:12px; margin-bottom:4px; }
+.summary-diff .summary-variant select { width:auto; padding:2px 4px; }
 .summary-diff .before { background:light-dark(#f8e8e6, #41201c); }
 .summary-diff .after { background:light-dark(#e3f2ed, #1e4135); }
 .summary-diff :is(input, select, textarea) { min-width: 0; width: 100%; border: 1px solid light-dark(#cbdcd9, #42625d); border-radius: 4px; padding: 4px 6px; font: inherit; }
@@ -93,10 +95,10 @@
 .field-markdown { font-size: 12px; }
 
 .detail-body-links {
-  margin: 12px 16px;
   min-height: 0;
   overflow: auto;
 }
+.detail-body-links h2 { margin: 0 0 9px; font-size: 16px; }
 .detail-body-links ul {
   list-style: none;
   display: grid;

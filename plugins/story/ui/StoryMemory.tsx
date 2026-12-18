@@ -1,10 +1,27 @@
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { isStoryJobActive, useStoryJob } from './useStoryJob'
 import { call, messageOf } from './api'
+import { useStoryLocale } from './locale'
 import { FIELD_LABELS, NODE_TYPES, nodeLabel } from './copy'
 import type { Column, TableMeta } from './detail/Related'
 import type { GraphNode } from './graph/model'
 
 type MemoryFields = Record<string, string | number | null>
+
+export type AssistantMode = 'edit' | 'reply' | 'auto'
+
+export function OutputMode({ value, onChange, disabled }: {
+  value: AssistantMode; onChange: (mode: AssistantMode) => void; disabled: boolean
+}) {
+  const t = useStoryLocale()
+  return <label className="field writing-mode"><span>{t('输出方式', 'Response mode')}</span>
+    <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as AssistantMode)}>
+      <option value="edit">{t('修改内容', 'Edit content')}</option>
+      <option value="reply">{t('仅回答', 'Reply Only')}</option>
+      <option value="auto">{t('自动', 'Automatic')}</option>
+    </select>
+  </label>
+}
 
 export interface MemoryOptions {
   view?: 'auto' | 'objective' | 'reader' | 'character'
@@ -15,9 +32,11 @@ export interface MemoryOptions {
   pins?: string[]
   exclude?: string[]
   edits?: Record<string, MemoryFields>
+  bodies?: boolean
 }
 
 export interface MemoryResult {
+  defaultPins?: string[]
   scope: { beatId?: number; ordinal: number; view: string; povId?: number }
   entries: Array<{ key: string; id: number; type: string; label: string; reason: string; details: Record<string, unknown> }>
 }
@@ -27,7 +46,7 @@ const PAGE_SIZE = 40
 const EMPTY_NODES: GraphNode[] = []
 const numberOf = (id: string) => Number(id.split(':')[1])
 
-export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange, disabled, hidePosition, sent }: {
+export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange, disabled: locked, hidePosition, sent }: {
   dbPath: string
   nodes?: GraphNode[]
   args: Record<string, unknown>
@@ -41,9 +60,9 @@ export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange
   const [showSent, setShowSent] = useState(false)
   const [preview, setPreview] = useState<{ input: string; nodes: GraphNode[]; memory?: MemoryResult; error?: string }>()
   const [actionError, setActionError] = useState('')
-  const [query, setQuery] = useState('')
-  const [type, setType] = useState('')
-  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [selection, setSelection] = useState<{ id: string; input: string }>()
+  const [notice, setNotice] = useState('')
+  const { job, error: pollError } = useStoryJob<{ keys: string[] }>(selection?.id ?? '')
   const [editing, setEditing] = useState('')
   const input = JSON.stringify({ ...args, memory: value })
   useEffect(() => {
@@ -66,33 +85,56 @@ export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange
     for (const node of nodes) all.set(node.id, node)
     return all
   }, [entries, nodes])
-  const pins = new Set(value.pins)
+  const pins = new Set(value.pins ?? preview?.memory?.defaultPins)
   const excluded = new Set(value.exclude)
   const selectedNode = (id: string): GraphNode => catalog.get(id) ?? { id, type: id.split(':')[0], label: id }
-  const search = query.trim().toLowerCase()
-  const pinnedKeys = [...pins].filter((key) => !excluded.has(key))
-  const candidates = open && !viewingSent ? [...catalog.values()].filter((node) => !pins.has(node.id) && !excluded.has(node.id)
-    && (!type || node.type === type) && (!search || [node.label, node.id, nodeLabel(node.type), entries.get(node.id)?.label]
-      .some((text) => text?.toLowerCase().includes(search)))) : []
-
-  const update = (field: 'pins' | 'exclude', key: string) => {
-    const values = value[field] ?? []
-    if (values.length >= 200 && !values.includes(key)) {
-      setActionError(field === 'pins' ? '最多固定 200 个节点。' : '最多删除 200 个上下文节点。')
-      return
+  const disabled = locked || Boolean(selection) || (Boolean(args.writing) && !value.pins && pending)
+  const apply = (field: 'pins' | 'exclude', keys: string[], remove: boolean) => {
+    const next = field === 'pins' ? new Set(pins) : new Set(excluded)
+    for (const key of keys) {
+      if (remove) next.delete(key)
+      else next.add(key)
     }
     setEditing('')
     setActionError('')
-    onChange({ ...value, [field]: values.includes(key) ? values.filter((item) => item !== key) : [...values, key] })
+    setNotice('')
+    onChange({ ...value, [field]: [...next] })
   }
+  const bulk = (section: Section, keys: string[], remove = false) =>
+    apply(section === 'removed' || remove ? 'exclude' : 'pins', keys, section !== 'list')
+  const update = (field: 'pins' | 'exclude', key: string) =>
+    apply(field, [key], (field === 'pins' ? pins : excluded).has(key))
+  const autoSelect = async () => {
+    setActionError('')
+    setNotice('')
+    setSelection({ id: '', input })
+    try {
+      const { job } = await call<{ job: { id: string } }>('story.jobs.start', {
+        path: dbPath, kind: 'story_context', args: { ...args, memory: { ...value, pins: [...pins] } },
+      }, 30_000)
+      setSelection({ id: job.id, input })
+    } catch (cause) {
+      setSelection(undefined)
+      setActionError(messageOf(cause))
+    }
+  }
+  useEffect(() => {
+    if (!selection?.id || (!pollError && isStoryJobActive(job))) return
+    setSelection(undefined)
+    if (pollError || job?.state !== 'succeeded' || !job.result) {
+      setActionError(pollError || job?.error?.message || '上下文预处理已取消。')
+    } else if (selection.input !== input || locked) {
+      setActionError('任务内容已变化，请重新选择上下文。')
+    } else {
+      const fresh = job.result.keys.filter((key) => !pins.has(key) && !excluded.has(key))
+      if (fresh.length) apply('pins', fresh, false)
+      setNotice(`预处理新增固定节点 ${fresh.length} 个。`)
+    }
+  }, [selection, job, pollError, input, locked])
   const save = (key: string, fields: MemoryFields) => {
     const edits = { ...value.edits }
     const edited = Object.keys(fields).length > 0
     if (edited) {
-      if ((!pins.has(key) && pins.size >= 200) || (!Object.hasOwn(edits, key) && Object.keys(edits).length >= 200)) {
-        setActionError('最多修改 200 个节点，且固定节点已满时只能修改已固定的节点。')
-        return
-      }
       edits[key] = fields
     } else {
       delete edits[key]
@@ -101,7 +143,7 @@ export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange
     setActionError('')
     onChange({ ...value, edits, pins: edited && !pins.has(key) ? [...pins, key] : value.pins })
   }
-  const renderNode = (node: GraphNode, section: 'list' | 'pinned' | 'removed') => {
+  const renderNode = (node: GraphNode, section: Section) => {
     const key = node.id
     const entry = entries.get(key)
     const removed = section === 'removed'
@@ -158,8 +200,22 @@ export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange
           {nodes.filter((node) => node.type === 'entity' && node.attrs?.kind === 'character')
             .map((node) => <option key={node.id} value={numberOf(node.id)}>{node.label}</option>)}
         </select></label>}
+        <label className="memory-bodies">
+          <input type="checkbox" aria-label="传入正文" disabled={disabled} checked={Boolean(value.bodies)}
+            onChange={(event) => onChange({ ...value, bodies: event.target.checked || undefined })} />
+          传入正文
+        </label>
+        {!viewingSent && <button type="button" disabled={disabled} onClick={() => void autoSelect()}
+          title="用已配置的语言模型分析任务和候选节点，保留已固定与已删除的选择">
+          {selection ? '正在选择…' : '由llm预处理选择上下文'}
+        </button>}
       </div>
-      {data && data.scope.view !== 'objective' && <p className="muted">受限视角仅使用可见事实、近期实体和位置编号。全书简介、摘要、批注与技能不会发送。请检查自行输入的内容。</p>}
+      {notice && <p role="status" className="muted">{notice}</p>}
+      <p className="muted memory-bodies-note">
+        同时选中上下级节点时，只附带所选下级的正文。{Boolean(args.writing) && '本章草稿会随任务发送。'}
+        预处理会把任务和候选节点信息发送给已配置的语言模型，并固定推荐节点。
+      </p>
+      {data && data.scope.view !== 'objective' && <p className="muted">受限视角仅使用可见事实、近期实体和位置编号。不附带库中正文、全书简介、摘要与批注。请检查自行输入的内容。</p>}
       {sent && <label><input type="checkbox" checked={viewingSent} onChange={(event) => setShowSent(event.target.checked)} />查看上次任务实际使用的记忆</label>}
       {data && (viewingSent || !pending) && <p className="muted">截至第 {data.scope.ordinal} 拍 {VIEW_NAMES[data.scope.view as keyof typeof VIEW_NAMES]} {data.entries.length} 条上下文</p>}
       {!viewingSent && pending && <p className="muted">正在读取故事记忆…</p>}
@@ -172,31 +228,61 @@ export function StoryMemory({ dbPath, nodes = EMPTY_NODES, args, value, onChange
         </details>)}
         {!data?.entries.length && <p className="muted">上次任务未使用故事记忆。</p>}
       </section> : <>
-        <section className="memory-section" aria-label="已固定节点">
-          <h4>已固定节点 <small>{pinnedKeys.length}</small></h4>
-          {pinnedKeys.map((key) => renderNode(selectedNode(key), 'pinned'))}
-        </section>
-        <section className="memory-section" aria-label="已删除节点">
-          <h4>已删除节点 <small>{excluded.size}</small></h4>
-          {[...excluded].map((key) => renderNode(selectedNode(key), 'removed'))}
-        </section>
-        <section className="memory-section" aria-label="节点列表">
-          <h4>节点列表 <small>{candidates.length}</small></h4>
-          <div className="memory-controls">
-            <label>节点类型 <select value={type} onChange={(event) => { setType(event.target.value); setLimit(PAGE_SIZE) }}>
-              <option value="">全部类型</option>
-              {NODE_TYPES.map((kind) => <option key={kind} value={kind}>{nodeLabel(kind)}</option>)}
-            </select></label>
-            <label>搜索节点 <input type="search" value={query} placeholder="名称、类型或编号"
-              onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE) }} /></label>
-          </div>
-          {candidates.slice(0, limit).map((node) => renderNode(node, 'list'))}
-          {!candidates.length && <p className="muted">没有符合条件的节点。</p>}
-          {candidates.length > limit && <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)}>显示更多节点</button>}
-        </section>
+        <MemorySection section="pinned" nodes={[...pins].filter((key) => !excluded.has(key)).map(selectedNode)}
+          {...{ entries, renderNode, bulk, disabled }} />
+        <MemorySection section="removed" nodes={[...excluded].map(selectedNode)}
+          {...{ entries, renderNode, bulk, disabled }} />
+        <MemorySection section="list" nodes={[...catalog.values()].filter((node) => !pins.has(node.id) && !excluded.has(node.id))}
+          {...{ entries, renderNode, bulk, disabled }} />
       </>}
     </>}
   </details>
+}
+
+type Section = 'list' | 'pinned' | 'removed'
+const sectionTitles = { list: '节点列表', pinned: '已固定节点', removed: '已删除节点' }
+
+function MemorySection({ section, nodes, entries, renderNode, bulk, disabled }: {
+  section: Section
+  nodes: GraphNode[]
+  entries: Map<string, MemoryResult['entries'][number]>
+  renderNode: (node: GraphNode, section: Section) => ReactNode
+  bulk: (section: Section, keys: string[], remove?: boolean) => void
+  disabled: boolean
+}) {
+  const [query, setQuery] = useState('')
+  const [type, setType] = useState('')
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const search = query.trim().toLowerCase()
+  const matches = nodes.filter((node) => (!type || node.type === type) && (!search ||
+    [node.label, node.id, nodeLabel(node.type), entries.get(node.id)?.label]
+      .some((text) => text?.toLowerCase().includes(search))))
+  const count = matches.length
+  const title = sectionTitles[section]
+  const apply = (remove = false) => bulk(section, matches.map((node) => node.id), remove)
+  return <section className="memory-section" aria-label={title}>
+    <h4>{title} <small>{count === nodes.length ? count : `${count}/${nodes.length}`}</small></h4>
+    <div className="memory-controls memory-filter">
+      <label>节点类型 <select value={type} onChange={(event) => { setType(event.target.value); setLimit(PAGE_SIZE) }}>
+        <option value="">全部类型</option>
+        {NODE_TYPES.map((kind) => <option key={kind} value={kind}>{nodeLabel(kind)}</option>)}
+      </select></label>
+      <label>搜索节点 <input type="search" value={query} placeholder="名称、类型或编号"
+        onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE) }} /></label>
+    </div>
+    <div className="memory-actions">
+      <button type="button" disabled={disabled || !count} onClick={() => apply()}>
+        {section === 'list' ? '全部添加' : section === 'pinned' ? '全部取消固定' : '全部恢复'} ({count})
+      </button>
+      {section === 'list' && <button type="button" disabled={disabled || !count}
+        onClick={() => apply(true)}>全部删除 ({count})</button>}
+    </div>
+    <div className="memory-rows">
+      {matches.slice(0, limit).map((node) => renderNode(node, section))}
+      {count > limit && <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)}>显示更多节点</button>}
+    </div>
+    {!count && (nodes.length > 0 || section === 'list') && <p className="muted">没有符合条件的节点。</p>}
+  </section>
 }
 
 function MemoryDetails({ entry }: { entry: MemoryResult['entries'][number] }) {

@@ -234,22 +234,48 @@ def test_organize_sends_delta_once_and_validates_sparse_output(chapter):
                                                       {"slugline": "新场景"}, "场景改变"]]}]})
     result = analyze({"dbPath": chapter, "args": args}, llm=llm)
     sent = llm.calls[0].messages[1]["content"]
-    assert len(llm.calls) == 1 and sent.count(md) == 1 and "其他段落200" not in sent
+    assert len(llm.calls) == 1 and sent.count(md) == 1 and "其他段落200" in sent
     assert result["changes"][0]["action"] == "update"
     with open_db(chapter, readonly=True) as db:
         assert writing.library(db)["scenes"][0]["slugline"] != "新场景"
 
 
-def test_organize_long_paragraph_keeps_entire_change():
-    from storydb.serve.organize import _excerpt
+def test_organize_keeps_whole_chapter_and_repairs_only_identifiable_links(chapter):
+    import json
+    from storydb.llm.fake import FakeLLM
+    from storydb.serve.story_generate import analyze
 
-    text = "登上渡轮" * 250
+    with open_db(chapter) as db, db.transaction():
+        db.execute("INSERT INTO T2_1_beat(id,ordinal,title) VALUES (1,1,'登船'),(2,2,'靠岸')")
+        db.execute("INSERT INTO T3_3_scene_beat(scene_id,beat_id) VALUES (1,1),(2,2)")
+        db.execute("INSERT INTO T2_3_beat_edge(from_beat_id,to_beat_id,kind,description) VALUES (1,2,'causes','原依据')")
     before = "甲" * 4000 + "原内容" + "乙" * 3000
-    change = {"before": {"paragraph": 2, "md": before},
-              "after": {"paragraph": 3, "md": before.replace("原内容", text)}}
-    sent = _excerpt(change)
-    assert sent["after"] == {"paragraph": 3, "md": "甲" * 100 + text + "乙" * 100}
-    assert "原内容" in sent["before"]["md"] and change["before"]["md"] == before
+    after = before.replace("原内容", "新内容")
+    tail = "末段" * 350
+    writing = {"episode": 1, "purpose": "organize",
+               "blocks": [{"paragraph": 1, "owner": "scene:1", "md": after},
+                          {"paragraph": 2, "owner": "shot:1", "md": tail}],
+               "delta": {"changed": [{"before": {"paragraph": 1, "md": before},
+                                      "after": {"paragraph": 1, "md": after}}]}}
+    llm = FakeLLM({"story.generate": [{"operations": [
+        ["insert", "T2_8_foreshadow_beat", None, {"foreshadow_id": None, "beat_id": 1, "status": "paid"}, "回收"],
+        ["insert", "T2_9_relation_beat", None, {"relation_id": None, "beat_id": 1}, "关系"],
+        ["insert", "T2_11_beat_plotline", None, {"plotline_id": None, "beat_id": 1}, "主线"],
+        ["insert", "T2_3_beat_edge", None,
+         {"from_beat_id": 1, "to_beat_id": 2, "kind": "causes", "description": "新依据"}, "因果"],
+    ]}]})
+    result = analyze({"dbPath": chapter, "args": {"prompt": "整理", "writing": writing}}, llm=llm)
+    assert len(llm.calls) == 1
+    payload = json.loads(llm.calls[0].messages[1]["content"])
+    assert len(payload["现有记录"]["T3_3_scene_beat"]) == 2
+    sent = payload["章节增量及引用"]
+    assert sent["delta"]["changed"][0]["before"]["md"] == before
+    assert sent["blocks"] == writing["blocks"] and sent["blocks"][1]["md"] == tail
+    assert result["reply"].count("已略过") == 3
+    assert len(result["changes"]) == 1 and result["changes"][0]["action"] == "update"
+    assert result["plan"]["operations"][0]["values"] == {"description": "新依据"}
+    with open_db(chapter, readonly=True) as db:
+        assert db.execute("SELECT description FROM T2_3_beat_edge").fetchone()[0] == "原依据"
 
 
 def test_organize_forward_entity_name_and_protected_text(chapter):
@@ -402,3 +428,153 @@ def test_parallel_render_keeps_database_writes_ordered_and_checks_actual_seam(tm
         options=RenderOptions(max_workers=2, include_heading=False, fail_fast=True), story_bible="", progress=(0, 2))
     assert written == [1, 2] and seams == [(2, "原文1")]
     assert result.status == "ok" and len(result.episodes) == 2
+
+
+def test_organize_large_response_keeps_every_reviewable_change(chapter):
+    from storydb.llm.fake import FakeLLM
+    from storydb.serve.story_generate import analyze
+
+    rows = [["insert", "T1_2_entity", None, {"name": f"物品{i}", "kind": "item"}, "出现"] for i in range(113)]
+    rows += [["update", "T2_8_foreshadow_beat", {"foreshadow_id": 1, "status": "paid", "beat_id": 2},
+              {"description": "错拍"}, "未匹配的伏笔"],
+             ["update", "T1_10_theme", {"id": 900}, {"statement": "臆造"}, "不存在的主题"]]
+    args = {"prompt": "整理", "writing": {"episode": 1, "purpose": "organize", "blocks": []}}
+    llm = FakeLLM({"story.generate": [{"operations": rows}]})
+    result = analyze({"dbPath": chapter, "args": args}, llm=llm)
+    assert len(llm.calls) == 1 and len(result["changes"]) == 113
+    assert result["reply"].count("已略过") == 2
+    with open_db(chapter) as db, db.transaction():
+        assert not db.execute("SELECT * FROM T1_2_entity").fetchall()
+        writing.story_generate._execute(db, result["plan"], episode=1)
+        assert db.execute("SELECT count(*) FROM T1_2_entity").fetchone()[0] == 113
+
+
+def test_organize_splits_truncation_and_merges_refs_before_commit(chapter):
+    import json
+    from storydb.llm import FakeLLM, LLMResponse
+    from storydb.serve.story_generate import analyze
+
+    blocks = [{"paragraph": i, "md": f"正文{i}", "owner": "scene:1"} for i in range(1, 4)]
+    args = {"prompt": "整理", "writing": {"episode": 1, "purpose": "organize", "blocks": blocks,
+            "removedOwners": ["shot:1"], "delta": {"changed": [{"after": b} for b in blocks],
+            "removed": [{"paragraph": 4, "md": "已删段落"}]}}}
+    truncated = LLMResponse(text='{"operations":[["insert","T1_2_entity",null,{"name":"截断', finish_reason="length")
+
+    def batch(n):
+        return {"operations": [
+            ["insert", "T1_2_entity", None, {"name": "主角", "kind": "character"}, "主角", "e"],
+            ["insert", "T2_1_beat", None, {"title": f"情节{n}"}, "情节", "b"],
+            ["insert", "T2_2_beat_entity", None, {"beat_id": "@b", "entity_id": "主角", "role": "actor"}, "出场"],
+            ["insert", "T2_2_beat_entity", None, {"beat_id": "@b", "entity_id": "主角", "role": "actor"}, "重复出场"],
+            ["insert", "T3_2_scene", None, {"episode_id": 1, "ordinal": 2+n, "slugline": f"新场{n}"}, "转场", "s"],
+            ["insert", "T3_3_scene_beat", None, {"beat_id": "@b", "scene_id": "@s"}, "场拍"],
+            ["update", "T3_2_scene", {"id": 1}, {"slugline": "起点"}, "开场"],
+        ], "placement": [{"paragraph": n, "owner": "@s"}]}
+
+    llm = FakeLLM({"story.generate": [truncated, truncated, batch(1), batch(2), batch(3)]})
+    result = analyze({"dbPath": chapter, "args": args}, llm=llm)
+    sends = [json.loads(call.messages[1]["content"]) for call in llm.calls]
+    assert all(len(call.messages) == 2 for call in llm.calls)
+    assert [s["本批范围"]["改动序号"] for s in sends[1:]] == [[1, 2], [1, 1], [2, 2], [3, 4]]
+    for s in sends:
+        assert s["章节增量及引用"]["blocks"] == blocks
+        assert s["本次故事记忆"] == sends[0]["本次故事记忆"]
+    assert sends[2]["章节增量及引用"]["removedOwners"] == []
+    assert sends[4]["章节增量及引用"]["removedOwners"] == ["shot:1"]
+    assert len(result["changes"]) == 14
+    assert len(set(c["key"] for c in result["changes"])) == 14
+    job = SimpleNamespace(kind="story_generate", state="succeeded", args=args, result=result)
+    jobs = SimpleNamespace(write_guard=lambda *args, **kwargs: nullcontext(), maybe_get=lambda _: job)
+    body = dict(action="commit", confirm=True, episode=1, revision=result["revision"], jobId="preview",
+                selected=[c["key"] for c in result["changes"]], blocks=blocks, notes=[])
+    writing.save(chapter, body, jobs=jobs, connections=read.ConnectionCache())
+    with open_db(chapter, readonly=True) as db:
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute("SELECT count(*) FROM T1_2_entity").fetchone()[0] == 1
+        rows = db.execute("""SELECT s.body_md,b.title FROM T3_2_scene s JOIN T3_3_scene_beat sb ON s.id=sb.scene_id
+                           JOIN T2_1_beat b ON b.id=sb.beat_id ORDER BY s.ordinal""")
+        assert [tuple(r) for r in rows] == [(f"正文{i}", f"情节{i}") for i in range(1, 4)]
+
+
+def test_organize_single_change_continues_and_never_saves_partial_output(chapter):
+    from storydb.llm import FakeLLM, LLMResponse
+    from storydb.serve.story_generate import analyze
+    from storydb.errors import LLMRequestError
+
+    change = {"after": {"paragraph": 1, "md": "开场"}}
+    args = {"prompt": "整理", "writing": {"purpose": "organize", "episode": 1, "delta": {"changed": [change]}}}
+    prefix = LLMResponse(text='{"operations":[["update","T3_2_scene",{"id":1},{"slugline":"新', finish_reason="length")
+    llm = FakeLLM({"story.generate": [prefix, '场"},"转场"]]}']})
+    result = analyze({"dbPath": chapter, "args": args}, llm=llm)
+    assert len(llm.calls) == 2 and result["changes"][0]["after"]["slugline"] == "新场"
+    args["writing"]["delta"]["removed"] = [{"paragraph": 2, "md": "删除"}]
+    llm = FakeLLM({"story.generate": [prefix, result["plan"], LLMRequestError("断线")]})
+    with pytest.raises(LLMRequestError, match="断线"):
+        analyze({"dbPath": chapter, "args": args}, llm=llm)
+    with open_db(chapter, readonly=True) as db:
+        assert db.execute("SELECT slugline FROM T3_2_scene WHERE id=1").fetchone()[0] != "新场"
+
+
+def test_organize_batch_variants_preserve_independent_changes_and_commit_choice(chapter):
+    import json
+    from storydb.llm import FakeLLM, LLMResponse
+    from storydb.serve.story_generate import analyze
+
+    with open_db(chapter) as db, db.transaction():
+        db.execute("INSERT INTO T2_1_beat(id,ordinal,title,summary,outcome) VALUES (105,1,'相见','误会','离别')")
+        db.execute("INSERT INTO T2_5_fact(id,statement) VALUES (102,'尚未醒来')")
+    blocks = [{"paragraph": n, "md": f"第{n}段", "owner": "scene:1"} for n in (1, 2)]
+    args = {"prompt": "整理", "memory": {"pins": ["beat:105", "fact:102", "scene:1"]},
+            "writing": {"episode": 1, "purpose": "organize", "blocks": blocks,
+                        "delta": {"changed": [{"after": b} for b in blocks]}}}
+    first = {"operations": [
+        ["update", "T2_1_beat", {"id": 105}, {"summary": "相认", "outcome": "离别"}, "见面"],
+        ["update", "T2_5_fact", {"id": 102}, {"statement": "已经醒来", "description": "安好"}, "苏醒"],
+    ]}
+    second = {"operations": [
+        {"operation": "update", "table": "T2_1_beat", "pk": {"id": 105},
+         "fields": {"summary": "重逢", "outcome": "团聚", "emotion": 1}, "basis": "团聚"},
+        ["update", "T2_5_fact", {"id": 102}, {"statement": "平安苏醒", "reveal_ordinal": 1}, "苏醒"],
+        ["update", "T2_1_beat", {"id": 105}, {"summary": "重逢", "outcome": "离别"}, "重复"],
+    ]}
+    llm = FakeLLM({"story.generate": [LLMResponse(text='{"operations":[', finish_reason="length"), first, second]})
+    result = analyze({"dbPath": chapter, "args": args}, llm=llm)
+    assert len(llm.calls) == 3
+    earlier = json.loads(llm.calls[-1].messages[1]["content"])["本批范围"]["此前已处理"]
+    assert earlier[0] == ["T2_1_beat", {"id": 105}, {"summary": "相认"}]
+    beat, fact = result["changes"]
+    assert beat["after"] == {"summary": "相认", "outcome": "团聚", "emotion": 1}
+    assert beat["alternatives"] == {"summary": ["相认", "重逢"]}
+    assert fact["alternatives"] == {"statement": ["已经醒来", "平安苏醒"]}
+    job = SimpleNamespace(kind="story_generate", state="succeeded", args=args, result=result)
+    jobs = SimpleNamespace(write_guard=lambda *args, **kwargs: nullcontext(), maybe_get=lambda _: job)
+    body = dict(action="commit", confirm=True, episode=1, revision=result["revision"], jobId="preview",
+                selected=[beat["key"], fact["key"]], blocks=blocks, notes=[])
+    for bad in ({"summary": -1}, {"summary": 2}, {"summary": True}, {"title": 0}, {"summary": "未审阅"}):
+        with pytest.raises(read.InvalidError, match="字段版本"):
+            writing.save(chapter, {**body, "variants": {beat["key"]: bad}}, jobs=jobs, connections=read.ConnectionCache())
+    body["variants"] = {beat["key"]: {"summary": 1}}
+    writing.save(chapter, body, jobs=jobs, connections=read.ConnectionCache())
+    with open_db(chapter, readonly=True) as db:
+        assert tuple(db.execute("SELECT summary,outcome,emotion FROM T2_1_beat WHERE id=105").fetchone()) == ("重逢", "团聚", 1)
+        assert tuple(db.execute("SELECT statement,description FROM T2_5_fact WHERE id=102").fetchone()) == ("已经醒来", "安好")
+
+
+@pytest.mark.parametrize("delete_first", [True, False])
+def test_organize_disputed_deletion_never_replaces_update(chapter, delete_first):
+    from storydb.llm import FakeLLM, LLMResponse
+    from storydb.serve.story_generate import analyze
+
+    blocks = [{"paragraph": n, "md": f"段落{n}", "owner": "scene:1"} for n in (1, 2)]
+    args = {"prompt": "整理", "writing": {"episode": 1, "purpose": "organize", "blocks": blocks,
+            "delta": {"changed": [{"after": b} for b in blocks]}}}
+    delete = {"operations": [{"op": "delete", "table": "T3_2_scene", "pk": {"id": 1},
+                              "values": None, "reason": "转换地点"}]}
+    update = {"operations": [["update", "T3_2_scene", {"id": 1}, {"slugline": "车站"}]]}
+    batches = [delete, update] if delete_first else [update, delete]
+    llm = FakeLLM({"story.generate": [LLMResponse(text='{"operations":[', finish_reason="length"), *batches]})
+    result = analyze({"dbPath": chapter, "args": args}, llm=llm)
+    change, = result["changes"]
+    assert change["action"] == "update" and change["after"] == {"slugline": "车站"}
+    assert change["deleteReason"] == "转换地点" and "未说明修改依据" in change["reason"]
+    assert len(result["plan"]["operations"]) == 1

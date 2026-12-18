@@ -148,6 +148,7 @@
   overflow-wrap: anywhere;
 }
 .writing-panel article,
+.prose-suggestions article,
 .writing-panel > details,
 .writing-margin article {
   margin: 10px 0;
@@ -156,6 +157,7 @@
   border-radius: 8px;
 }
 .writing-panel blockquote,
+.prose-suggestions blockquote,
 .writing-panel del {
   display: block;
   border-left: 2px solid var(--accent);
@@ -164,7 +166,9 @@
   padding: 4px 10px;
 }
 .writing-panel pre,
+.prose-suggestions pre,
 .writing-panel blockquote,
+.prose-suggestions blockquote,
 .writing-margin {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -665,15 +669,15 @@ button[aria-label]:hover:not(:disabled) {
   font-size: 13px;
   padding: 5px 10px;
 }
-.writing-panel article.ignored {
+.prose-suggestions article.ignored {
   color: var(--muted);
   background: var(--bg);
 }
-.writing-panel article.ignored > :not(.suggestion-actions) {
+.prose-suggestions article.ignored > :not(.suggestion-actions) {
   opacity: 0.65;
   filter: grayscale(1);
 }
-.writing-panel article.accepted {
+.prose-suggestions article.accepted {
   border-left: 3px solid var(--accent);
 }
 .writing .story-task-progress {

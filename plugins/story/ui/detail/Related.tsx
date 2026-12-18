@@ -53,12 +53,13 @@ export function relatedChanges(drafts: RelatedDrafts, tables: TableMeta[], lates
   })
 }
 
-export function RelatedPanel({ drafts, tables, parent, parentId, disabled, lookup, field, change }: {
+export function RelatedPanel({ drafts, tables, parent, parentId, disabled, lookup, field, change, references }: {
   drafts: RelatedDrafts
   tables: TableMeta[]
   parent: string
   parentId: number
   disabled: boolean
+  references?: { count?: number; content: ReactNode }
   lookup: (column: Column, value: unknown) => string | undefined
   field: (column: Column, value: unknown, setValue: (value: unknown) => void, fieldKey: string) => ReactNode
   change: (table: string, rows: RelatedItem[], field?: { column: Column; key: string }) => void
@@ -66,15 +67,19 @@ export function RelatedPanel({ drafts, tables, parent, parentId, disabled, looku
   const [selected, setSelected] = useState('')
   const [editing, setEditing] = useState('')
   const [limit, setLimit] = useState(30)
-  const groups = Object.keys(drafts).filter((name) => RELATION_LABELS[name])
+  const groups = Object.keys(drafts).filter((name) => RELATION_LABELS[name] && tables.some((item) => item.name === name))
   const group = groups.includes(selected) ? selected : groups.find((name) => drafts[name]?.length) ?? groups[0]
+  const referencesActive = Boolean(references) && (selected === 'references' || !group)
   const meta = tables.find((item) => item.name === group)
-  if (!group || !meta) return <div className="related-empty">这类节点没有直接管理的关联记录。</div>
-  const rows = drafts[group] ?? []
-  const anchors = meta.columns.filter((column) => column.foreignKey?.table === parent)
-  const update = (key: string, transform: (item: RelatedItem) => RelatedItem, column?: Column) =>
+  if (!referencesActive && (!group || !meta)) return <div className="related-empty">这类节点没有直接管理的关联记录。</div>
+  const rows = group ? drafts[group] ?? [] : []
+  const anchors = meta ? meta.columns.filter((column) => column.foreignKey?.table === parent) : []
+  const update = (key: string, transform: (item: RelatedItem) => RelatedItem, column?: Column) => {
+    if (!group) return
     change(group, rows.map((row) => row.key === key ? transform(row) : row), column ? { key, column } : undefined)
+  }
   const add = () => {
+    if (!group) return
     const key = `new-${crypto.randomUUID()}`
     const fields = anchors.length > 0 ? { [anchors[0]!.name]: parentId } : {}
     change(group, [{ key, fields }, ...rows])
@@ -83,38 +88,42 @@ export function RelatedPanel({ drafts, tables, parent, parentId, disabled, looku
 
   return <section className="related-browser">
     <aside aria-label="关联类别">
-      {groups.map((name) => <button key={name} aria-current={group === name ? 'page' : undefined}
+      {groups.map((name) => <button key={name} aria-current={!referencesActive && group === name ? 'page' : undefined}
         onClick={() => { setSelected(name); setEditing(''); setLimit(30) }}>
         {RELATION_LABELS[name]} <small>{drafts[name]!.filter((item) => !item.removed).length}</small>
       </button>)}
+      {references && <button aria-current={referencesActive ? 'page' : undefined}
+        onClick={() => { setSelected('references'); setEditing(''); setLimit(30) }}>正文引用 <small>{references.count ?? "…"}</small></button>}
     </aside>
     <div className="related-content">
-      <header><h2>{RELATION_LABELS[group]}</h2><button disabled={disabled} onClick={add}>新增{RELATION_LABELS[group]}</button></header>
-      {rows.length === 0 && <p className="muted">暂无关联记录</p>}
-      {rows.slice(0, limit).map((item, index) => {
-        const title = ['name', 'title', 'label', 'alias', 'statement', 'subject', 'slugline'].map((name) => item.fields[name]).find(Boolean)
-        const refs = meta.columns.filter((column) => column.foreignKey && item.fields[column.name] != null)
-          .map((column) => lookup(column, item.fields[column.name])).filter(Boolean)
-        const summary = refs.filter((value, i) => refs.indexOf(value) === i).join(' ')
-        const expanded = editing === item.key && !item.removed
-        return <article className={item.removed ? 'relation-item removed' : 'relation-item'} key={item.key}>
-          <header>
-            <div><strong>{String(title || summary || `${RELATION_LABELS[group]} ${index + 1}`)}</strong>
-              {Boolean(title && summary) && <small>{summary}</small>}</div>
-            {item.removed ? <button disabled={disabled} onClick={() => update(item.key, (row) => ({ ...row, removed: false }))}>撤销删除</button> : <>
-              <button aria-expanded={expanded} onClick={() => setEditing(expanded ? '' : item.key)}>{expanded ? '收起' : '查看与编辑'}</button>
-              <button className="danger" disabled={disabled} onClick={() => item.base
-                ? update(item.key, (row) => ({ ...row, removed: true }))
-                : change(group, rows.filter((row) => row.key !== item.key))}>删除</button>
-            </>}
-          </header>
-          {expanded && <fieldset className="field-grid relation-fields" disabled={disabled}>
-            {meta.columns.filter((column) => !column.readonly && !(anchors.length === 1 && column.name === anchors[0]!.name)).map((column) =>
-              field(column, item.fields[column.name], (value) => update(item.key, (row) => ({ ...row, fields: { ...row.fields, [column.name]: value } }), column), `${item.key}-${column.name}`))}
-          </fieldset>}
-        </article>
-      })}
-      {rows.length > limit && <button onClick={() => setLimit((value) => value + 30)}>显示更多</button>}
+      {referencesActive ? references?.content : meta && group && <>
+        <header><h2>{RELATION_LABELS[group]}</h2><button disabled={disabled} onClick={add}>新增{RELATION_LABELS[group]}</button></header>
+        {rows.length === 0 && <p className="muted">暂无关联记录</p>}
+        {rows.slice(0, limit).map((item, index) => {
+          const title = ['name', 'title', 'label', 'alias', 'statement', 'subject', 'slugline'].map((name) => item.fields[name]).find(Boolean)
+          const refs = meta.columns.filter((column) => column.foreignKey && item.fields[column.name] != null)
+            .map((column) => lookup(column, item.fields[column.name])).filter(Boolean)
+          const summary = refs.filter((value, i) => refs.indexOf(value) === i).join(' ')
+          const expanded = editing === item.key && !item.removed
+          return <article className={item.removed ? 'relation-item removed' : 'relation-item'} key={item.key}>
+            <header>
+              <div><strong>{String(title || summary || `${RELATION_LABELS[group]} ${index + 1}`)}</strong>
+                {Boolean(title && summary) && <small>{summary}</small>}</div>
+              {item.removed ? <button disabled={disabled} onClick={() => update(item.key, (row) => ({ ...row, removed: false }))}>撤销删除</button> : <>
+                <button aria-expanded={expanded} onClick={() => setEditing(expanded ? '' : item.key)}>{expanded ? '收起' : '查看与编辑'}</button>
+                <button className="danger" disabled={disabled} onClick={() => item.base
+                  ? update(item.key, (row) => ({ ...row, removed: true }))
+                  : change(group, rows.filter((row) => row.key !== item.key))}>删除</button>
+              </>}
+            </header>
+            {expanded && <fieldset className="field-grid relation-fields" disabled={disabled}>
+              {meta.columns.filter((column) => !column.readonly && !(anchors.length === 1 && column.name === anchors[0]!.name)).map((column) =>
+                field(column, item.fields[column.name], (value) => update(item.key, (row) => ({ ...row, fields: { ...row.fields, [column.name]: value } }), column), `${item.key}-${column.name}`))}
+            </fieldset>}
+          </article>
+        })}
+        {rows.length > limit && <button onClick={() => setLimit((value) => value + 30)}>显示更多</button>}
+      </>}
     </div>
   </section>
 }

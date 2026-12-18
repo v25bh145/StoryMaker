@@ -17,16 +17,20 @@ export interface Change {
   raw?: Fields
   ref?: string | null
   choices?: Record<string, Array<string | number>>
+  alternatives?: Record<string, unknown[]>
+  deleteReason?: string
   impacts?: Record<'cascade' | 'dependent' | 'blockers' | 'softRefs', Array<{ table: string; column: string; count: number }>>
 }
 
+export type PreviewVariants = Record<string, Record<string, number>>
 export type PreviewEdits = Record<string, Fields>
 const actions = { insert: '新增', update: '修改', delete: '删除' }
 
-export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, nodeTypes, disabled, showAll = false, deferClosed = false, selection }: {
+export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, nodeTypes, disabled, showAll = false, deferClosed = false, selection, variants }: {
   changes: Change[]; edits: PreviewEdits; onEdits?: (update: (current: PreviewEdits) => PreviewEdits) => void
   nodes: GraphNode[]; tables: TableMeta[]; labels: Record<string, string>; nodeTypes: Record<string, { table: string }>
   disabled: boolean; showAll?: boolean; deferClosed?: boolean
+  variants?: { selected: PreviewVariants; choose: (key: string, field: string, index: number) => void }
   selection?: { allowDelete?: boolean; excluded: string[]; toggle: (key: string) => void }
 }) {
   const t = useStoryLocale()
@@ -71,6 +75,10 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
         setExpanded((current) => current[change.key] === next ? current : { ...current, [change.key]: next })
       } : undefined}>
       <summary><b>{actions[change.action]}{RELATION_LABELS[change.type] ?? nodeLabel(change.type)}</b><span className="change-reason"><ResultMarkdown text={change.reason} inline /></span></summary>
+      {change.deleteReason && <p className="continuity-item" role="note">
+        {t('另一批建议删除此项，理由为「', 'Another batch proposed deletion because “')}{change.deleteReason}
+        {t('」。默认保留原记录，勾选后仅写入下方修改。', '”. Leave unchecked to keep the record unchanged, or select to apply only the update below.')}
+      </p>}
       {selection && (selection.allowDelete || change.action !== 'delete') && <label className="preview-selection">
         <input type="checkbox" checked={!excluded} disabled={disabled} onChange={() => selection.toggle(change.key)} />
         写入此项变更
@@ -87,6 +95,8 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
           ? options.find((option) => option.value === value)?.label ?? String(value)
           : String(value)
         const value = Object.hasOwn(edits[change.key] ?? {}, key) ? edits[change.key]?.[key] : (Object.hasOwn(change.raw ?? {}, key) ? change.raw?.[key] : change.after[key])
+        const alternatives = change.alternatives?.[key]
+        const variant = variants?.selected[change.key]?.[key] ?? 0
         const editable = onEdits && change.editable?.includes(key)
         const choices = change.choices?.[key] ?? column?.enum
         const numeric = /INT|REAL|NUM/i.test(column?.type ?? '')
@@ -97,7 +107,16 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
           <strong>{label}</strong>
           {key in change.before && <div className="before">{render(change.before[key])}</div>}
           {key in change.after && <div className="after">
-            {!editable ? render(value) : options ? <select aria-label={`修改${label}`} value={String(value ?? '')} disabled={disabled || excluded}
+            {variants && alternatives?.length ? <>
+              <label className="summary-variant">
+                {t('分批建议', 'Batch suggestions')}
+                <select aria-label={`${label}${t('版本', ' version')}`} disabled={disabled || excluded} value={variant}
+                  onChange={(event) => variants.choose(change.key, key, Number(event.target.value))}>
+                  {alternatives.map((_, index) => <option value={index} key={index}>{index + 1} / {alternatives.length}</option>)}
+                </select>
+              </label>
+              {render(alternatives[variant])}
+            </> : !editable ? render(value) : options ? <select aria-label={`修改${label}`} value={String(value ?? '')} disabled={disabled || excluded}
               onChange={(event) => choose(change, key, options.find((option) => String(option.value) === event.target.value)?.value ?? null)}>
               <option value="">（空）</option>
               {options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}

@@ -110,7 +110,7 @@ def build_record_routes(
 
     async def memory_preview(request: Request) -> JSONResponse:
         body = await _body(request)
-        return await guard(lambda: {"memory": memory.build(connections.get(project_path(request)), body)})
+        return await guard(lambda: {"memory": memory.build(connections.get(project_path(request)), body, preview=True)})
 
     async def apply_summary(request: Request) -> JSONResponse:
         body = await _body(request)

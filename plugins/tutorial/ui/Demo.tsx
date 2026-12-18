@@ -18,9 +18,7 @@ const captions = {
   assistant: ['侧栏创作助手的自动输出方式', 'Automatic response mode in Writing Assistant'],
   reply: ['侧栏创作助手的仅回答模式', 'Reply Only in Writing Assistant'],
   tracks: ['轨道中的场景、拍和镜头', 'Scenes, beats and shots in Tracks'],
-  order: ['编排中的稿件和章节顺序', 'Manuscript and chapter order in Arrangements'],
   save: ['故事设置中的保存按钮', 'Save button in Story Settings'],
-  arrange: ['渲染任务的稿件与输出目录选项', 'Manuscript and output folder for Write Chapters'],
   blank: ['新建故事库中的空白故事库表单', 'Blank Library form in New Story Library'],
   seed: ['从一句话创建的设想与开场方案数量', 'Premise and number of openings'],
   text: ['导入文本的源文件和保存位置', 'Source and save location for Import Text'],
@@ -46,7 +44,6 @@ export function lessonScreen(id: string, option: string | undefined, step: numbe
     case 'video': return step ? 'tracks' : 'video'
     case 'models': return (['models', 'vision', 'save'] as const)[step]
     case 'template': return option === 'extract' ? 'extract' : 'template'
-    case 'arrange': return wizard && !step ? 'order' : 'arrange'
     case 'tasks': return 'tasks'
     default: return option === 'seed' || option === 'text' || option === 'video' ? option : 'blank'
   }

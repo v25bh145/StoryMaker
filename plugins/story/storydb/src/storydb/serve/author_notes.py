@@ -133,8 +133,8 @@ def mutate(path, action, body, *, jobs, connections):
 def split_references(items):
     if items is None:
         return [], []
-    if not isinstance(items, list) or len(items) > 100:
-        raise read.InvalidError("最多引用 100 个故事节点或批注")
+    if not isinstance(items, list):
+        raise read.InvalidError("故事节点或批注引用无效")
     nodes, notes = [], []
     for item in items:
         if isinstance(item, dict) and item.get("type") == "annotation":

@@ -68,7 +68,13 @@ To rewrite a beat, describe what should happen in the summary and click 分析�
 
 Select text in a summary and right-click to add a note. You can also annotate a whole node or field, then find the note in Annotations in the sidebar.
 
-Open Writing Assistant in the sidebar and type `/` to reference a character, plot point, or note. Choose Reply Only to discuss the story. In Automatic mode the assistant can propose library changes, which you can review and apply individually.
+The in-page assistant starts with the chapter’s related records pinned and manuscript text enabled. When a manuscript and specific chapters are selected together, only those chapters contribute text. The same rule applies to scenes and shots. Compare Changes lets you restore individual passages or confirm a full chapter reset. Analyzing changes for the library uses the whole current chapter and its selected records and links. If the model cuts off a response, StoryMaker can split the edits into smaller batches and combine the results into one preview. When batches suggest different values for the same field, the preview defaults to the first change. Use Batch suggestions to switch versions. If one batch proposes deleting a record and another proposes updating it, the record stays unchanged unless you select the update. Unmatched records are flagged for review.
+
+Each context list has its own search and type filter. Bulk actions apply to all matches. Choosing a narrative position includes all beats up to that point. The 由llm预处理选择上下文 button sends the task, candidate record information, and any active chapter draft to your configured language model. You can review the new pins before sending the main request. The model’s context window still limits the size of a request.
+
+Writing Assistant defaults to Edit content. Choose Reply Only for discussion or Automatic to let the assistant decide. Type `/` in the sidebar to reference a character, plot point, or note. In objective view, the sidebar includes the current chapter draft by default. You can select a different chapter or choose No draft. This setting is independent of the option to include text from story records.
+
+Both assistants can suggest inserting, replacing, or deleting paragraphs. Accepted suggestions update the chapter draft. Review them in Writing before saving to the library. Confirm library changes separately. Saving a chapter without analysis preserves empty scenes and shots without adding blank lines. An entirely empty chapter retains one editable paragraph.
 
 <p align="center">
   <img src="docs/assets/readme/preview.png" alt="A beat change preview showing the original summary, suggested revision, and Apply Changes button" width="880"><br>

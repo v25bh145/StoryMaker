@@ -653,6 +653,13 @@ export function Page(props: Props) {
         <Compare
           {...{ work, rows, close }}
           disabled={locked || props.stale}
+          revertAll={() => {
+            // Reverse adjacent removals at the same insertion point, keeping unaffected anchors intact.
+            const patches = rows.filter((row) => row.kind).reverse().map(({ index, before, after }) => ({
+              index, count: after ? 1 : 0, insert: before ? [before] : [],
+            }))
+            patchBlocks(editor, blocks, patches, '撤销全部正文改动')
+          }}
           revert={({ index, before, after }) =>
             patchBlocks(
               editor,

@@ -27,6 +27,7 @@ const KIND_LABEL: Record<string, string> = {
   render: '渲染',
   fake: '假作业',
   story_seed: '生成开场方案',
+  story_context: '由llm预处理选择上下文',
   story_generate: '创作助手',
   beat_summary: '从摘要整理拍',
   continuity: '连续性校验',

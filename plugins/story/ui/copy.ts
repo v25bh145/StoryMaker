@@ -72,6 +72,7 @@ export const FIELD_LABELS: Record<string, string> = {
   start_ms: '起点（毫秒）', end_ms: '终点（毫秒）', shot_size: '景别', camera_pos: '机位', camera_mov: '运镜',
   camera_zoom: '镜头变焦', camera_angle: '机位角度', effect: '画面效果', rules_text: '内部规矩',
   type_before: '原类型', type_after: '新类型', duration_hint: '时长提示', names: '别名', author: '作者',
+  body_md: '正文',
 
 }
 

@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import type { Editor } from '@tiptap/core'
 import type { GraphNode } from '../graph/model'
 import { TaskProgress } from '../TaskProgress'
-import { patchBlocks, type Patch } from './changes'
+import { patchBlocks } from './changes'
+import { ProseSuggestions, type Suggestion } from './ProseSuggestions'
 import { SkillPicker } from '../Skills'
-import { StoryMemory, type MemoryResult, type MemoryOptions } from '../StoryMemory'
+import { OutputMode, type AssistantMode, StoryMemory, type MemoryResult, type MemoryOptions } from '../StoryMemory'
 import { StoryReply } from '../ResultMarkdown'
 import { useStoryJob, isStoryJobActive } from '../useStoryJob'
 import { call, messageOf } from '../api'
@@ -12,9 +13,8 @@ import { FIELD_LABELS } from '../copy'
 import type { TableMeta } from '../detail/Related'
 import { reviewIssueLabel } from '../panels'
 import type { ReviewRow } from '../types'
-import { ChangePreview, type Change } from '../detail/ChangePreview'
+import { ChangePreview, type Change, type PreviewVariants } from '../detail/ChangePreview'
 import {
-  type Block,
   type Work,
   type Chapter,
   type Anchor,
@@ -22,17 +22,10 @@ import {
   delta,
   units,
   baseFor,
-  parseBlocks,
   restoreAnchors,
+  storedBlocks,
 } from './model'
 
-type Suggestion = {
-  paragraph: number
-  original: string
-  text: string
-  op: 'before' | 'after' | 'delete' | 'replace'
-  reason: string
-}
 type Generated = {
   memory?: MemoryResult
   issues?: ReviewRow[]
@@ -143,14 +136,11 @@ export function Assistant({
   locked: boolean
 }) {
   const [prompt, setPrompt] = useState('')
-  const [memory, setMemory] = useState<MemoryOptions>({})
+  const [memory, setMemory] = useState<MemoryOptions>({ bodies: true })
   const [snapshot, setSnapshot] = useState(work.value.blocks)
-  type Acceptance = { original: Block; inserted: Block[]; removed: boolean; order: number }
-  const [accepted, setAccepted] = useState<Record<number, Acceptance>>({})
-  const [ignored, setIgnored] = useState<number[]>([])
   const [skills, setSkills] = useState<string[]>([])
-  const [mode, setMode] = useState('auto')
-  const { start, busy, status, result } = useGeneration(dbPath)
+  const [mode, setMode] = useState<AssistantMode>('edit')
+  const { start, busy, status, result, id: jobId } = useGeneration(dbPath)
   const blocks = work.value.blocks
   const writing = {
     purpose: 'assist',
@@ -158,74 +148,14 @@ export function Assistant({
     selection: anchor?.quote,
     position: anchor?.start,
     delta: delta(work.original, blocks),
-    current: blocks.map((b, i) => ({ paragraph: i + 1, md: b.md })),
+    current: blocks.map((b, i) => ({ paragraph: i + 1, md: b.md, owner: b.owner })),
+    references: work.value.links.filter((link) => link.start >= 0).map((link) => ({ key: link.target })),
   }
   const send = () => {
     setSnapshot(blocks)
-    setAccepted({})
-    setIgnored([])
     void start({ prompt, memory, writing, mode }, skills)
   }
   const suggestions = result?.suggestions ?? []
-  const indexOf = (s: Suggestion) => {
-    const original = snapshot[s.paragraph - 1]
-    return original?.md === s.original ? blocks.findIndex((b) => b.id === original.id && b.md === s.original) : -1
-  }
-  const blockIds = new Set(blocks.map((block) => block.id))
-  const applied = (n: number) => {
-    const change = accepted[n]
-    if (!change) return false
-    return (change.removed && indexOf(suggestions[n]) < 0)
-      || change.inserted.some((block) => block.id !== change.original.id && blockIds.has(block.id))
-  }
-  const available = suggestions
-    .map((_, n) => n)
-    .filter((n) => !applied(n) && !ignored.includes(n) && indexOf(suggestions[n]) >= 0)
-  const apply = (indices: number[]) => {
-    if (locked) return
-    const patches: Patch[] = []
-    const next = { ...accepted }
-    const used = new Set<number>()
-    for (const n of indices) {
-      const s = suggestions[n]
-      const i = indexOf(s)
-      if (i < 0 || used.has(i) || ignored.includes(n) || applied(n)) continue
-      const original = blocks[i]
-      const removed = s.op === 'delete' || s.op === 'replace'
-      const earlier = accepted[n]?.original.id === original.id ? accepted[n].inserted : undefined
-      const inserted = earlier?.length ? earlier.map((block) => ({ ...block, owner: original.owner }))
-        : s.op === 'delete' ? [] : parseBlocks(editor, s.text, original.owner)
-      if (s.op !== 'delete' && !s.text.trim()) continue
-      if (s.op === 'replace') inserted[0].id = original.id
-      patches.push({ index: i + Number(s.op === 'after'), count: Number(removed), insert: inserted })
-      next[n] = { original, inserted, removed, order: s.paragraph - 1 }
-      used.add(i)
-    }
-    // ProseMirror always keeps one editable paragraph.
-    if (patches.length === blocks.length && patches.every((p) => p.count && !p.insert.length))
-      patches[0].insert.push(...parseBlocks(editor, '', blocks[patches[0].index].owner))
-    if (patchBlocks(editor, blocks, patches, '采纳创作建议')) setAccepted(next)
-  }
-  const inverse = (a: Acceptance): Patch | undefined => {
-    let index = blocks.findIndex((b) => b.id === a.inserted[0]?.id)
-    if (a.inserted.length) {
-      if (index < 0 || !a.inserted.every((b, j) => blocks[index + j]?.id === b.id && blocks[index + j].md === b.md))
-        return
-    } else {
-      // Adjacent deletions may be undone in any order.
-      if (blocks.some((b) => b.id === a.original.id)) return
-      const following = new Set(snapshot.slice(a.order + 1).map((b) => b.id))
-      for (const entry of Object.values(accepted)) {
-        if (entry.order > a.order) entry.inserted.forEach((b) => following.add(b.id))
-      }
-      index = blocks.findIndex((b) => following.has(b.id))
-      if (index < 0) index = blocks.length
-    }
-    return { index, count: a.inserted.length, insert: a.removed ? [a.original] : [] }
-  }
-  const undo = (patch: Patch) => {
-    if (!locked) patchBlocks(editor, blocks, [patch], '取消采纳创作建议')
-  }
   return (
     <section className="writing-panel" role="dialog" aria-label="页内创作助手">
       <button className="writing-close" title="关闭 Esc" aria-label="关闭" onClick={close}>
@@ -242,19 +172,13 @@ export function Assistant({
       <StoryMemory
         dbPath={dbPath}
         nodes={nodes}
-        args={{ prompt }}
+        args={{ prompt, writing }}
         value={memory}
         sent={result?.memory}
         onChange={setMemory}
         disabled={busy}
       />
-      <label className="writing-mode">
-        输出方式
-        <select disabled={busy} value={mode} onChange={(e) => setMode(e.target.value)}>
-          <option value="auto">自动</option>
-          <option value="reply">仅回答</option>
-        </select>
-      </label>
+      <OutputMode value={mode} onChange={setMode} disabled={busy} />
       <SkillPicker value={skills} onChange={setSkills} disabled={busy} />
       <details>
         <summary>正文增量改动 {writing.delta.changed.length + writing.delta.removed.length} 段</summary>
@@ -266,48 +190,9 @@ export function Assistant({
       {status}
       {result?.reply && <StoryReply text={result.reply} label="助手回答" />}
       {!!suggestions.length && (
-        <div className="suggestion-actions">
-          <button className="primary" disabled={locked || !available.length} onClick={() => apply(available)}>
-            全部采纳
-          </button>
-          <small>已忽略 {ignored.length} 条</small>
-        </div>
+        <ProseSuggestions key={jobId} {...{ editor, blocks, suggestions, snapshot, locked, locate }}
+          patch={(patches, label) => Boolean(patchBlocks(editor, blocks, patches, label))} />
       )}
-      {suggestions.map((s, n) => {
-        const done = applied(n) ? accepted[n] : undefined
-        const skipped = ignored.includes(n)
-        const patch = done && inverse(done)
-        const i = done ? (patch?.index ?? -1) : indexOf(s)
-        const valid = i >= 0
-        return (
-          <article key={n} className={skipped ? 'ignored' : done ? 'accepted' : ''}>
-            <b>
-              第 {s.paragraph} 段 {{ before: '段前插入', after: '段后插入', replace: '替换', delete: '删除' }[s.op]}
-            </b>
-            <p>{s.reason}</p>
-            <blockquote>{s.original}</blockquote>
-            {s.op !== 'delete' && <pre>{s.text}</pre>}
-            {!valid && <p role="alert">目标已变化，请核对正文后重新生成。</p>}
-            <div className="suggestion-actions">
-              <button disabled={!valid} onClick={() => locate(Math.min(i, blocks.length - 1))}>
-                定位
-              </button>
-              <button
-                disabled={locked || !valid || skipped}
-                onClick={() => (done ? patch && undo(patch) : apply([n]))}
-              >
-                {done ? '取消采纳' : '采纳'}
-              </button>
-              <button
-                disabled={!!done}
-                onClick={() => setIgnored(skipped ? ignored.filter((j) => j !== n) : [...ignored, n])}
-              >
-                {skipped ? '取消忽略' : '忽略'}
-              </button>
-            </div>
-          </article>
-        )
-      })}
       <button className="writing-action" onClick={(e) => e.currentTarget.closest('section')?.scrollTo({ top: 0 })}>
         ↑ 回到顶部
       </button>
@@ -347,10 +232,11 @@ export function Review({
   const [schema, setSchema] = useState<{ tables: TableMeta[]; nodeTypes: Record<string, { table: string }> }>()
   const [submitted, setSubmitted] = useState('')
   const input = JSON.stringify({ memory, skills })
+  const [variants, setVariants] = useState<PreviewVariants>({})
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const generation = useGeneration(dbPath)
   const changes = generation.result?.changes ?? []
-  const enabled = (c: Change) => overrides[c.key] ?? c.action !== 'delete'
+  const enabled = (c: Change) => overrides[c.key] ?? (c.action !== 'delete' && !c.deleteReason)
   const selected = changes.filter(enabled).map((c) => c.key)
   const excluded = changes.filter((c) => !enabled(c)).map((c) => c.key)
   useEffect(() => {
@@ -373,46 +259,28 @@ export function Review({
       .catch((e) => setError(messageOf(e)))
   }, [])
   const diff = delta(snapshot.original, blocks)
+  const writing = {
+    episode: id,
+    purpose: 'organize',
+    delta: diff,
+    removedOwners: diff.removed.map((b) => snapshot.original[b.paragraph - 1].owner),
+    references: snapshot.value.links
+      .filter((l) => l.start >= 0 && targets.has(l.target))
+      .map((l) => ({ source: l.quote, target: targets.get(l.target), key: l.target })),
+    owners: owners.filter((o) => !o.key.startsWith('new:'))
+      .map((o) => ({ key: o.key, title: o.title, scene: o.scene })),
+    blocks: blocks.map((b, i) => ({
+      paragraph: i + 1,
+      md: b.md,
+      owner: b.owner.startsWith('new:') ? null : b.owner,
+    })),
+  }
   const analyze = () => {
     setSubmitted(input)
     setOverrides({})
+    setVariants({})
     setError('')
-    const references = snapshot.value.links
-      .filter((l) => l.start >= 0 && targets.has(l.target))
-      .map((l) => ({ source: l.quote, target: targets.get(l.target), key: l.target }))
-    const changed = new Set(diff.changed.map((c) => c.after.paragraph))
-    const affected = new Set([...changed, ...diff.removed.map((b) => b.paragraph)])
-    const excerpt = blocks.flatMap((b, i) => {
-      const paragraph = i + 1
-      if (![i, paragraph, i + 2].some((n) => affected.has(n))) return []
-      return [
-        {
-          paragraph,
-          md: changed.has(paragraph) ? '' : b.md.slice(0, 120),
-          owner: b.owner.startsWith('new:') ? null : b.owner,
-        },
-      ]
-    })
-    const removedOwners = diff.removed.map((b) => snapshot.original[b.paragraph - 1].owner)
-    const relevant = new Set([...excerpt.map((b) => b.owner), ...removedOwners])
-    void generation.start(
-      {
-        prompt,
-        memory,
-        writing: {
-          episode: id,
-          purpose: 'organize',
-          delta: diff,
-          removedOwners,
-          references,
-          owners: owners
-            .filter((o) => relevant.has(o.key) && !o.key.startsWith('new:'))
-            .map((o) => ({ key: o.key, title: o.title, scene: o.scene })),
-          blocks: excerpt,
-        },
-      },
-      skills
-    )
+    void generation.start({ prompt, memory, writing }, skills)
   }
   const stale =
     invalid ||
@@ -430,14 +298,10 @@ export function Review({
     try {
       const latest = await call<Library>('story.library', { path: dbPath })
       if (baseFor(latest, id) !== snapshot.base) throw new Error('正文已变化，请刷新后重试')
-      // Validate anchors against the same Markdown and empty sections that will be loaded after commit.
-      const stored = [...units(lib, id), ...newScenes].flatMap(({ key }) => {
-        const md = blocks
-          .filter((b) => b.owner === key)
-          .map((b) => b.md)
-          .join('\n\n')
-        return parseBlocks(editor, md, key)
-      })
+      const stored = storedBlocks(editor, [...units(lib, id), ...newScenes].map((unit) => ({
+        ...unit,
+        md: blocks.filter((b) => b.owner === unit.key).map((b) => b.md).join('\n\n'),
+      })))
       const { notes, links } = restoreAnchors(editor, { ...snapshot.value, blocks: stored })
       await call(
         'story.writeChapter',
@@ -452,6 +316,7 @@ export function Review({
             notes,
             newScenes,
             selected: direct ? [] : selected,
+            variants: direct ? undefined : variants,
             jobId: direct ? undefined : generation.id,
           },
         },
@@ -485,7 +350,7 @@ export function Review({
             <StoryMemory
               dbPath={dbPath}
               nodes={nodes}
-              args={{ prompt }}
+              args={{ prompt, writing }}
               value={memory}
               onChange={setMemory}
               disabled={generation.busy || saving}
@@ -495,6 +360,9 @@ export function Review({
             {!generation.busy && generation.status}
             {generation.result && <h3>节点与关联</h3>}
             {generation.result?.reply && <p>{generation.result.reply}</p>}
+            {changes.some((c) => c.alternatives && Object.keys(c.alternatives).length) && (
+              <p>部分字段有多份分批建议，默认采用首个有改动的版本，可在对应字段切换。</p>
+            )}
             {generation.result && !changes.length && <p>没有节点或关联变更。</p>}
             {!!generation.result?.issues?.length && (
               <div className="continuity-item" role="status">
@@ -517,6 +385,12 @@ export function Review({
                 nodeTypes={schema?.nodeTypes ?? {}}
                 disabled={saving || generation.busy}
                 showAll
+                variants={{
+                  selected: variants,
+                  choose: (key, field, index) => setVariants((prev) => ({
+                    ...prev, [key]: { ...prev[key], [field]: index },
+                  })),
+                }}
                 selection={{
                   allowDelete: true,
                   excluded,

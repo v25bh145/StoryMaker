@@ -30,6 +30,7 @@ KINDS: dict[str, JobKind] = {name: JobKind(name) for name in WRITE_KINDS}
 
 
 KINDS["beat_summary"] = JobKind("beat_summary", writes=False)
+KINDS["story_context"] = JobKind("story_context", writes=False)
 KINDS["story_generate"] = JobKind("story_generate", writes=False)
 KINDS["story_seed"] = JobKind("story_seed", writes=False)
 KINDS["continuity"] = JobKind("continuity", writes=False)

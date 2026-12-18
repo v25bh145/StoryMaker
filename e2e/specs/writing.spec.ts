@@ -101,6 +101,11 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     await frame.getByLabel('显示侧边栏').click()
     await frame.locator('.writing-bar [aria-label=创作助手]').click()
     await expect(frame.getByRole('dialog', { name: '页内创作助手' })).toBeVisible()
+    const picker = frame.getByRole('dialog', { name: '页内创作助手' }).locator('.story-memory')
+    await picker.locator(':scope > summary').click()
+    await expect(picker.getByLabel('传入正文')).toBeChecked()
+    await expect(picker.getByRole('region', { name: '已固定节点' })).toContainText('旧码头')
+    await picker.locator(':scope > summary').click()
     await frame.locator('.writing-panel textarea').fill('检查本章')
     await frame.getByRole('button', { name: '发送', exact: true }).click()
     await expect(frame.getByText('可以照应前文。')).toBeVisible({ timeout: 12000 })
@@ -222,9 +227,26 @@ test('空库写作、跨段批注与关联、确认入库并重开', async ({ tm
     await body.locator('p').first().click()
     await sm.page.keyboard.press('End')
     await sm.page.keyboard.insertText('额外内容')
+    await body.locator('p').last().click()
+    await sm.page.keyboard.press('End')
+    await sm.page.keyboard.press('Enter')
+    await sm.page.keyboard.insertText('未保存的末段')
     await restored.getByRole('button', { name: '查看对比改动' }).click()
-    await compare.getByTitle('恢复到库中正文').click()
+    await compare.getByRole('button', { name: '全部撤销' }).click()
+    await expect(compare.getByRole('alertdialog')).toContainText('全部 2 处')
+    await compare.getByRole('button', { name: '取消' }).click()
+    await expect(body).toContainText('额外内容')
+    await expect(body).toContainText('未保存的末段')
+    await compare.getByRole('button', { name: '全部撤销' }).click()
+    await compare.getByRole('button', { name: '确认全部撤销' }).click()
+    await expect(compare.getByRole('button', { name: '全部撤销' })).toBeDisabled()
+    await expect(body.locator('p')).toHaveText(['程青登船。', '船开了。', '终于到了。'])
     await compare.getByLabel('关闭').click()
+    await sm.command('app.undo')
+    await expect(body).toContainText('额外内容')
+    await expect(body).toContainText('未保存的末段')
+    await sm.command('app.redo')
+    await expect(body.locator('p')).toHaveText(['程青登船。', '船开了。', '终于到了。'])
     await expect(body.locator('.note-mark')).toHaveCount(2)
     await expect(body.locator('.link-mark')).toHaveCount(2)
     await expect(restored.locator('.crumbs b.modified')).toHaveCount(0)
@@ -479,7 +501,9 @@ with sqlite3.connect(sys.argv[1]) as db:
     await expect.poll(async () => (await sm.windows({ typeId: 'story-detail' })).length).toBe(1)
     const [group] = await sm.windows({ typeId: 'story-detail' })
     const detail = sm.frame(group.id)
-    await detail.getByRole('button', { name: '正文', exact: true }).click()
+    await expect(detail.getByRole('button', { name: '正文', exact: true })).toHaveCount(0)
+    await detail.getByRole('button', { name: '关联记录', exact: true }).click()
+    await detail.getByRole('button', { name: '正文引用 1', exact: true }).click()
     const backlink = detail.locator('.detail-body-links li').filter({ hasText: '林舟' })
     await expect(backlink.locator('blockquote')).toHaveText('林舟')
     await backlink.getByRole('button', { name: /涨潮/ }).click()
@@ -492,6 +516,143 @@ with sqlite3.connect(sys.argv[1]) as db:
     await expect(frame.getByRole('button', { name: '图谱', exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(frame.locator('.graph-selection strong')).toContainText('涨潮')
   } finally {
+    await sm.dispose()
+  }
+})
+
+test('分批整理可切换同一字段的建议，更新与删除冲突时默认保留原记录', async ({ tmpDir }) => {
+  test.skip(!hasStoryTestPython)
+  const db = path.join(tmpDir, 'review.db')
+  execFileSync(python, ['-c', `
+from storydb.db import create_db
+import sys
+with create_db(sys.argv[1]) as db:
+ db.executescript("""
+ INSERT INTO T0_1_meta(title) VALUES ('海雾');
+ INSERT INTO T3_5_manuscript(id,title,form) VALUES(1,'海雾','novel');
+ INSERT INTO T3_1_episode(id,no,manuscript_id,title) VALUES(1,1,1,'起航');
+ INSERT INTO T3_2_scene(id,episode_id,ordinal,slugline,body_md) VALUES
+ (1,1,1,'港口','雾散了。'), (2,1,2,'海面','船开了。');
+ """)
+`, db])
+  const sm = await StoryMakerApp.launch({
+    userDataDir: tmpDir, env: { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1' },
+  })
+  const model = await fakeModel((_, input) => {
+    const range = JSON.parse(input)['本批范围']
+    if (!range) return '{"operations":[["update","T3_2_scene'
+    const first = range['改动序号'][0] === 1
+    return {
+      operations: [
+        ['update', 'T3_2_scene', { id: 1 }, { slugline: first ? '码头' : '旧码头' }, '靠岸'],
+        first ? ['delete', 'T3_2_scene', { id: 2 }, null, '离开海面']
+          : ['update', 'T3_2_scene', { id: 2 }, { slugline: '外海' }, '船驶向外海'],
+      ],
+    }
+  })
+  try {
+    await sm.request('plugin:story', 'story.settings.set', {
+      llm: { model: 'model', baseUrl: model.baseUrl, key: 'test' },
+    })
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    const paragraphs = frame.locator('.writing-editor p')
+    await expect(paragraphs).toHaveCount(2)
+    for (const p of [paragraphs.first(), paragraphs.last()]) {
+      await p.click()
+      await sm.page.keyboard.press('Home')
+      await sm.page.keyboard.insertText('又')
+    }
+    await frame.locator('.writing-bar [aria-label=整理入库]').click()
+    const review = frame.locator('.review-body')
+    await review.getByText('分析入库内容').click()
+    await expect(review.locator('.summary-variant select')).toBeVisible({ timeout: 15000 })
+    const disputed = review.locator('.summary-change').filter({ hasText: '离开海面' })
+    await expect(disputed.getByRole('checkbox')).not.toBeChecked()
+    await review.locator('.summary-variant select').selectOption('1')
+    await expect(review.locator('.after').filter({ hasText: '旧码头' })).toBeVisible()
+    await review.getByText('确认并写入').click()
+    await expect(review).toHaveCount(0)
+    const library = await sm.request<{ scenes: { slugline: string }[] }>('plugin:story', 'story.library', { path: db })
+    expect(library.scenes.map((s) => s.slugline)).toEqual(['旧码头', '海面'])
+  } finally {
+    model.close()
+    await sm.dispose()
+  }
+})
+
+test('侧边栏和页内助手共用正文建议，清空整场后直接写入不补空行', async ({ tmpDir }) => {
+  test.skip(!hasStoryTestPython)
+  const db = path.join(tmpDir, 'assistant.db')
+  execFileSync(python, ['-c', `
+from storydb.db import create_db
+import sys
+with create_db(sys.argv[1]) as db:
+ db.executescript("""
+ INSERT INTO T0_1_meta(title) VALUES ('渡口');
+ INSERT INTO T3_5_manuscript(id,title,form) VALUES(1,'渡口','novel');
+ INSERT INTO T3_1_episode(id,no,manuscript_id,title) VALUES(1,1,1,'开场');
+ INSERT INTO T3_2_scene(id,episode_id,ordinal,body_md) VALUES
+ (1,1,1,'天亮。'), (2,1,2,'登船。'), (3,1,3,'旧结尾。');
+ """)
+`, db])
+  const sm = await StoryMakerApp.launch({
+    userDataDir: tmpDir, env: { STORYMAKER_STORY_PYTHON: python, STORYMAKER_STORY_SKIP_IMPORT: '1' },
+  })
+  let input: Record<string, any> = {}
+  const model = await fakeModel((_, raw) => {
+    input = JSON.parse(raw)
+    return {
+      suggestions: [
+        { paragraph: 1, op: 'before', text: '海风起。', reason: '环境' },
+        { paragraph: 2, op: 'replace', text: '客人登船。', reason: '主语' },
+        { paragraph: 3, op: 'delete', reason: '删除结尾' },
+      ],
+    }
+  })
+  try {
+    await sm.request('plugin:story', 'story.settings.set', { llm: { model: 'model', baseUrl: model.baseUrl, key: 'test' } })
+    const { groupId } = await sm.request<{ groupId: string }>('plugin:story', 'story.openGraph', { path: db })
+    const frame = sm.frame(groupId)
+    const editor = frame.locator('.writing-editor')
+    await expect(editor.locator('p')).toHaveCount(3)
+    await frame.locator('.writing-bar [aria-label=创作助手]').click()
+    const inline = frame.getByRole('dialog', { name: '页内创作助手' })
+    await expect(inline.getByLabel('输出方式')).toHaveValue('edit')
+    await expect(inline.getByLabel('输出方式').locator('option')).toHaveText(['修改内容', '仅回答', '自动'])
+    await inline.locator('.writing-close').click()
+    await editor.locator('p').first().click()
+    await sm.page.keyboard.press('Home')
+    await sm.page.keyboard.insertText('等到')
+    await frame.locator('.story-sidebar').getByRole('button', { name: '创作助手' }).click()
+    const side = frame.locator('.generate-story')
+    await expect(side.getByLabel('输出方式')).toHaveValue('edit')
+    await expect(side.getByLabel('正文草稿')).toHaveValue('1')
+    await side.getByRole('textbox', { name: '创作提示' }).fill('补充开场，改写登船，删掉结尾')
+    await side.getByRole('button', { name: '发送', exact: true }).click()
+    await expect(side.locator('.prose-suggestions article')).toHaveCount(3, { timeout: 15000 })
+    expect(input['输出方式']).toBe('修改内容')
+    expect(input['正文草稿'].current[0].md).toBe('等到天亮。')
+    await side.getByText('全部采纳').click()
+    await expect(side.getByText('取消采纳')).toHaveCount(3)
+    await side.getByText('取消采纳').last().click()
+    await side.getByText('采纳', { exact: true }).click()
+    await side.getByText('查看章节正文').click()
+    const expected = ['海风起。', '等到天亮。', '客人登船。']
+    await expect(editor.locator('p')).toHaveText(expected)
+    await sm.command('app.undo')
+    await expect(editor.locator('p')).toHaveCount(4)
+    await sm.command('app.redo')
+    await expect(editor.locator('p')).toHaveText(expected)
+    await frame.locator('.writing-bar [aria-label=整理入库]').click()
+    await frame.getByText('不分析直接写入').click()
+    await expect(frame.locator('.review-body')).toHaveCount(0)
+    await expect(editor.locator('p')).toHaveText(expected)
+    const lib = await sm.request<{ scenes: { body_md: string }[] }>('plugin:story', 'story.library', { path: db })
+    expect(lib.scenes.map(s => s.body_md)).toEqual(['海风起。\n\n等到天亮。', '客人登船。', ''])
+    await expect(frame.locator('.crumbs .modified')).toHaveCount(0)
+  } finally {
+    model.close()
     await sm.dispose()
   }
 })

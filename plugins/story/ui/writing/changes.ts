@@ -84,7 +84,8 @@ export function lineChanges(original: Block[], current: Block[]) {
 export type Patch = { index: number; count: number; insert: Block[] }
 
 // One transaction keeps unrelated annotations mapped and gives bulk acceptance one history entry.
-export function patchBlocks(editor: Editor, current: Block[], patches: Patch[], label: string) {
+export function patchBlocks(editor: Editor, current: Block[], patches: Patch[], label: string,
+  applied?: (tr: Editor['state']['tr']) => void) {
   if (!patches.length || editor.isDestroyed || editor.view.composing) return
   const { tr, doc } = editor.state
   const root = doc.resolve(0)
@@ -109,5 +110,6 @@ export function patchBlocks(editor: Editor, current: Block[], patches: Patch[], 
   tr.setMeta('writingBlocks', blocks)
   tr.setMeta('writingHistory', label)
   editor.view.dispatch(tr)
+  applied?.(tr)
   return blocks
 }

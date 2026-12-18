@@ -297,8 +297,8 @@ def _execute(db: StoryDB, args: dict, plan: dict, edits=None, *, resolved_relate
 
 def explicit_references(db: StoryDB, references, text: str = "") -> list[dict]:
     references = [] if references is None else references
-    if not isinstance(references, list) or len(references) > 100:
-        raise read.InvalidError("最多引用 100 个故事节点")
+    if not isinstance(references, list):
+        raise read.InvalidError("故事节点引用无效")
     explicit = {}
     for reference in [*references, *({"type": kind, "id": int(raw_id)} for kind, raw_id, _ in REFERENCE.findall(text))]:
         kind = reference.get("type") if isinstance(reference, dict) else None

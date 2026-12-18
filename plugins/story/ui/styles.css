@@ -118,7 +118,7 @@ body {
   word-break: break-all;
 }
 
-button {
+button, details.story-memory button, details.story-memory button.primary {
   font: inherit;
   padding: 4px 10px;
   border: 1px solid var(--line);
@@ -129,12 +129,12 @@ button {
   align-self: flex-start;
 }
 
-button.primary {
+button.primary, details.story-memory button.primary {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-button:disabled {
+button:disabled, details.story-memory button:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -686,15 +686,30 @@ button.ghost {
 .skill-history-list label { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
 .skill-history-list button { flex-shrink: 0; }
 
+details.story-memory { color: var(--fg); font-size: 13px; line-height: 1.5; min-width: 0; }
+details.story-memory button { text-align: center; white-space: nowrap; }
+details.story-memory button:hover:not(:disabled) { color: var(--accent); background: var(--bg); border-color: var(--accent); }
+details.story-memory :is(input:not([type="checkbox"]), select, textarea) {
+  font: inherit; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--card); color: var(--fg); min-width: 0; max-width: 100%; min-height: 0;
+}
+details.story-memory small { margin: 0 0 0 6px; }
+details.story-memory .memory-filter label:last-child { flex: 1 1 130px; }
+details.story-memory .memory-filter input { width: 100%; }
 .story-memory { margin: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .story-memory > summary, .memory-entry > summary { cursor: pointer; }
 .story-memory > summary { font-weight: 650; }
 .memory-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 8px 0; }
-.memory-controls label { display: grid; gap: 3px; min-width: 95px; }
-.memory-controls select { max-width: 240px; }
+.memory-controls label { display: grid; gap: 3px; min-width: 95px; max-width: 100%; }
+.memory-controls > button { align-self: end; }
+details.story-memory .memory-controls select { max-width: min(100%, 240px); }
+.memory-controls .memory-bodies { display: flex; align-items: center; gap: 5px; min-width: 0; align-self: end; padding-bottom: 4px; }
+.memory-bodies input { margin: 0; }
+.memory-bodies-note { margin: 0 0 6px; }
 .memory-section { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
 .memory-section h4 { margin: 0; font-size: 1em; }
 .memory-section h4 small { margin-inline-start: 4px; color: var(--muted); font-weight: 400; }
+.memory-rows { max-height: min(45vh, 480px); overflow: auto; }
 .memory-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; border-top: 1px solid var(--line); }
 .memory-row:first-of-type { margin-top: 6px; }
 .memory-row .memory-entry { flex: 1 1 240px; min-width: 0; }

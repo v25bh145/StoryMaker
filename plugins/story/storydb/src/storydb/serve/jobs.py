@@ -312,7 +312,7 @@ class JobManager:
         spec = KINDS.get(kind)
         if spec is None:
             raise JobError(f"未知作业类型 {kind}", details={"kind": kind, "known": sorted(KINDS)})
-        path = resolve_db(db_path) if spec.writes or kind in {"beat_summary", "story_generate", "story_seed", "continuity"} else ""
+        path = resolve_db(db_path) if spec.writes or kind in {"beat_summary", "story_context", "story_generate", "story_seed", "continuity"} else ""
         job_id = uuid.uuid4().hex[:12]
         history = request_history.get()
         capture_job = history and kind in {"build_text", "build_video", "init_story", "video_add_episode", "arrange", "template", "render"}

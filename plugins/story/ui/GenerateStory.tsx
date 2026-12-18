@@ -7,36 +7,42 @@ import { ChangePreview, type Change, type PreviewEdits } from './detail/ChangePr
 import type { TableMeta } from './detail/Related'
 import type { GraphNode } from './graph/model'
 import { SummaryInput, type SummaryReference } from './detail/SummaryInput'
-import { StoryMemory, type MemoryOptions, type MemoryResult } from './StoryMemory'
+import { OutputMode, type AssistantMode, StoryMemory, type MemoryOptions, type MemoryResult } from './StoryMemory'
+import { chapterName, type Block } from './writing/model'
+import { ProseSuggestions, type Suggestion } from './writing/ProseSuggestions'
+import type { DraftAccess } from './writing/Writing'
 import { reviewIssueLabel } from './panels'
 import type { ReviewRow } from './types'
 import { SkillPicker } from './Skills'
 import { isStoryJobActive, useStoryJob } from './useStoryJob'
 import { TaskProgress } from './TaskProgress'
-import { pickTaskOutput } from './taskOutput'
 import { JobOutputs } from './JobOutputs'
 import { Continuity, type ContinuityResult } from './Continuity'
 
+type Draft = { episode: number; title: string; blocks: Block[] }
 type LegacyChange = Omit<Change, 'key' | 'type'> & { key?: string; type?: string; table: string }
 const TASKS = [
-  ['render', '渲染', 'Write Chapters'],
   ['video_add_episode', '追加新视频作为新章节', 'Add New Video as New Chapter'],
   ['continuity', '连续性校验', 'Check Continuity'],
 ] as const
 
-export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLocate }: {
+export function GenerateStory({ drafts, dbPath, jobId, onJob, nodes, manuscripts, onLocate }: {
+  drafts?: DraftAccess
   dbPath: string; jobId: string; onJob: (id: string) => void; nodes?: GraphNode[]
   manuscripts: Record<string, unknown>[]; onLocate: (type: string, id: number) => void
 }) {
   const t = useStoryLocale()
-  const [mode, setMode] = useState<'auto' | 'reply'>('auto')
+  const [mode, setMode] = useState<AssistantMode>('edit')
+  const [target, setTarget] = useState<number>()
+  const chapter = drafts?.lib.episodes.find((e) => e.id === (target ?? drafts.workspace.current))
+  const draft = drafts && chapter && drafts.workspace.work[chapter.id] ? {
+    episode: chapter.id, title: chapterName(drafts.lib, chapter), blocks: drafts.workspace.work[chapter.id].value.blocks,
+  } : undefined
   const [prompt, setPrompt] = useState('')
   const [taskId, setTaskId] = useState(0)
   const task = TASKS[taskId - 1]?.[0]
   const [manuscript, setManuscript] = useState('')
-  const [outputs, setOutputs] = useState({ render: '' })
-  const outputKind = task === 'render' ? task : undefined
-  const needsManuscript = task === 'render' || task === 'video_add_episode'
+  const needsManuscript = task === 'video_add_episode'
   const eligibleManuscripts = task === 'video_add_episode' ? manuscripts.filter((item) => item.form === 'script') : manuscripts
   const manuscriptId = eligibleManuscripts.some((item) => String(item.id) === manuscript) ? manuscript : ''
   const [memory, setMemory] = useState<MemoryOptions>({})
@@ -50,13 +56,16 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
   const [excluded, setExcluded] = useState<string[]>([])
   const [edits, setEdits] = useState<PreviewEdits>({})
   const previewHead = useRef<HTMLElement>(null)
-  const { job, error: pollError, retry } = useStoryJob<{ changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[]; reply?: string } & Partial<ContinuityResult>>(jobId)
+  const { job, error: pollError, retry } = useStoryJob<{ draft?: Draft; suggestions?: Suggestion[]; changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[]; reply?: string } & Partial<ContinuityResult>>(jobId)
   const active = Boolean(jobId) && isStoryJobActive(job)
   const changes = job?.state === 'succeeded' ? job.result?.changes?.map((change, index): Change => ({
     ...change, key: change.key ?? `legacy:${index}`, type: change.type ?? NODE_BY_TABLE[change.table] ?? change.table,
   })) : undefined
   const memoryArgs = { prompt: prompt.trim(), references: references.map(({ type, id }) => ({ type, id })) }
-  const input = JSON.stringify({ memoryArgs, memory, skills, mode })
+  const input = JSON.stringify({ memoryArgs, memory, skills, mode, episode: draft?.episode })
+  const proposal = job?.state === 'succeeded' ? job.result?.draft : undefined
+  const work = proposal && drafts?.workspace.work[proposal.episode]
+  const suggestions = job?.result?.suggestions
   const stale = Boolean(submittedInput && submittedInput !== input)
   const hasPreview = Boolean(changes?.length)
   const selected = changes?.filter(({ key }) => !excluded.includes(key)).map(({ key }) => key) ?? []
@@ -74,8 +83,7 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
     setBusy(true)
     setError('')
     try {
-      let args: Record<string, unknown> = { ...memoryArgs, memory, mode }
-      if (task === 'render') args = { db_path: dbPath, manuscript_ids: [Number(manuscriptId)], out_dir: outputs.render, prompt: prompt.trim() || '把这份稿件渲染成正文' }
+      let args: Record<string, unknown> = { ...memoryArgs, memory, mode, draft }
       if (task === 'continuity') args = { prompt: prompt.trim() }
       if (task === 'video_add_episode') {
         const files = await sdk.request<string[]>('main', 'dialog.openFile', {
@@ -94,13 +102,6 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
       onJob(started.id)
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(false) }
-  }
-  const chooseOutput = async () => {
-    if (!outputKind) return
-    try {
-      const location = await pickTaskOutput(outputKind, dbPath)
-      if (location) setOutputs((current) => ({ ...current, [outputKind]: location }))
-    } catch (cause) { setError(messageOf(cause)) }
   }
 
   const apply = async () => {
@@ -124,26 +125,27 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
       placeholder={t('例如：续写两拍，让主角发现证词。键入 # 选择任务，键入 / 引用故事节点或批注', 'For example, write two more beats where the protagonist discovers the testimony. Type # to choose a task or / to reference a story record or annotation.')}
       onChange={(value, selected) => { setPrompt(value); setTaskId(selected.find((item) => item.type === 'task')?.id ?? 0); setReferences(selected.filter((item) => item.type !== 'task')) }} />
     {prompt.length > 12000 && <p className="error-text" role="alert">{t('创作提示最多 12,000 字符。', 'The prompt can contain up to 12,000 characters.')}</p>}
-    {!task && <><StoryMemory dbPath={dbPath} nodes={nodes} args={memoryArgs} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
-    <label className="field"><span>{t('输出方式', 'Response mode')}</span>
-      <select value={mode} disabled={busy || active} onChange={(event) => setMode(event.target.value === 'reply' ? 'reply' : 'auto')}>
-        <option value="auto">{t('自动', 'Automatic')}</option>
-        <option value="reply">{t('仅回答', 'Reply Only')}</option>
-      </select>
-    </label></>}
+    {!task && <>
+      {!!drafts?.lib.episodes.length && <label className="field">
+        <span>{t('正文草稿', 'Chapter draft')}</span>
+        <select disabled={busy || active} value={chapter?.id ?? 0} onChange={(event) => setTarget(Number(event.target.value))}>
+          <option value={0}>{t('不附带草稿', 'No draft')}</option>
+          {drafts.lib.episodes.map((ep) => <option key={ep.id} value={ep.id}>{chapterName(drafts.lib, ep)}</option>)}
+        </select>
+        {draft && <small>{t('客观视角下发送所选章节的当前草稿。采纳后可在正文页核对并整理入库。', 'In objective view, the selected draft is sent. Review accepted edits in Writing before saving to the library.')}</small>}
+      </label>}
+      <StoryMemory dbPath={dbPath} nodes={nodes} args={{ ...memoryArgs, draft }} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
+      <OutputMode value={mode} onChange={setMode} disabled={busy || active} />
+    </>}
     {needsManuscript && <label className="field"><span>{t('稿件', 'Manuscript')}</span>
       <select value={manuscriptId} disabled={busy || active} onChange={(event) => setManuscript(event.target.value)}>
         <option value="">{t('选择稿件', 'Choose a manuscript')}</option>
         {eligibleManuscripts.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.title ?? '')}</option>)}
       </select>
     </label>}
-    {outputKind && <div className="project-file">
-      <button disabled={busy || active} onClick={() => void chooseOutput()}>{t('选择输出目录…', 'Choose Output Folder…')}</button>
-      {outputs[outputKind] && <code>{outputs[outputKind]}</code>}
-    </div>}
     <SkillPicker value={skills} onChange={setSkills} disabled={busy || active} />
     <div className="task-actions">
-      <button className="primary" disabled={(!task && !prompt.trim() && !skills.length) || Boolean(needsManuscript && !manuscriptId) || Boolean(outputKind && !outputs[outputKind]) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{task ? t('提交任务', 'Start Task') : mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
+      <button className="primary" disabled={(!task && !prompt.trim() && !skills.length) || Boolean(needsManuscript && !manuscriptId) || prompt.length > 12000 || busy || active} onClick={() => void start()}>{task ? t('提交任务', 'Start Task') : mode === 'reply' ? t('发送问题', 'Send Question') : t('发送', 'Send')}</button>
       {active && <button disabled={job?.cancelRequested} onClick={() => void call('story.tasks.cancel', { id: jobId }).catch((cause) => setError(messageOf(cause)))}>{t('取消生成', 'Cancel Generation')}</button>}
     </div>
     <TaskProgress id={jobId} job={job} />
@@ -151,8 +153,19 @@ export function GenerateStory({ dbPath, jobId, onJob, nodes, manuscripts, onLoca
     <JobOutputs paths={job?.outputs} />
     {job?.state === 'succeeded' && job.kind === 'continuity' && job.result?.issues && job.result.findings &&
       <Continuity result={{ issues: job.result.issues, findings: job.result.findings, warnings: job.result.warnings }}
-        onLocate={onLocate} onSuggest={(value) => { setPrompt(value); setTaskId(0); setReferences([]); setMode('auto') }} />}
-    {job?.kind === 'story_generate' && job.state === 'succeeded' && !job.result?.reply && !changes?.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
+        onLocate={onLocate} onSuggest={(value) => { setPrompt(value); setTaskId(0); setReferences([]); setMode('edit') }} />}
+    {proposal && !!suggestions?.length && <section aria-label="正文修改建议">
+      <h3>正文修改建议 · {proposal.title}</h3>
+      {drafts && work ? <>
+        {drafts.locked.has(proposal.episode) && <p>本章已锁定，请在正文页解锁后采纳。</p>}
+        <ProseSuggestions key={jobId} editor={drafts.editor} blocks={work.value.blocks} snapshot={proposal.blocks}
+          suggestions={suggestions} locked={drafts.locked.has(proposal.episode) || busy}
+          locate={(i) => drafts.locate(proposal.episode, i)}
+          patch={(patches, label) => drafts.patch(proposal.episode, patches, label)} />
+        <button onClick={() => drafts.locate(proposal.episode, 0)}>查看章节正文</button>
+      </> : <p role="status">正在查找对应章节…</p>}
+    </section>}
+    {job?.kind === 'story_generate' && job.state === 'succeeded' && !job.result?.reply && !suggestions?.length && !changes?.length && <p role="status">{t('没有生成可应用的变更。', 'There are no changes to apply.')}</p>}
     {job?.state === 'failed' && <p role="alert">{job.error?.message || t('生成失败', 'Generation failed')}</p>}
     {pollError && <p role="alert">{pollError} <button onClick={retry}>{t('重试查询', 'Retry')}</button></p>}
     {error && <p className="error-text" role="alert">{error}</p>}

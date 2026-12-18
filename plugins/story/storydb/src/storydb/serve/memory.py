@@ -10,6 +10,8 @@ from . import data, read, records
 _ORDINAL = re.compile(r"第\s*([0-9一二两三四五六七八九十百千零〇]{1,8})\s*(?:个\s*)?拍")
 _NODE_KEY = re.compile(r"([a-z_]+):([0-9]{1,18})")
 _KIND_BY_TABLE = {definition["table"]: kind for kind, definition in data.NODE_TYPES.items()}
+_BODY_KINDS = ("beat", "shot", "scene", "episode", "manuscript")
+_BODY_JOIN = "\n\n"
 
 
 def requested_ordinals(prompt: str) -> set[int]:
@@ -54,7 +56,7 @@ def _infer_position(db, args):
 
 
 def _context_edits(db, edits):
-    if not isinstance(edits, dict) or len(edits) > 200:
+    if not isinstance(edits, dict):
         raise read.InvalidError("上下文字段修改无效")
     tables = {}
     result = {}
@@ -73,7 +75,108 @@ def _context_edits(db, edits):
     return result
 
 
-def build(db, args: dict) -> dict:
+def draft_context(draft):
+    return {"episode": draft["episode"], "title": draft.get("title"),
+            "current": [{"paragraph": i, "md": b["md"], "owner": b["owner"]}
+                        for i, b in enumerate(draft["blocks"], 1)]}
+
+
+def chapter_keys(db, writing):
+    """Walk from the chapter to its scenes and beats, never through a shared entity into other chapters."""
+    from .graph import graph_payload
+
+    graph = graph_payload(db)
+    episode = f"episode:{writing['episode']}"
+    edges = [e for e in graph["edges"] if not e.get("flags", {}).get("missing")]
+    scenes = {e["source"] for e in edges if e["type"] == "scene_episode" and e["target"] == episode}
+    beats = {e["target"] for e in edges if e["type"] == "scene_beat" and e["source"] in scenes}
+    local = scenes | beats | {episode}
+    selected = local.copy()
+    for edge in edges:
+        if edge["type"] in ("beat_edge", "scene_beat"):
+            continue
+        if edge["source"] in local or edge["target"] in local:
+            selected.update((edge["source"], edge["target"]))
+    for link in writing.get("references", []):
+        if isinstance(link, dict) and isinstance(link.get("key"), str):
+            selected.add(link["key"])
+    text = "\n".join(b["md"] for b in writing.get("current", writing.get("blocks", [])))
+    selected.update(n["id"] for n in graph["nodes"] if n["type"] == "entity" and n["label"] and n["label"] in text)
+    # Also resolve the endpoints of local knowledge, aliases and relationships.
+    for edge in edges:
+        source, target = edge["source"], edge["target"]
+        if edge["type"] in ("knowledge_fact", "knowledge_entity") and source in selected:
+            selected.add(target)
+    # Do not pull in every fact from every chapter about a recurring character.
+    participants = selected.copy()
+    for edge in edges:
+        source, target = edge["source"], edge["target"]
+        if edge["type"] == "fact_entity" and source in participants:
+            selected.add(target)
+        if edge["type"] in ("entity_relation", "entity_alias") and (
+            source in participants or target in participants
+        ):
+            selected.update((source, target))
+    return [n["id"] for n in graph["nodes"] if n["id"] in selected]
+
+
+def _attach_bodies(db, entries, selected, excluded):
+    """Attach prose once, narrowing each selected parent to its selected descendants."""
+    available = {k for k, v in entries.items() if v["type"] in _BODY_KINDS}
+    # Implicit recent beats must not expand an explicit chapter/scene selection.
+    keys = available.intersection(selected) or available
+    if not keys:
+        return
+    beats = {}
+    for scene, beat in db.execute("SELECT scene_id,beat_id FROM T3_3_scene_beat ORDER BY beat_id"):
+        key = f"beat:{beat}"
+        if key in keys:
+            beats.setdefault(scene, []).append(key)
+
+    units, narrowed = [], set()
+    for book, episode, scene, shot in db.execute("""
+        SELECT e.manuscript_id,e.id,s.id,t.id FROM T3_1_episode e
+        LEFT JOIN T3_2_scene s ON s.episode_id=e.id LEFT JOIN T3_4_shot t ON t.scene_id=s.id
+        ORDER BY e.manuscript_id,e.no,s.ordinal,t.ordinal"""):
+        # Even an empty selected chapter must narrow its manuscript.
+        parents = [f"manuscript:{book}", f"episode:{episode}"]
+        if parents[1] in keys:
+            narrowed.add(parents[0])
+        if scene is None:
+            continue
+        owners = [f"scene:{scene}"]
+        if shot is not None:
+            owners.append(f"shot:{shot}")
+        linked = beats.get(scene, [])
+        if linked or not keys.isdisjoint(owners):
+            narrowed.update(parents)
+        if not keys.isdisjoint(owners):
+            narrowed.update(linked)
+        if shot is not None and owners[-1] in keys:
+            narrowed.add(owners[0])
+        # Multiple beats can share a scene. They are peers, not ancestors of each other.
+        if linked or not keys.isdisjoint(parents + owners):
+            units.append((parents + owners, linked))
+
+    parts = {}
+    for path, linked in units:
+        order = [*reversed(path[2:]), *linked, *reversed(path[:2])]
+        key = next((k for k in order if k in keys and k not in narrowed), None)
+        if not key:
+            continue
+        start = path.index(key) if key in path else 2
+        if excluded.intersection(path[start:]):
+            continue
+        kind, identity = path[-1].split(":")
+        row = records._row_by_id(db, data.NODE_TYPES[kind]["table"], int(identity))
+        body = row["body_md"]
+        if body and body.strip():
+            parts.setdefault(key, []).append(body)
+    for key, texts in parts.items():
+        entries[key]["details"]["body_md"] = _BODY_JOIN.join(texts)
+
+
+def build(db, args: dict, *, preview=False) -> dict:
     options = args.get("memory") or {}
     if not isinstance(options, dict):
         raise read.InvalidError("上下文选项必须是对象")
@@ -124,10 +227,18 @@ def build(db, args: dict) -> dict:
         view = "character" if pov else ("reader" if anchor or scene else "objective")
     if view == "character" and (type(pov) is not int or not records._row_by_id(db, "T1_2_entity", pov)):
         raise read.InvalidError("请选择角色视角")
+    bodies = options.get("bodies", False)
+    if type(bodies) is not bool:
+        raise read.InvalidError("上下文选项无效")
     pins, exclude = options.get("pins", []), options.get("exclude", [])
     for keys in (pins, exclude):
-        if not isinstance(keys, list) or len(keys) > 200 or any(not isinstance(key, str) or len(key) > 64 for key in keys):
+        if not isinstance(keys, list) or any(not isinstance(key, str) or len(key) > 64 for key in keys):
             raise read.InvalidError("上下文条目列表无效")
+    writing = args.get("writing") or {}
+    chapter = isinstance(writing, dict) and type(writing.get("episode")) is int
+    if chapter and "pins" not in options:
+        pins = chapter_keys(db, writing)
+    exclude = set(exclude)
     edits = _context_edits(db, options.get("edits", {}))
     entries = {}
 
@@ -163,13 +274,18 @@ def build(db, args: dict) -> dict:
             if reason == "作者选择的节点" and kind in ("entity", "scene") and identity not in entries:
                 return
         label = records._label(kind, row)
+        details = {name: value
+                   for name, value in row.items()
+                   if value is not None and name not in ("created_at", "updated_at", "body_md")}
         entries.setdefault(identity, {
             "key": identity, "type": kind, "id": row["id"], "label": label, "reason": reason,
-            "details": {name: value[:450] if isinstance(value, str) and name not in changes else value for name, value in row.items()
-                        if value is not None and name not in ("created_at", "updated_at", "body_md")},
+            "details": details,
         })
 
-    for row in db.execute("SELECT * FROM T2_1_beat WHERE ordinal<=? ORDER BY ordinal DESC LIMIT 8", (through,)):
+    anchored = bool(anchor or scene or position_mode == "end")
+    local_only = chapter and not anchored and view == "objective"
+    for row in db.execute("SELECT * FROM T2_1_beat WHERE ordinal<=? ORDER BY ordinal DESC LIMIT ?",
+                          (through, -1 if anchored else 0 if local_only else 8)):
         add("beat", row, "当前叙事位置之前的拍" if row["id"] != beat_id else "当前拍")
     for row in db.execute("""
         SELECT e.* FROM T1_2_entity e WHERE e.id IN (?, ?)
@@ -178,7 +294,8 @@ def build(db, args: dict) -> dict:
              WHERE p.entity_id=e.id AND b.ordinal BETWEEN ? AND ?
            ) ORDER BY (e.id=? OR e.id=?) DESC, e.id LIMIT 18
     """, (pov, location, through - 7, through, pov, location)):
-        add("entity", row, "当前视角、场所或近期出场")
+        if not local_only:
+            add("entity", row, "当前视角、场所或近期出场")
 
     if scene:
         add("scene", scene, "当前场景")
@@ -186,14 +303,13 @@ def build(db, args: dict) -> dict:
     visible_facts = set()
     selected_ids = []
     references = args.get("references") or []
-    if not isinstance(references, list) or len(references) > 100:
-        raise read.InvalidError("最多引用 100 个故事节点")
+    if not isinstance(references, list):
+        raise read.InvalidError("故事节点引用无效")
     for item in references:
         if isinstance(item, dict) and isinstance(item.get("type"), str) and type(item.get("id")) is int:
             selected_ids.append(f"{item['type']}:{item['id']}")
     selected_ids.extend(pins)
-    selected_facts = [int(key.split(":")[1]) for key in selected_ids if key.startswith("fact:") and key.split(":")[1].isascii()
-                      and key.split(":")[1].isdigit() and len(key.split(":")[1]) <= 18]
+    selected = set(selected_ids)
 
     for row in db.execute("""
         WITH latest AS (
@@ -208,7 +324,7 @@ def build(db, args: dict) -> dict:
          ORDER BY f.importance DESC, f.id
     """, (pov, through, view, view, through, view)):
         visible_facts.add(row["id"])
-        if len(visible_facts) <= 24 or row["id"] in selected_facts:
+        if (not local_only and len(visible_facts) <= 24) or f"fact:{row['id']}" in selected:
             reason = {"objective": "客观事实", "reader": "读者已在此拍或之前得知", "character": "视角角色此时已知"}[view]
             add("fact", row, reason)
     for row in db.execute("""
@@ -220,8 +336,12 @@ def build(db, args: dict) -> dict:
           WHERE x.foreshadow_id=f.id AND x.status IN ('paid','subverted') AND b.ordinal<=?
         ) ORDER BY f.importance DESC, f.id LIMIT 18
     """, (through, through)):
-        add("foreshadow", row, "已埋设且在当前拍尚未收尾")
-    for key in selected_ids:
+        if not local_only:
+            add("foreshadow", row, "已埋设且在当前拍尚未收尾")
+    for key in dict.fromkeys(selected_ids):
+        if key in entries:
+            entries[key]["reason"] = "作者选择的节点"
+            continue
         kind, _, identity = key.partition(":")
         if kind not in data.NODE_TYPES or not identity.isascii() or not identity.isdigit() or len(identity) > 18:
             continue
@@ -235,8 +355,11 @@ def build(db, args: dict) -> dict:
             add(kind, row, "作者选择的节点")
             if key in entries:
                 entries[key]["reason"] = "作者选择的节点"
+    if bodies and view == "objective":
+        _attach_bodies(db, entries, selected, exclude)
     ordered = {**{key: entries[key] for key in selected_ids if key in entries}, **entries}
-    return {"scope": {"beatId": beat_id, "sceneId": scene_id, "ordinal": through, "view": view, "povId": pov}, "entries": list(ordered.values())}
+    return {**({"defaultPins": pins} if preview and chapter and "pins" not in options else {}),
+            "scope": {"beatId": beat_id, "sceneId": scene_id, "ordinal": through, "view": view, "povId": pov}, "entries": list(ordered.values())}
 
 
 def allows_context(kind: str, row: dict, memory: dict, args: dict) -> bool:

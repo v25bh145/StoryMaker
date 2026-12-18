@@ -21,7 +21,7 @@ from ..api import (
     video_add_episode,
 )
 from ..model_api import text_model, vision_model
-from . import observe, continuity, story_seed
+from . import context_selection, observe, continuity, story_seed
 from .beat_summary import analyze as analyze_summary
 from .story_generate import analyze as analyze_story
 from ..db.database import StoryDB, create_db
@@ -50,6 +50,10 @@ def _fast_models(job):
             config = {**config, "reasoning": "none"}
         result[key] = config
     return result
+
+
+def run_story_context(job: Mapping[str, Any]) -> dict[str, Any]:
+    return context_selection.select(job, llm=text_model(_fast_models(job)))
 
 
 def run_story_generate(job: Mapping[str, Any]) -> dict[str, Any]:
@@ -293,6 +297,7 @@ def run_continuity(job: Mapping[str, Any]) -> dict[str, Any]:
 RUNNERS = {
     "init_story": run_init_story,
     "beat_summary": run_beat_summary,
+    "story_context": run_story_context,
     "story_generate": run_story_generate,
     "story_seed": run_story_seed,
     "continuity": run_continuity,

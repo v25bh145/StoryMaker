@@ -151,8 +151,10 @@ describe('StoryService 启动路径', () => {
     const { state, service } = world()
     state.neverReady = true
     const story = service()
-    setTimeout(() => state.spawned[0]?.emit('exit', 1, null), 10)
-    const error = (await story.ensure().catch((caught: unknown) => caught)) as {
+    const pending = story.ensure().catch((caught: unknown) => caught)
+    await waitFor(() => state.spawned.length === 1)
+    state.spawned[0].emit('exit', 1, null)
+    const error = (await pending) as {
       code: string
       message: string
     }

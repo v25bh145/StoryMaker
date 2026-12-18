@@ -115,11 +115,22 @@ def _apply_preview(db, path, body, jobs):
             or job.args["writing"].get("purpose") != "organize"):
         raise records.StaleError("整理预览已过期")
     selected = set(body["selected"])
-    if not selected.issubset({item["key"] for item in result["changes"]}):
+    changes = {item["key"]: item for item in result["changes"]}
+    if not selected.issubset(changes):
         raise read.InvalidError("请选择预览中的变更")
     refs = {}
     plan = result["plan"]
-    story_generate._execute(db, plan, selected=selected, episode=body["episode"], refs=refs)
+    # Accept indexes into the stored preview only, never client-provided values.
+    edits = {}
+    for key, fields in body.get("variants", {}).items():
+        if key not in selected:
+            continue
+        for field, index in fields.items():
+            options = changes[key].get("alternatives", {}).get(field, [])
+            if type(index) is not int or not 0 <= index < len(options):
+                raise read.InvalidError("请选择预览中的字段版本")
+            edits.setdefault(key, {})[field] = options[index]
+    story_generate._execute(db, plan, edits=edits, selected=selected, episode=body["episode"], refs=refs)
     placements = {}
     for item in plan.get("placement", []):
         key = item["owner"]

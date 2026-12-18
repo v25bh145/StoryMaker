@@ -16,15 +16,27 @@ import {
   type Anchor,
   type Work,
   readChapter,
+  documentFor,
+  edited,
   chapterName,
   restoreAnchors,
   baseFor,
 } from './model'
-import { updateWork } from './changes'
+import { updateWork, patchBlocks, type Patch } from './changes'
 import { Page } from './Page'
 import './writing.css'
 
+export interface DraftAccess {
+  lib: Library
+  workspace: Workspace
+  locked: Set<number>
+  editor: import('@tiptap/core').Editor
+  patch: (id: number, patches: Patch[], label: string) => boolean
+  locate: (id: number, index: number) => void
+}
+
 interface Props {
+  onDrafts?: (access: DraftAccess) => void
   dbPath: string
   data: GraphPayload
   keys: Keys
@@ -43,6 +55,7 @@ const empty = (): Workspace => ({ work: {}, scroll: {}, recent: {} })
 const scope = (path: string, id: number) => JSON.stringify(['writing', path, id])
 
 export function Writing({
+  onDrafts,
   dbPath,
   data,
   keys,
@@ -220,6 +233,25 @@ export function Writing({
     if (label) sdk.recordHistory(label, scope(dbPath, id), entry.value, value, group)
     write(id, value)
   }
+  // The sidebar edits the very same working copy. The parser can apply
+  // transactions even while the chapter's visible editor is unmounted.
+  useEffect(() => {
+    if (!onDrafts || !lib || !parser) return
+    onDrafts({
+      lib, workspace, editor: parser, locked,
+      locate: (key, index) => jump({ id: key, block: workspace.work[key]?.value.blocks[index]?.id }),
+      patch: (key, patches, label) => {
+        const chapter = current.current?.work[key]?.value
+        if (!chapter || locked.has(key) || chapter !== workspace.work[key]?.value || parser.isDestroyed) return false
+        parser.commands.setContent(documentFor(parser, chapter.blocks), { emitUpdate: false })
+        return Boolean(patchBlocks(parser, chapter.blocks, patches, label, (tr) => {
+          const next = edited(parser, tr, chapter)
+          sdk.recordHistory(label, scope(dbPath, key), chapter, next)
+          write(key, next)
+        }))
+      },
+    })
+  }, [onDrafts, lib, parser, locked, workspace, dbPath])
   useEffect(() => {
     if (!active || id == null || !parser || !work) return
     return sdk.onHistoryApply<Chapter>(scope(dbPath, id), (value, previous) => {

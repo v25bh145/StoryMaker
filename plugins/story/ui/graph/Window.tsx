@@ -1,4 +1,4 @@
-import { Writing } from '../writing/Writing'
+import { Writing, type DraftAccess } from '../writing/Writing'
 import { Backlinks, References, type BodyLocation, type Source } from '../writing/Backlinks'
 import { defaults, combo, shortcutText, type Keys } from '../../../settings/ui/commands'
 import { useStoryLocale } from '../locale'
@@ -90,6 +90,7 @@ export function GraphWindow({ dbPath, focus, generation, initialPage, initialDes
   const [writingTarget,setWritingTarget] = useState<NodeTarget | undefined>(focus?.writing ? focus : undefined)
   const [destination,setDestination] = useState<BodyLocation | undefined>(initialDestination)
   const [keys, setKeys] = useState<Keys>(defaults)
+  const [drafts, setDrafts] = useState<DraftAccess>()
   const [generationJobId, setGenerationJobId] = useState(generation?.jobId ?? '')
   const [location, setLocation] = useState<GraphLocation | null>(() => targetLocation(focus?.type==='draft'?{...focus,type:'manuscript'}:focus))
   const [stats, setStats] = useState<Stats | null>(null)
@@ -356,7 +357,7 @@ export function GraphWindow({ dbPath, focus, generation, initialPage, initialDes
           </div>}
           {(error || pageError) && <div className="banner error">{error || pageError}</div>}
           {pageLoading && page !== 'overview' && <p className={page === 'tracks' || page === 'tasks' ? 'page-loading page-loading-float' : 'page-loading'} role="status">{t('正在读取记录…', 'Loading records…')}</p>}
-          {data && <Writing writingTarget={writingTarget} dbPath={dbPath} data={data} active={page==='writing'} annotationsPage={page==='annotations'}
+          {data && <Writing onDrafts={page === 'tasks' ? setDrafts : undefined} writingTarget={writingTarget} dbPath={dbPath} data={data} active={page==='writing'} annotationsPage={page==='annotations'}
             onSources={setSources} destination={destination} show={()=>setPage('writing')} open={open} reload={load} locate={locate} keys={keys}/>}
           {page === 'overview' && !pageError && <Overview stats={stats} onJump={navigate} />}
           <div className="graph-host" hidden={page !== 'graph'}>
@@ -376,7 +377,7 @@ export function GraphWindow({ dbPath, focus, generation, initialPage, initialDes
           <div hidden={page !== 'tasks'} className="story-tasks-host tasks-page">
             <header className="tasks-header"><h2>{t('创作助手', 'Writing Assistant')}</h2><TaskManagerButton /></header>
             <div className="tasks-workspace"><div className="tasks-card">
-              <GenerateStory dbPath={dbPath} manuscripts={rows.manuscript ?? []} jobId={generationJobId} onJob={setGenerationJobId}
+              <GenerateStory drafts={drafts} dbPath={dbPath} manuscripts={rows.manuscript ?? []} jobId={generationJobId} onJob={setGenerationJobId}
                 onLocate={(type, id) => open({ type, id })} nodes={data?.nodes ?? (loading ? undefined : [])} />
             </div></div>
           </div>

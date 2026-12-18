@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { Work } from './model'
 import type { Row } from './changes'
 
@@ -20,14 +21,18 @@ export function Compare({
   work,
   disabled,
   revert,
+  revertAll,
   close,
 }: {
   rows: Row[]
   work: Work
   disabled: boolean
   revert: (row: Row) => void
+  revertAll: () => void
   close: () => void
 }) {
+  const [confirming, setConfirming] = useState<Work>()
+  const count = rows.filter((row) => row.kind).length
   return (
     <div
       className="writing-shade"
@@ -41,11 +46,25 @@ export function Compare({
             ×
           </button>
           <h2>库中正文 ↔ 当前正文</h2>
+          {confirming === work && !disabled && count > 0 ? (
+            <div className="suggestion-actions" role="alertdialog" aria-label="确认全部撤销">
+              <span>将本章全部 {count} 处正文改动恢复到库中版本？</span>
+              <button className="writing-action" autoFocus onClick={() => setConfirming(undefined)}>取消</button>
+              <button className="writing-action danger" onClick={() => {
+                setConfirming(undefined)
+                revertAll()
+              }}>确认全部撤销</button>
+            </div>
+          ) : (
+            <button className="writing-action" disabled={disabled || !count} onClick={() => setConfirming(work)}>
+              全部撤销
+            </button>
+          )}
           <div className="compare-row">
             <small>库中</small>
             <small>当前</small>
             <span />
-            <span>共 {rows.filter((r) => r.kind).length} 处改动</span>
+            <span>共 {count} 处改动</span>
           </div>
         </header>
         {rows.map((row) => {

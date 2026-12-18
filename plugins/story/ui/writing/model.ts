@@ -75,11 +75,23 @@ export function parseBlocks(editor: Editor, md: string, owner: string): Block[] 
     md: editor.markdown!.serialize({ type: 'doc', content: [node] }),
   }))
 }
+// An empty scene/shot is still a valid owner, but it contributes no line.
+// ProseMirror needs exactly one editable paragraph when the entire chapter is empty.
+export function storedBlocks(editor: Editor, owners: Unit[]): Block[] {
+  const blocks = owners.flatMap((u) => u.md ? parseBlocks(editor, u.md, u.key) : [])
+  return blocks.length ? blocks : [{ id: uid(), md: '', owner: owners[0]?.key ?? 'new:1' }]
+}
+
 export function readChapter(editor: Editor, lib: Library, id: number, prior?: Work): Work {
   const base = baseFor(lib, id)
-  if (prior && (prior.dirty || prior.base === base)) return prior
-  const blocks = units(lib, id).flatMap((u) => parseBlocks(editor, u.md, u.key))
-  if (!blocks.length) blocks.push({ id: uid(), md: '', owner: 'new:1' })
+  if (prior?.dirty) return prior
+  const owners = units(lib, id)
+  if (prior?.base === base) {
+    // Rebuild older clean workspaces that cached a placeholder per empty owner.
+    const empty = new Set(owners.filter((u) => !u.md).map((u) => u.key))
+    if (prior.value.blocks.length <= 1 || !prior.value.blocks.some((b) => empty.has(b.owner))) return prior
+  }
+  const blocks = storedBlocks(editor, owners)
   const notes = lib.notes.filter((n) => n.episode_id === id)
   const links = prior?.value.links ?? []
   if (prior) {
@@ -101,7 +113,6 @@ export function readChapter(editor: Editor, lib: Library, id: number, prior?: Wo
   return { base, original: blocks, value, dirty: false }
 }
 
-// Empty scenes and shots contribute an empty paragraph when the chapter is rebuilt.
 // Prefer exact document positions. A shifted quote must have a single verified match.
 export function restoreAnchors(editor: Editor, value: Chapter): Chapter {
   if (!value.links.length && !value.notes.length) return value

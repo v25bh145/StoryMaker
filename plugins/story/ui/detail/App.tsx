@@ -97,7 +97,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
   const t = useStoryLocale()
   const [state, setState] = useState<DetailState>(embedded ?? {})
   const [notesShown, setNotesShown] = useState(false)
-  const [tab, setTab] = useState<'fields' | 'related' | 'graph' | 'writing'>('fields')
+  const [tab, setTab] = useState<'fields' | 'related' | 'graph'>('fields')
   const [record, setRecord] = useState<RecordPayload | null>(null)
   const [schema, setSchema] = useState<SchemaPayload | null>(null)
   const [values, setValues] = useState<Record<string, unknown>>({})
@@ -465,6 +465,7 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
   const annotationTarget = state.type && state.id != null && !state.draft && record ? { type: state.type, id: state.id } : undefined
   const center = state.type && state.id != null && !state.draft ? `${state.type}:${state.id}` : null
 
+  const bodyReferences = useBodyReferences(tab === 'related' ? state.dbPath : undefined, center)
   const removal = useDeleteRecord(state.dbPath, () => {
     if (embedded) onEmbeddedDeleted?.()
     else void sdk.request('main', 'window.close', { id: sdk.windowId, force: true }).catch((cause) => setError(messageOf(cause)))
@@ -511,10 +512,8 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
         <button aria-current={tab === 'fields' ? 'page' : undefined} onClick={() => setTab('fields')}>{t('记录', 'Record')}</button>
         <button aria-current={tab === 'related' ? 'page' : undefined} onClick={() => setTab('related')}>{t('关联记录', 'Related Records')}</button>
         <button aria-current={tab === 'graph' ? 'page' : undefined} onClick={() => setTab('graph')}>{t('关联图谱', 'Related Graph')}</button>
-        <button aria-current={tab === 'writing' ? 'page' : undefined} onClick={() => setTab('writing')}>{t('正文', 'Manuscript')}</button>
       </nav>}
       {notesShown && annotationTarget && <DetailNotes target={annotationTarget} all={tab !== 'fields'} />}
-      {tab === 'writing' && center && state.dbPath && <BodyReferences key={center} dbPath={state.dbPath} target={center} />}
       {tab === 'graph' && center && state.dbPath && <DetailGraph dbPath={state.dbPath} center={center} />}
       {table && state.id != null && <div className="detail-related-host" hidden={tab !== 'related'}>
         <RelatedPanel
@@ -529,7 +528,8 @@ export function DetailApp({ embedded, onEmbeddedDirty, onEmbeddedSaved, onEmbedd
           const reference = referenceColumn(column)
           return <Field key={key} column={reference} value={value} onChange={onChange} dbPath={state.dbPath ?? ''} friendly
             options={reference.foreignKey ? options[reference.foreignKey.table] : undefined} />
-        }} />
+        }}
+        references={center && state.dbPath ? bodyReferences : undefined} />
       </div>}
       <main className="detail-body" hidden={tab !== 'fields'}>
         {loading ? <p className="muted">{t('正在读取…', 'Loading…')}</p> : (
@@ -596,11 +596,14 @@ function DetailNotes({ target, all }: { target: { type: string; id: number }; al
   return notes.length ? <div className="detail-card"><AnnotationItems notes={notes} /></div> : null
 }
 
-function BodyReferences({ dbPath, target }: { dbPath: string; target: string }) {
+function useBodyReferences(dbPath: string | undefined, target: string | null) {
   const t = useStoryLocale()
   const [sources, setSources] = useState<Source[]>()
   const [error, setError] = useState('')
   useEffect(() => {
+    setSources(undefined)
+    setError('')
+    if (!dbPath || !target) return
     let request = 0
     const refresh = () => {
       const current = ++request
@@ -623,8 +626,8 @@ function BodyReferences({ dbPath, target }: { dbPath: string; target: string }) 
     const offRecord = sdk.onEvent('story.dbChanged', watch)
     return () => { request++; offLinks(); offRecord() }
   }, [dbPath, target])
-  return <section className="detail-card detail-body-links">
-    <h2>{t('正文引用', 'Manuscript References')}</h2>
+  return { count: sources?.length, content: <section className="detail-body-links">
+    <h2>{t('正文引用', 'Manuscript References')} {sources?.length}</h2>
     {error && <p className="banner error" role="alert">{error}</p>}
     {!error && !sources && <p className="muted">{t('正在读取…', 'Loading…')}</p>}
     {sources?.length === 0 && <p className="muted">{t('暂无正文引用。', 'No manuscript references yet.')}</p>}
@@ -636,7 +639,7 @@ function BodyReferences({ dbPath, target }: { dbPath: string; target: string }) 
         <blockquote>{link.quote}</blockquote>
         {link.start < 0 && <small>{t('原文已变动，可打开章节查看。', 'The quoted text changed. Open the chapter to review it.')}</small>}
       </li>)}</ul>}
-  </section>
+  </section> }
 }
 
 function DetailGraph({ dbPath, center }: { dbPath: string; center: string }) {
