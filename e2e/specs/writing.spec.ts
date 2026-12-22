@@ -620,6 +620,11 @@ with create_db(sys.argv[1]) as db:
     const inline = frame.getByRole('dialog', { name: '页内创作助手' })
     await expect(inline.getByLabel('输出方式')).toHaveValue('edit')
     await expect(inline.getByLabel('输出方式').locator('option')).toHaveText(['修改内容', '仅回答', '自动'])
+    const mode = inline.locator('.writing-mode')
+    await expect(mode).toHaveCSS('flex-direction', 'row')
+    const modeLabel = (await mode.locator('span').boundingBox())!
+    const modeSelect = (await inline.getByLabel('输出方式').boundingBox())!
+    expect(Math.abs(modeLabel.y + modeLabel.height / 2 - modeSelect.y - modeSelect.height / 2)).toBeLessThan(4)
     await inline.locator('.writing-close').click()
     await editor.locator('p').first().click()
     await sm.page.keyboard.press('Home')

@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "required": ["title", "reply", "entities", "beats"],
+  "required": ["title", "reply", "entities", "protagonists", "beats"],
   "additionalProperties": false,
   "properties": {
     "title": {"$ref": "#/$defs/text"},
@@ -15,6 +15,9 @@
           {"type": "string", "maxLength": 2000}
         ]
       }
+    },
+    "protagonists": {
+      "type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1}
     },
     "beats": {
       "type": "array", "minItems": 1,

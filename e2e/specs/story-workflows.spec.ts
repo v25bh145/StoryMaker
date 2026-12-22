@@ -579,11 +579,13 @@ test('一句话创建支持 16 个开场和完整图谱，落库后可继续校�
       const title = titles[body['方案序号'] - 1]
       const detailed = title === titles.at(-1)
       const needsRecovery = title === titles.at(-2)
+      const name = detailed ? '林遥' : `码头邮差 ${body['方案序号']}`
       return {
         title,
-        reply: `**${title}**：林遥撬开错装的箱子。\n\n- 箱里只有一封信。`,
-        beats: [['发现线索', '**清点货物**时发现异常。', [1]]],
-        entities: [['character', '林遥', '码头调度员']],
+        reply: `**${title}**：${name}撬开错装的箱子。\n\n- 箱里只有一封信。`,
+        beats: [['发现线索', detailed ? '**清点货物**时发现异常。' : `发现第 ${body['方案序号']} 份遗失的货物。`, [1]]],
+        entities: [['character', name, '码头调度员']],
+        protagonists: [1],
         ...(detailed ? { extra: [
           { table: 'T1_2_entity', values: { kind: 'character', name: '吴双' }, ref: 'witness' },
           { table: 'T1_7_relation', values: { from_entity_id: '@e1', to_entity_id: '@witness', kind: '同事' }, ref: 'relation' },

@@ -183,3 +183,52 @@ def test_assistant_modes_and_paragraph_suggestions(tmp_path, inline):
         assert "草稿第1段" not in llm.calls[0].messages[1]["content"]
     with open_db(path, readonly=True) as db:
         assert db.execute("SELECT body_md FROM T3_2_scene").fetchone()[0] == "已入库"
+
+
+def test_new_manuscript_adaptation_uses_pinned_chapter_over_open_draft(tmp_path):
+    from storydb.serve import read
+    from storydb.serve.jobs import Job, JobManager
+
+    path = tmp_path / "story.db"
+    run_init_story({"args": {"db_path": str(path), "title": "故事"}})
+    with open_db(path) as db, db.transaction():
+        db.execute("INSERT INTO T3_5_manuscript(id,title,form) VALUES(1,'原作','script')")
+        db.execute("INSERT INTO T3_1_episode(id,manuscript_id,no,title) VALUES(1,1,1,'序幕'),(6,1,6,'尾声')")
+        db.execute("INSERT INTO T3_2_scene(id,episode_id,ordinal,body_md) VALUES(1,1,1,'两家世仇'),(6,6,1,'结局')")
+    blocks = [{"md": f"尾声草稿{i}", "owner": "scene:6", "id": str(i)} for i in range(240)]
+    args = {"prompt": "新建新稿件类型为短篇小说，并新建第一章。将短剧的第一章正文改编为第三人称小说。",
+            "draft": {"episode": 6, "blocks": blocks},
+            "memory": {"pins": ["manuscript:1", "episode:1"], "bodies": True}}
+    llm = FakeLLM({"story.generate": [dict(title="旧怨", chapter="开场", form="short_story", body="他们相遇了。")]})
+    result = story_generate.analyze({"dbPath": str(path), "args": args}, llm=llm)
+    payload = llm.calls[0].messages[1]["content"]
+    assert "两家世仇" in payload and "尾声草稿" not in payload and "结局" not in payload
+    assert not result.get("suggestions")
+    job = Job(id="adapt", kind="story_generate", db_path=str(path), args=args)
+    job.state, job.result = "succeeded", result
+    jobs, cache = JobManager(tmp_path / "jobs"), read.ConnectionCache()
+    try:
+        with pytest.raises(read.InvalidError, match="一起写入"):
+            story_generate.apply(path, job, jobs=jobs, connections=cache, selected=["book"])
+        ids = story_generate.apply(path, job, jobs=jobs, connections=cache,
+                                   edits={"chapter": {"body_md": "两家人相遇了。"}})
+    finally:
+        jobs.shutdown()
+        cache.close()
+    with open_db(path, readonly=True) as db:
+        assert [tuple(r) for r in db.execute(
+            "SELECT m.form,e.no,s.body_md FROM T3_5_manuscript m JOIN T3_1_episode e ON e.manuscript_id=m.id "
+            "JOIN T3_2_scene s ON s.episode_id=e.id ORDER BY e.id"
+        )] == [("script", 1, "两家世仇"), ("script", 6, "结局"), ("short_story", 1, "两家人相遇了。")]
+        assert ids["applied"] == 2
+    args = {"prompt": "润色当前正文", "draft": args["draft"]}
+    suggestions = [dict(op="replace", paragraph=i, text=f"改写{i}", reason="润色") for i in range(1, 241)]
+    llm = FakeLLM({"story.generate": [{"suggestions": suggestions}]})
+    result = story_generate.analyze({"dbPath": str(path), "args": args}, llm=llm)
+    assert len(result["suggestions"]) == 240
+
+
+@pytest.mark.parametrize("prompt", ["不要新建稿件，只改写当前章节", "新建角色并改写小说的第一段", "将剧本改编成小说，保留当前稿件"])
+def test_editing_existing_draft_does_not_create_manuscript(prompt):
+    from storydb.serve import adaptation
+    assert not adaptation.requested(prompt)

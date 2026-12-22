@@ -100,7 +100,9 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
         const editable = onEdits && change.editable?.includes(key)
         const choices = change.choices?.[key] ?? column?.enum
         const numeric = /INT|REAL|NUM/i.test(column?.type ?? '')
-        const render = (entry: unknown) => !options && !choices && typeof entry === 'string'
+        const render = (entry: unknown) => key === 'form' && change.table === 'T3_5_manuscript'
+          ? ({ short_story: t('短篇小说', 'Short story'), novel: t('长篇小说', 'Novel'), script: t('剧本', 'Script') } as Record<string, string>)[String(entry)] ?? read(entry)
+          : !options && !choices && typeof entry === 'string'
           ? <div className="result-markdown"><ResultMarkdown text={entry} /></div>
           : read(entry)
         return <div className="summary-diff" key={key}>
@@ -127,7 +129,7 @@ export function ChangePreview({ changes, edits, onEdits, nodes, tables, labels, 
             </select> : numeric ? <input aria-label={`修改${label}`} type="number" value={String(value ?? '')} disabled={disabled || excluded}
               onChange={(event) => choose(change, key, event.target.value === '' ? null : event.target.valueAsNumber)} />
               : <>
-                <textarea aria-label={`修改${label}`} rows={key === 'summary' ? 4 : 1} value={String(value ?? '')} disabled={disabled || excluded}
+                <textarea aria-label={`修改${label}`} rows={key === 'body_md' ? 12 : key === 'summary' ? 4 : 1} value={String(value ?? '')} disabled={disabled || excluded}
                   onChange={(event) => choose(change, key, event.target.value)} />
                 {typeof value === 'string' && value.trim() &&
                   <FieldMarkdown text={value} label={t('Markdown 预览', 'Markdown preview')} />}

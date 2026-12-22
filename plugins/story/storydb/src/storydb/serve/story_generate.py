@@ -13,7 +13,7 @@ from ..extract.runner import TaskRunner
 from ..llm import require_llm
 from ..prompts import PromptRegistry
 from ..types import BuildOptions
-from . import organize, author_notes, continuity, data, memory, observe, read, records
+from . import adaptation, organize, author_notes, continuity, data, memory, observe, read, records
 from .beat_summary import _preview, _update, _checked_edits, explicit_references
 
 NODE_TABLES = {definition["table"]: kind for kind, definition in records.NODE_TYPES.items()}
@@ -409,6 +409,11 @@ def analyze(job: dict, *, llm=None) -> dict:
                     or not db.execute("SELECT 1 FROM T3_1_episode WHERE id=?", (draft["episode"],)).fetchone()):
                 raise read.InvalidError("章节草稿已失效，请重新选择章节")
             originals = {i: b["md"] for i, b in enumerate(draft["blocks"], 1)}
+        if not writing and mode != "reply" and adaptation.requested(prompt):
+            changes, context = adaptation.generate(db, args, context, draft, llm)
+            observe.emit_phase("等待审阅", done=3, total=3)
+            return {"path": str(path), "revision": revision, "plan": {"adaptation": True},
+                    "changes": changes, "memory": context, "issues": []}
         if writing and writing.get("purpose") == "assist":
             runner = TaskRunner(require_llm(llm), ReplyPrompts() if mode == "reply" else PromptRegistry(), BuildOptions())
             observe.emit_phase("分析章节与选区", done=1, total=3)
@@ -583,7 +588,8 @@ def apply(db_path, job, *, connections, jobs, edits=None, selected=None) -> dict
     result = job.result or {}
     if job.kind != "story_generate" or job.state != "succeeded" or result.get("path") != str(path):
         raise read.InvalidError("该生成结果不属于当前故事库")
-    if not (result.get("plan") or {}).get("operations"):
+    new_book = (result.get("plan") or {}).get("adaptation")
+    if not new_book and not (result.get("plan") or {}).get("operations"):
         raise read.InvalidError("此结果没有可写入的变更")
     edits = _checked_edits(result, edits)
     if selected is not None:
@@ -593,6 +599,8 @@ def apply(db_path, job, *, connections, jobs, edits=None, selected=None) -> dict
         ):
             raise read.InvalidError("请选择预览中的变更")
         selected = set(selected)
+        if new_book and selected != set(changes):
+            raise read.InvalidError("新稿件与第一章须一起写入")
         if any(change["action"] == "delete" and key not in selected for key, change in changes.items()):
             raise read.InvalidError("删除方案按预览整体确认")
 
@@ -600,7 +608,10 @@ def apply(db_path, job, *, connections, jobs, edits=None, selected=None) -> dict
         with jobs.write_guard(str(path), owner="story-generate"), data._open_write(path) as db, db.transaction():
             if data.revision(db) != result["revision"]:
                 raise records.StaleError("故事库已修改，请重新生成预览")
-            changes = _execute(db, result["plan"], edits, selected)
+            if new_book:
+                ids = adaptation.insert(db, result["changes"], edits)
+            else:
+                changes = _execute(db, result["plan"], edits, selected)
     except sqlite3.IntegrityError as exc:
         raise records._integrity_error(exc, kind="story") from exc
     except sqlite3.OperationalError as exc:
@@ -609,4 +620,4 @@ def apply(db_path, job, *, connections, jobs, edits=None, selected=None) -> dict
                                      details={"dbPath": str(path)}) from exc
         raise
     connections.invalidate(path)
-    return {"applied": len(changes)}
+    return {"applied": 2, **ids} if new_book else {"applied": len(changes)}

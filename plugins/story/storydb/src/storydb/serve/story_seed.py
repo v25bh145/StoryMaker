@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 
@@ -21,11 +22,39 @@ FORMS = {"novel", "short_story", "script", "treatment", "outline", "synopsis"}
 MAX_OPENINGS = 16
 OPENING_TASK = "story.opening"
 ANGLES = (
-    "从异常出现的一刻切入", "从主角主动冒险切入", "让另一名人物意外闯入", "用倒计时加剧冲突",
+    "在公开场合从异常事件切入，让主角必须当众应对", "从主角主动筹划的秘密行动切入，让计划遇到意料之外的阻碍",
+    "从局外人的行动切入，让主角因其发现而被迫改变计划", "用倒计时加剧冲突",
     "从一次错误判断切入", "从代价意外变大切入", "从熟悉的日常遭到破坏切入", "从证据互相矛盾切入",
     "从对手先行动切入", "让主角必须当场取舍", "让主角的办法适得其反", "从一件关键物品易手切入",
     "让求助变成一场交易", "从一条约定被打破切入", "从一个旁观者发现异样切入", "从后果倒推导火索",
 )
+
+
+def _name_key(name):
+    return unicodedata.normalize("NFKC", name).strip().casefold()
+
+
+def _protagonist_names(opening):
+    entities = opening["entities"]
+    indices = opening["protagonists"]
+    if not indices and any(entity[0] == "character" for entity in entities):
+        raise ValueError("请标出开场主角的实体序号")
+    names = set()
+    for index in indices:
+        if index > len(entities) or entities[index - 1][0] not in {"character", "creature"}:
+            raise ValueError("主角序号必须指向 entities 中的人物或生物")
+        name = entities[index - 1][1].strip()
+        if name not in opening["reply"]:
+            raise ValueError(f"请在开场正文和人物图谱中统一使用主角名「{name}」")
+        names.add(name)
+    return names
+
+
+def _plot_key(beats, cast):
+    key = "\n".join(beats).casefold()
+    for name in sorted(cast, key=len, reverse=True):
+        key = key.replace(name, "\0")
+    return key
 
 
 def _scaffold(db, opening, form):
@@ -139,26 +168,42 @@ def analyze(job: dict, *, llm=None) -> dict:
         for table in schema["tables"]
     }
     base = {"额外变更可用表字段": fields, "用户要求": prompt, "体裁": form}
+    prompt_key = _name_key(prompt)
 
-    def generate(index, avoid_replies=()):
+    def generate(index, previous=()):
         payload = {**base, "方案序号": index + 1, "开场数量": count}
         if count > 1:
             payload["构思角度"] = ANGLES[index]
-        if avoid_replies:
-            payload["本次是查重后的重写"] = "更改切入点和随后的发展，写出明显不同的开场。"
+        used_names = {key: name for _, names, _, _ in previous for key, name in names.items()}
+        used_cast = set().union(*(cast for _, _, cast, _ in previous))
+        used_replies = {item["reply"] for item, _, _, _ in previous}
+        used_beats = {_plot_key(beats, cast) for _, _, cast, beats in previous}
+        if previous:
+            payload["其他方案已用的自拟主角名"] = sorted(used_names.values())
+            payload["其他方案已用的情节"] = [list(beats) for _, _, _, beats in previous]
 
         scope = f"opening:{index + 1}"
-        preview = {}
-        core = {}
+        preview = None
+        core = None
 
         def validate(opening):
-            if opening["reply"].strip() in avoid_replies:
-                raise ValueError("请更换开场的行动与转折，返回正文不同的方案")
+            nonlocal preview, core
+            names = {key: name for name in _protagonist_names(opening)
+                     if (key := _name_key(name)) not in prompt_key}
+            cast = {_name_key(name) for kind, name, *_ in opening["entities"] if kind in {"character", "creature"}}
+            repeated = {used_names[key] for key in cast & used_names.keys()}
+            repeated.update(names[key] for key in names.keys() & used_cast)
+            if repeated:
+                raise ValueError("请更换与其他方案重叠的人名：" + "、".join(sorted(repeated)))
+            beats = tuple(beat[1].strip() for beat in opening["beats"])
+            if opening["reply"].strip() in used_replies or _plot_key(beats, cast) in used_beats:
+                raise ValueError("请更换开场的行动与转折，写出不同的情节")
             try:
-                preview.update(_preview_opening(sql, opening, form))
+                preview = (_preview_opening(sql, opening, form), names, cast, beats)
             except ValueError:
                 if opening.get("extra"):
-                    core.update(_preview_opening(sql, opening, form, include_extra=False), partialGraph=True)
+                    core_preview = _preview_opening(sql, opening, form, include_extra=False)
+                    core = ({**core_preview, "partialGraph": True}, names, cast, beats)
                 raise
 
         try:
@@ -167,28 +212,42 @@ def analyze(job: dict, *, llm=None) -> dict:
             if core:
                 return core
             runner.run(OPENING_TASK, {**payload, "额外变更可用表字段": {},
-                                      "恢复要求": "只写 title、reply、entities 和 beats，省略 extra。"},
+                                      "恢复要求": "省略 extra，保留所有必填字段。"},
                        scope=f"{scope}:core", validate=validate)
         return preview
 
     def progress(done, total):
         observe.emit_phase("生成开场和故事图谱", done=done, total=total)
 
-    openings = parallel_map(generate, list(range(count)), workers=count, progress=progress)
-    replies, duplicates = set(), []
-    for index, opening in enumerate(openings):
-        if opening["reply"] in replies:
-            duplicates.append(index)
-        replies.add(opening["reply"])
-    if duplicates:
-        for index, opening in zip(duplicates, parallel_map(
-            lambda index: generate(index, replies), duplicates, workers=len(duplicates),
-        )):
-            if opening["reply"] in replies:
-                opening = generate(index, replies)
-            openings[index] = opening
+    pending = list(range(count))
+    accepted = {}
+    replies, names, cast, plots = set(), set(), set(), set()
+    for attempt in range(4):
+        previous = list(accepted.values())
+        candidates = parallel_map(
+            lambda index: generate(index, previous), pending, workers=len(pending),
+            progress=progress if attempt == 0 else None,
+        )
+        duplicates = []
+        for index, candidate in zip(pending, candidates):
+            opening, protagonists, characters, beats = candidate
+            plot = _plot_key(beats, characters)
+            if (opening["reply"] in replies or plot in plots
+                    or names.intersection(characters) or cast.intersection(protagonists)):
+                duplicates.append(index)
+                continue
+            accepted[index] = candidate
             replies.add(opening["reply"])
+            names.update(protagonists)
+            cast.update(characters)
+            plots.add(plot)
+        if not duplicates:
+            break
+        pending = duplicates
+    else:
+        raise LLMOutputError("多次重写后仍有开场方案的自拟主角姓名或情节重复")
 
+    openings = [accepted[index][0] for index in range(count)]
     titles = {opening["title"] for opening in openings}
     seen = set()
     for index, opening in enumerate(openings, 1):

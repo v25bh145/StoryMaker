@@ -50,19 +50,21 @@ export function GenerateStory({ drafts, dbPath, jobId, onJob, nodes, manuscripts
   const [skills, setSkills] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [createdEpisode, setCreatedEpisode] = useState<number>()
   const [applied, setApplied] = useState<number>()
   const [schema, setSchema] = useState<{ tables: TableMeta[]; nodeTypes: Record<string, { table: string }> }>()
   const [submittedInput, setSubmittedInput] = useState('')
   const [excluded, setExcluded] = useState<string[]>([])
   const [edits, setEdits] = useState<PreviewEdits>({})
   const previewHead = useRef<HTMLElement>(null)
-  const { job, error: pollError, retry } = useStoryJob<{ draft?: Draft; suggestions?: Suggestion[]; changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[]; reply?: string } & Partial<ContinuityResult>>(jobId)
+  const { job, error: pollError, retry } = useStoryJob<{ plan?: { adaptation?: boolean }; draft?: Draft; suggestions?: Suggestion[]; changes: LegacyChange[]; memory?: MemoryResult; issues?: ReviewRow[]; reply?: string } & Partial<ContinuityResult>>(jobId)
   const active = Boolean(jobId) && isStoryJobActive(job)
   const changes = job?.state === 'succeeded' ? job.result?.changes?.map((change, index): Change => ({
     ...change, key: change.key ?? `legacy:${index}`, type: change.type ?? NODE_BY_TABLE[change.table] ?? change.table,
   })) : undefined
   const memoryArgs = { prompt: prompt.trim(), references: references.map(({ type, id }) => ({ type, id })) }
   const input = JSON.stringify({ memoryArgs, memory, skills, mode, episode: draft?.episode })
+  const newBook = job?.result?.plan?.adaptation === true
   const proposal = job?.state === 'succeeded' ? job.result?.draft : undefined
   const work = proposal && drafts?.workspace.work[proposal.episode]
   const suggestions = job?.result?.suggestions
@@ -70,7 +72,7 @@ export function GenerateStory({ drafts, dbPath, jobId, onJob, nodes, manuscripts
   const hasPreview = Boolean(changes?.length)
   const selected = changes?.filter(({ key }) => !excluded.includes(key)).map(({ key }) => key) ?? []
 
-  useEffect(() => { setEdits({}); setExcluded([]); setApplied(undefined) }, [jobId])
+  useEffect(() => { setEdits({}); setExcluded([]); setApplied(undefined); setCreatedEpisode(undefined) }, [jobId])
   useEffect(() => {
     if (!hasPreview) return
     let active = true
@@ -114,8 +116,9 @@ export function GenerateStory({ drafts, dbPath, jobId, onJob, nodes, manuscripts
         buttons: [t('取消', 'Cancel'), t('写入故事库', 'Save to Story Library')], cancelId: 0, defaultId: 0,
       })
       if (choice !== 1) return
-      const result = await call<{ applied: number }>('story.applyGenerated', { path: dbPath, jobId, confirm: true, edits, ...(excluded.length ? { selected } : {}) }, 60_000)
+      const result = await call<{ applied: number; episode?: number }>('story.applyGenerated', { path: dbPath, jobId, confirm: true, edits, ...(excluded.length ? { selected } : {}) }, 60_000)
       setApplied(result.applied)
+      setCreatedEpisode(result.episode)
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(false) }
   }
@@ -132,7 +135,6 @@ export function GenerateStory({ drafts, dbPath, jobId, onJob, nodes, manuscripts
           <option value={0}>{t('不附带草稿', 'No draft')}</option>
           {drafts.lib.episodes.map((ep) => <option key={ep.id} value={ep.id}>{chapterName(drafts.lib, ep)}</option>)}
         </select>
-        {draft && <small>{t('客观视角下发送所选章节的当前草稿。采纳后可在正文页核对并整理入库。', 'In objective view, the selected draft is sent. Review accepted edits in Writing before saving to the library.')}</small>}
       </label>}
       <StoryMemory dbPath={dbPath} nodes={nodes} args={{ ...memoryArgs, draft }} value={memory} onChange={setMemory} disabled={busy || active} sent={job?.result?.memory} />
       <OutputMode value={mode} onChange={setMode} disabled={busy || active} />
@@ -169,7 +171,11 @@ export function GenerateStory({ drafts, dbPath, jobId, onJob, nodes, manuscripts
     {job?.state === 'failed' && <p role="alert">{job.error?.message || t('生成失败', 'Generation failed')}</p>}
     {pollError && <p role="alert">{pollError} <button onClick={retry}>{t('重试查询', 'Retry')}</button></p>}
     {error && <p className="error-text" role="alert">{error}</p>}
-    {applied !== undefined ? <p role="status">已写入 {applied} 项变更</p> : changes?.length ? <>
+    {applied !== undefined ? <>
+      <p role="status">已写入 {applied} 项变更</p>
+      {createdEpisode && drafts && <button disabled={!drafts.workspace.work[createdEpisode]} onClick={() => drafts.locate(createdEpisode, 0)}>{t('打开新稿第一章', 'Open First Chapter')}</button>}
+    </> : changes?.length ? <>
+      {newBook && <p>{t('新稿件与第一章将一起写入。原稿和当前草稿保持不变。', 'The new manuscript and its first chapter will be saved together. The original and current draft will remain unchanged.')}</p>}
       <header className="generate-preview-head" ref={previewHead} tabIndex={-1}>
         <h3>核对 {changes.length} 项变更</h3>
         <button className="primary" disabled={busy || !schema || !selected.length || stale} onClick={() => void apply()}>{t('确认并写入', 'Confirm and Save')}</button>
@@ -181,7 +187,7 @@ export function GenerateStory({ drafts, dbPath, jobId, onJob, nodes, manuscripts
       </div>}
       <ChangePreview key={jobId} changes={changes} edits={edits} onEdits={setEdits} labels={FIELD_LABELS}
         tables={schema?.tables ?? []} nodes={nodes ?? []} nodeTypes={schema?.nodeTypes ?? {}} disabled={busy || !schema} showAll
-        selection={{ excluded, toggle: (key) => setExcluded((list) => list.includes(key) ? list.filter((item) => item !== key) : [...list, key]) }} />
+        selection={newBook ? undefined : { excluded, toggle: (key) => setExcluded((list) => list.includes(key) ? list.filter((item) => item !== key) : [...list, key]) }} />
       <button className="generate-back-top" onClick={() => {
         previewHead.current?.scrollIntoView({ block: 'start' })
         previewHead.current?.focus({ preventScroll: true })
