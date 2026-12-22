@@ -1,0 +1,809 @@
+.story-sidebar nav hr,
+.writing hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  margin: 10px 0;
+}
+.story-sidebar .story-data-nav {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.story-sidebar .story-node-group + .story-node-group {
+  border: 0;
+}
+.story-file svg,
+.writing svg {
+  vertical-align: middle;
+}
+.writing {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  color: var(--fg);
+}
+.writing-bar,
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.writing-bar {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.crumbs {
+  flex: 1;
+}
+.writing > .crumbs {
+  padding: 14px 20px;
+  flex: none;
+}
+.crumbs strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumbs span,
+.writing small {
+  color: var(--muted);
+  margin: 0 6px;
+}
+.writing button,
+.writing-bubble button,
+.body-links button {
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 6px 9px;
+  cursor: pointer;
+  border-radius: 6px;
+  text-align: left;
+}
+.writing button:hover,
+.writing-bubble button:hover,
+.body-links button:hover {
+  background: var(--bg);
+  color: var(--accent);
+}
+.writing button:disabled,
+.writing-bubble button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.writing button.primary {
+  color: white;
+  background: #24665a;
+  padding: 7px 15px;
+}
+.writing button.danger {
+  color: var(--danger);
+}
+.writing-form,
+.writing-panel,
+.writing-switch,
+.writing-bubble {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 12px 45px #18273619;
+}
+.writing-shade {
+  position: fixed;
+  inset: 0;
+  background: #1c242b33;
+  display: grid;
+  place-items: center;
+  z-index: 55;
+}
+.writing-form,
+.writing-switch {
+  width: min(380px, 94vw);
+  max-height: 80vh;
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+  margin: auto;
+}
+.writing-form h2,
+.writing-panel h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.writing :is(input:not([type='checkbox']), select, textarea) {
+  font: inherit;
+  padding: 7px 9px;
+  max-width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: inherit;
+}
+.writing-panel textarea {
+  width: 100%;
+  min-height: 90px;
+  resize: vertical;
+}
+.writing-panel {
+  position: absolute;
+  top: 58px;
+  right: 12px;
+  width: min(435px, 72%);
+  max-height: calc(100% - 74px);
+  overflow: auto;
+  z-index: 29;
+}
+.writing-panel .writing-close {
+  float: right;
+}
+.writing-panel .writing-choice {
+  display: block;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.writing-panel article,
+.prose-suggestions article,
+.writing-panel > details,
+.writing-margin article {
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.writing-panel blockquote,
+.prose-suggestions blockquote,
+.writing-panel del {
+  display: block;
+  border-left: 2px solid var(--accent);
+  color: var(--muted);
+  margin: 6px 0;
+  padding: 4px 10px;
+}
+.writing-panel pre,
+.prose-suggestions pre,
+.writing-panel blockquote,
+.prose-suggestions blockquote,
+.writing-margin {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.writing-panel summary,
+.body-links summary {
+  cursor: pointer;
+}
+.writing-panel.review-body {
+  position: relative;
+  inset: auto;
+  width: min(760px, 88vw);
+  max-height: 90vh;
+}
+.review-body footer {
+  position: sticky;
+  bottom: -20px;
+  padding: 15px 0;
+  background: var(--card);
+  text-align: right;
+  border-top: 1px solid var(--line);
+}
+.writing-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.writing-sheet {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  max-width: 1080px;
+  margin: auto;
+  padding: 36px clamp(24px, 5vw, 80px) 160px;
+}
+.writing-text {
+  min-width: 0;
+  flex: 1;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.writing-editor {
+  min-height: 55vh;
+  outline: none;
+  line-height: 1.95;
+  font-family: var(--sm-editor-font, Georgia), 'Songti SC', 'SimSun', serif;
+  font-size: var(--sm-editor-size, 18px);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.writing-editor :is(h1, h2, h3, p) {
+  margin: 0 0 0.85em;
+}
+.writing-editor img {
+  max-width: 100%;
+}
+.writing-editor table {
+  border-collapse: collapse;
+}
+.writing-editor :is(th, td) {
+  border: 1px solid var(--line);
+  padding: 4px;
+}
+.writing-editor p.is-editor-empty:first-child:before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+.writing-margin {
+  flex: none;
+  width: clamp(180px, 22vw, 255px);
+  font-size: 12px;
+}
+.body-links button {
+  font-size: 12px;
+  display: block;
+  padding: 4px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.writing-bubble {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  font-size: 12px;
+}
+.note-mark {
+  background: #eaca5966;
+  cursor: pointer;
+}
+.link-mark {
+  text-decoration: underline;
+  text-decoration-color: #41998c;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.body-links {
+  color: var(--accent);
+  font: 12px/1.6 system-ui;
+  margin: 4px 0;
+}
+.story-window .writing-editor:focus-visible {
+  outline: 0;
+}
+.writing-bar small {
+  white-space: nowrap;
+}
+.writing-bar button {
+  flex-shrink: 0;
+}
+.writing-margin article:focus-within {
+  border-color: var(--accent);
+}
+.writing-editor .note-mark:hover {
+  background: #eaca5999;
+}
+.writing {
+  position: relative;
+}
+.crumbs {
+  position: relative;
+  gap: 3px;
+}
+.crumbs strong {
+  font-weight: 550;
+  font-size: 14px;
+}
+.crumbs > button {
+  padding: 2px 6px;
+  color: var(--muted);
+}
+.crumb-drop {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 0;
+  z-index: 50;
+}
+.crumb-drop.chapter {
+  left: min(33%, 120px);
+}
+.crumb-drop .writing-switch {
+  width: min(310px, 60vw);
+  max-height: 60vh;
+  padding: 6px;
+  gap: 2px;
+}
+.writing-switch hr {
+  margin: 4px 0;
+}
+.writing-switch button {
+  overflow-wrap: anywhere;
+}
+.writing-panel .writing-close {
+  font: 20px/1 system-ui;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+.writing-panel h2 {
+  font-size: 18px;
+  margin: 0 0 18px;
+}
+.writing-panel .writing-mode {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0;
+  font-weight: 600;
+  padding-inline: 11px;
+}
+.writing-panel .writing-diff :is(del, ins):empty {
+  display: none;
+}
+.writing-panel .writing-diff article {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  background: var(--bg);
+  line-height: 1.7;
+}
+.writing-panel .writing-diff del,
+.writing-panel .writing-diff ins {
+  display: inline;
+  padding: 1px 2px;
+  margin: 0;
+  border: 0;
+  border-radius: 3px;
+}
+.writing-diff del {
+  background: #ed58552e;
+  color: light-dark(#ab302f, #ffad9f);
+}
+.writing-diff ins {
+  background: #1eaf7033;
+  color: light-dark(#126146, #89e9bd);
+  text-decoration: none;
+}
+.review-body > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  z-index: 2;
+}
+.review-body > footer button:not(.primary) {
+  border: 1px solid var(--line);
+}
+.writing button.primary:hover {
+  color: white;
+  background: #177565;
+  box-shadow: 0 2px 5px #122b2933;
+}
+.chapter-find {
+  position: absolute;
+  top: 52px;
+  right: 14px;
+  max-width: 95%;
+  z-index: 45;
+  box-shadow: 0 5px 20px #0002;
+  background: var(--card);
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 13px;
+}
+.chapter-find > div {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.chapter-find > div + div {
+  margin: 4px 0 0 24px;
+}
+.writing .chapter-find textarea {
+  flex: 1;
+  min-width: 45px;
+  resize: none;
+  line-height: 1.35;
+  white-space: pre;
+  padding: 5px;
+}
+.chapter-find button {
+  padding: 4px;
+  white-space: nowrap;
+}
+.chapter-find small {
+  white-space: nowrap;
+}
+.chapter-find [aria-pressed='true'] {
+  background: #6097ef42;
+  color: var(--accent);
+}
+.find-hit {
+  background: #edbd5070;
+}
+.find-current {
+  background: #ed923caa;
+  outline: 1px solid #db7323;
+}
+:is(.list-menu, .graph-menu, .annotation-menu) button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.writing .list-menu {
+  width: max-content;
+  min-width: 224px;
+}
+.writing .list-menu kbd {
+  margin-left: auto;
+  opacity: 0.7;
+  font-size: 11px;
+}
+button[aria-label]:hover:not(:disabled) {
+  filter: brightness(0.96);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:is(.list-menu, .graph-menu, .annotation-menu) button > [data-symbol]::before {
+  content: attr(data-symbol);
+  text-align: center;
+  width: 16px;
+  font: 15px/1 system-ui;
+  opacity: 0.78;
+}
+:is(.list-menu, .graph-menu, .annotation-menu) button {
+  padding: 7px 10px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.writing-form {
+  position: relative;
+}
+.writing-form .writing-close {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+}
+.writing-panel[aria-label='页内创作助手'] {
+  width: min(468px, 88vw);
+  box-shadow: 0 14px 46px #0a203525;
+}
+.writing-panel[aria-label='页内创作助手'] > textarea:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent), transparent 45%);
+}
+.writing-panel[aria-label='页内创作助手'] > button.primary {
+  display: block;
+  margin-left: auto;
+}
+
+.review-body > footer small {
+  margin-right: auto;
+}
+.review-body .change-groups {
+  margin-bottom: 14px;
+}
+.review-body .summary-change {
+  overflow-wrap: anywhere;
+}
+.review-body .summary-change > summary {
+  line-height: 1.7;
+}
+.review-body .preview-selection {
+  display: flex;
+  gap: 5px;
+  margin-block: 5px;
+  align-items: center;
+}
+.review-body .change-group {
+  min-width: 0;
+}
+.writing .chapter-find > div {
+  flex-wrap: wrap;
+}
+.writing .chapter-find textarea {
+  width: 145px;
+}
+.writing .chapter-find + .writing-scroll {
+  scroll-padding-top: 90px;
+}
+@media (max-width: 740px) {
+  .writing-bar {
+    padding: 8px;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .writing-bar .crumbs {
+    flex-basis: 100%;
+  }
+  .writing-panel:not(.review-body),
+  .chapter-find {
+    top: 88px;
+  }
+  .writing-panel:not(.review-body) {
+    max-height: calc(100% - 100px);
+  }
+  .writing-sheet {
+    padding-inline: 16px;
+    gap: 10px;
+  }
+  .review-body > footer {
+    gap: 5px;
+  }
+  .writing .review-body > footer button {
+    padding: 6px;
+  }
+}
+
+.crumbs > button.crumb-title {
+  min-width: 0;
+  flex-shrink: 1;
+  font-size: 14px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+}
+.crumbs > .modified,
+.crumbs > button.crumb-title.modified {
+  color: light-dark(#a57100, #edc459);
+}
+.crumbs b.modified {
+  font:
+    600 12px ui-monospace,
+    monospace;
+}
+.writing-text {
+  padding-left: 44px;
+}
+.writing-editor > .writing-line {
+  position: relative;
+}
+.writing-line::after {
+  content: attr(data-line);
+  position: absolute;
+  left: -58px;
+  top: 0;
+  bottom: 0;
+  width: 32px;
+  padding: 0 7px 0 0;
+  border-right: 3px solid transparent;
+  text-align: right;
+  font:
+    12px/calc(var(--sm-editor-size, 18px) * 1.95) ui-monospace,
+    monospace;
+  color: var(--muted);
+  user-select: none;
+  pointer-events: none;
+}
+.writing-line.add::after {
+  border-color: #2ea043;
+}
+.writing-line.modify::after {
+  border-color: #3484df;
+}
+.writing-line.deleted-above::after {
+  --above: #e05252;
+}
+.writing-line.deleted-below::after {
+  --below: #e05252;
+}
+.writing-line:is(.deleted-above, .deleted-below)::after {
+  background-image:
+    linear-gradient(to top right, var(--above, transparent) 49%, transparent 51%),
+    linear-gradient(to bottom right, var(--above, transparent) 49%, transparent 51%),
+    linear-gradient(to top right, var(--below, transparent) 49%, transparent 51%),
+    linear-gradient(to bottom right, var(--below, transparent) 49%, transparent 51%);
+  background-position:
+    right top,
+    right 0 top 5px,
+    right 0 bottom 5px,
+    right bottom;
+  background-size: 7px 5px;
+  background-repeat: no-repeat;
+}
+.review-progress {
+  flex: 1 0 100%;
+  text-align: left;
+}
+.writing-panel.compare {
+  width: min(960px, 94vw);
+}
+.compare header {
+  position: sticky;
+  top: -20px;
+  padding-top: 18px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  z-index: 1;
+}
+.compare-row {
+  display: grid;
+  grid-template-columns: 46px 46px 22px 1fr;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.compare-row small {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.compare-row.minus {
+  background: #e0525220;
+}
+.compare-row.plus {
+  background: #29ad6421;
+}
+.compare-row mark {
+  background: #e052523b;
+  color: inherit;
+}
+.compare-row.plus mark {
+  background: #29ad6444;
+}
+.compare-action,
+.suggestion-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-block: 10px;
+}
+.compare-action {
+  justify-content: flex-end;
+}
+.writing .writing-action,
+.writing .compare-action button,
+.writing .suggestion-actions button:not(.primary),
+.writing .task-manager-link button {
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  padding: 5px 10px;
+}
+.prose-suggestions article.ignored {
+  color: var(--muted);
+  background: var(--bg);
+}
+.prose-suggestions article.ignored > :not(.suggestion-actions) {
+  opacity: 0.65;
+  filter: grayscale(1);
+}
+.prose-suggestions article.accepted {
+  border-left: 3px solid var(--accent);
+}
+.writing .story-task-progress {
+  margin-block: 12px;
+}
+.writing .story-task-progress progress {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  accent-color: var(--accent);
+}
+:is(.list-menu, .graph-menu, .annotation-menu) button > [data-symbol] {
+  width: 18px;
+  text-align: center;
+}
+.writing .list-menu {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  column-gap: 8px;
+}
+.writing .list-menu button {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+}
+.writing .list-menu kbd {
+  margin: 0;
+  text-align: left;
+}
+
+
+.chapter-neighbors {
+  display: flex;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
+  white-space: nowrap;
+}
+.writing .chapter-neighbors button {
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.crumb-drop .crumb-summary {
+  position: static;
+  width: max-content;
+  max-width: min(355px, 82vw);
+  background: var(--card);
+  border-color: var(--line);
+}
+.crumb-summary button {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+}
+.writing-position {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.writing-margin article {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--card);
+}
+.writing-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 8px;
+}
+.writing .writing-card-heading small {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.writing-card-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 8px;
+  margin: 7px 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.writing .writing-card-quote button {
+  display: inline;
+  padding: 0;
+  border-radius: 0;
+}
+.writing-card-description {
+  margin: 7px 0;
+  line-height: 1.6;
+}
+.writing .writing-card-target {
+  padding: 4px 7px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+}
+.writing-margin footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 5px;
+}
+.writing-margin footer button {
+  color: var(--muted);
+  padding: 3px 6px;
+}
+.writing-margin footer button:last-child:hover {
+  color: var(--danger);
+}
+
+
+@media (max-width: 740px) {
+  .crumb-drop,
+  .crumb-drop.chapter {
+    inset-inline: 0;
+  }
+  .crumb-drop .crumb-summary,
+  .crumb-drop .writing-switch {
+    max-width: 100%;
+  }
+}

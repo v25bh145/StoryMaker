@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "properties": {
+    "assignments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sentence": {
+            "type": "integer"
+          },
+          "beat": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sentence",
+          "beat"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "assignments"
+  ],
+  "additionalProperties": true
+}

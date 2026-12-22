@@ -1,0 +1,49 @@
+{
+  "id": "tutorial",
+  "name": "教程",
+  "version": "1.0.0",
+  "description": "通过实机演示、分步向导和可搜索文档学习使用 StoryMaker。",
+  "engines": {
+    "framework": "^0.1.0"
+  },
+  "main": "main.js",
+  "windowTypes": [
+    {
+      "id": "tutorial",
+      "title": "教程",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "launchable": true,
+      "defaultSize": {
+        "width": 930,
+        "height": 750
+      },
+      "minSize": {
+        "width": 460,
+        "height": 395
+      }
+    }
+  ],
+  "commands": [
+    {
+      "id": "tutorial.open",
+      "title": "教程",
+      "target": "plugin"
+    },
+    {
+      "id": "tutorial.firstRun",
+      "title": "首次启动教程",
+      "target": "plugin"
+    }
+  ],
+  "menus": {
+    "top": [
+      {
+        "menu": "help",
+        "command": "tutorial.open",
+        "group": "tutorial",
+        "order": 40
+      }
+    ]
+  }
+}

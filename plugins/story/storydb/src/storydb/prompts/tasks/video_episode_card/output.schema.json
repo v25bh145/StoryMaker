@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "required": [
+    "logline",
+    "hook",
+    "cliffhanger"
+  ],
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "logline": {
+      "type": "string"
+    },
+    "hook": {
+      "type": "string"
+    },
+    "cliffhanger": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true
+}

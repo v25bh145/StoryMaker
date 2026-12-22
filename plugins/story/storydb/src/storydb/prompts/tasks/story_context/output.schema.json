@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "required": ["keys"],
+  "additionalProperties": false,
+  "properties": {
+    "keys": {"type": "array", "items": {"type": "string"}}
+  }
+}

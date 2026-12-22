@@ -1,0 +1,1 @@
+{"type":"object","required":["reply"],"additionalProperties":false,"properties":{"reply":{"type":"string","minLength":1,"maxLength":40000}}}

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "default_profile": "deepseek",
+  "default_tier": "standard",
+  "profiles": {
+    "deepseek": {
+      "base_url": "https://api.deepseek.com",
+      "api_key": null,
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "timeout_sec": 240,
+      "max_retries": 4,
+      "tiers": {
+        "fast": {
+          "model": "deepseek-flash",
+          "max_tokens": 4000,
+          "temperature": 0.1
+        },
+        "standard": {
+          "model": "deepseek-flash",
+          "max_tokens": 8000,
+          "temperature": 0.1
+        },
+        "deep": {
+          "model": "deepseek-flash",
+          "max_tokens": 32000,
+          "temperature": 0.3
+        }
+      }
+    }
+  },
+  "tasks": {
+    "merge.entities": "deep",
+    "judge.foreshadow": "standard",
+    "judge.relation_alias": "deep",
+    "arrange.plan": "deep",
+    "arrange.scene": "standard",
+    "render.episode": "deep",
+    "template.abstract": "deep",
+    "template.instantiate": "deep",
+    "template.diagnose": "deep",
+    "render.seam": "fast",
+    "extract.parse": "deep",
+    "extract.beat_merge": "standard",
+    "extract.beat_conflict": "standard",
+    "judge.timeline": "deep",
+    "judge.facts": "deep",
+    "judge.cast": "standard",
+    "judge.causality": "deep",
+    "judge.chapters": "standard",
+    "judge.scenes": "standard",
+    "judge.plotlines": "deep"
+  }
+}

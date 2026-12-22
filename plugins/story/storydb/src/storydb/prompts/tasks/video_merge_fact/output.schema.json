@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "required": ["matches", "notes"],
+  "properties": {
+    "matches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["new_id", "old_id", "reason"],
+        "properties": {
+          "new_id": {"type": "integer"},
+          "old_id": {"type": ["integer", "null"]},
+          "reason": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "notes": {"type": "string"}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,7 @@
+{
+  "name": "@storymaker/shell",
+  "version": "0.1.0",
+  "releaseDate": "2026-12-03",
+  "private": true,
+  "main": "dist/main/index.cjs"
+}

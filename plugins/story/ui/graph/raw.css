@@ -1,0 +1,32 @@
+.raw-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.raw-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.raw-actions button { border: 1px solid light-dark(#d8dde8, #3a4763); background: light-dark(#ffffff, #202835); border-radius: 5px; padding: 4px 9px; font-size: 11px; cursor: pointer; }
+.raw-actions button.primary { background: #2f5d50; border-color: #2f5d50; color: #fff; }
+.raw-layout { flex: 1; display: flex; min-height: 0; }
+.raw-tables { width: 170px; flex: none; border-right: 1px solid light-dark(#eef1f6, #334460); overflow: auto; padding: 6px; }
+.raw-tables button { display: block; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 3px 6px; font-size: 11px; color: light-dark(#2c3446, #cad0de); cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.raw-tables button.active { background: light-dark(#eef1f6, #202a3c); color: light-dark(#1c2333, #ced5e4); }
+.raw-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.raw-toolbar { display: flex; gap: 5px; align-items: center; padding: 7px 10px; border-bottom: 1px solid light-dark(#eef1f6, #334460); flex-wrap: wrap; }
+.raw-toolbar select, .raw-toolbar input, .raw-toolbar button { border: 1px solid light-dark(#d8dde8, #3a4763); background: light-dark(#ffffff, #202835); border-radius: 4px; padding: 3px 6px; font-size: 11px; }
+.raw-toolbar input { width: 130px; }
+.raw-grid-wrap { flex: 1; overflow: auto; }
+.raw-grid { border-collapse: collapse; font-size: 11px; min-width: 100%; }
+.raw-grid th { position: sticky; top: 0; z-index: 1; background: light-dark(#eaf1f3, #22363b); border: 1px solid light-dark(#d8dde8, #3a4763); padding: 4px 6px; text-align: left; white-space: nowrap; font-weight: 500; }
+.raw-grid th small { display: block; color: light-dark(#8a93a6, #abb2c1); font-size: 9px; font-weight: 400; }
+.raw-grid td { border: 1px solid light-dark(#e1e8eb, #3e535c); padding: 1px 3px; vertical-align: middle; }
+.raw-grid tr.new td { background: light-dark(#f5f8ee, #353f1b); }
+.raw-grid td.readonly { background: light-dark(#f3f7f8, #213438); color: light-dark(#6b7488, #b6bcc9); }
+.raw-grid td input:not([type="checkbox"]), .raw-grid td select { width: 100%; min-width: 70px; border: 0; background: transparent; padding: 3px; font-size: 11px; color: light-dark(#1c2333, #ced5e4); }
+.raw-grid td input:focus, .raw-grid td select:focus { outline: 1px solid #287c75; background: light-dark(#ffffff, #202835); }
+.cell-text { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-del { border: 0; background: transparent; color: light-dark(#a33a32, #e4aaa5); font-size: 9px; cursor: pointer; }
+.banner.ok { background: light-dark(#eef6ed, #223d1e); color: light-dark(#37633a, #c0dcc1); border: 1px solid light-dark(#cfe2cd, #40673b); }
+.conflict-list { margin: 6px 0 0; padding-left: 18px; font-family: ui-monospace, monospace; font-size: 11px; }
+.raw-modal { position: fixed; inset: 0; background: rgba(24,22,18,.36); display: flex; align-items: center; justify-content: center; z-index: 30; }
+.raw-modal-card { width: 360px; background: light-dark(#ffffff, #202835); border: 1px solid light-dark(#d8dde8, #3a4763); border-radius: 8px; padding: 18px; box-shadow: 0 18px 50px rgba(0,0,0,.2); }
+.raw-modal-card h3 { margin: 0 0 8px; font-size: 14px; }
+.raw-modal-card p { margin: 6px 0; font-size: 12px; }
+.raw-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.raw-modal-actions button { border: 1px solid light-dark(#d8dde8, #3a4763); background: light-dark(#ffffff, #202835); border-radius: 5px; padding: 5px 12px; cursor: pointer; }
+.raw-modal-actions button.danger { background: #a33a32; border-color: #a33a32; color: #fff; }

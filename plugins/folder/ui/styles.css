@@ -1,0 +1,316 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#232a38, #ced4e1);
+  --muted: light-dark(#7b8496, #b1b8c5);
+  --line: light-dark(#e6e9f0, #39445e);
+  --accent: light-dark(#3a6df0, #7d9df2);
+  --accent-soft: rgba(58, 109, 240, 0.12);
+  --row: 24px;
+  font-family: var(--sm-font, -apple-system), BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 12.5px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: light-dark(#fff, #202835);
+  color: var(--ink);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.folder-app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  background: light-dark(#fbfcfe, #202835);
+  flex: none;
+}
+
+.tool-button {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: light-dark(#fff, #202835);
+  color: light-dark(#3b4658, #c5ccd8);
+  font-size: 12px;
+  cursor: default;
+}
+
+.tool-button:hover {
+  background: light-dark(#f2f5fb, #1b263e);
+}
+
+.tool-button.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.tool-button.primary:hover {
+  background: #2f5fe0;
+}
+
+.tool-button.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.toolbar-spacer {
+  flex: 1;
+}
+
+.toolbar-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 12px;
+  outline: none;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--row);
+  padding-right: 8px;
+  cursor: default;
+  white-space: nowrap;
+  border-radius: 4px;
+  margin: 0 4px;
+}
+
+.tree-row:hover {
+  background: light-dark(#f4f6fa, #1c273d);
+}
+
+.tree-row.drop-target {
+  background: rgba(76, 132, 255, 0.16);
+  outline: 1px solid rgba(76, 132, 255, 0.55);
+  outline-offset: -1px;
+}
+
+.tree-row.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(58, 109, 240, 0.28);
+}
+
+.tree-row.broken .entry-name {
+  color: light-dark(#b0484d, #daa4a7);
+}
+
+.tree-row.root {
+  font-weight: 600;
+}
+
+.chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: light-dark(#5b6474, #bdc3ce);
+}
+
+/* 实心三角：收起时指右，展开时指下。两个方向都直接用边框画，避免旋转导致边缘发虚。
+   比原来的 ▸ 字形更粗、更黑，一眼能看出可折叠。 */
+.chevron::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 6px 0 6px 9px;
+  border-color: transparent transparent transparent currentColor;
+}
+
+.chevron.open::before {
+  border-width: 7px 6px 0 6px;
+  border-color: currentColor transparent transparent transparent;
+}
+
+.chevron.leaf::before {
+  display: none;
+}
+
+.entry-icon {
+  font-size: 12.5px;
+  line-height: 1;
+  flex: none;
+}
+
+.entry-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.entry-tag {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: light-dark(#eceff5, #20293c);
+  color: light-dark(#8a93a6, #abb2c1);
+  font-size: 9.5px;
+}
+
+.row-close {
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: light-dark(#98a1b3, #a7aebe);
+  font-size: 13px;
+  line-height: 1;
+  cursor: default;
+  visibility: hidden;
+}
+
+.tree-row:hover .row-close {
+  visibility: visible;
+}
+
+.row-close:hover {
+  background: light-dark(#e7ebf2, #212b3d);
+  color: light-dark(#3b4658, #c5ccd8);
+}
+
+.rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
+  font: inherit;
+  color: var(--ink);
+  background: light-dark(#fff, #202835);
+}
+
+.tree-hint {
+  height: 22px;
+  line-height: 22px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.tree-more {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--accent);
+}
+
+.tree-more:hover {
+  background: var(--row-hover);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 56px 24px 0;
+  text-align: center;
+}
+
+.empty-mark {
+  font-size: 30px;
+  opacity: 0.7;
+}
+
+.empty-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.empty-hint {
+  max-width: 240px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 24px;
+  padding: 0 10px;
+  border-top: 1px solid var(--line);
+  background: light-dark(#fbfcfe, #202835);
+  color: var(--muted);
+  font-size: 10.5px;
+  flex: none;
+}
+
+.status-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.status-hint {
+  flex: none;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%);
+  max-width: 86%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(35, 42, 56, 0.92);
+  color: #fff;
+  font-size: 11.5px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.fatal {
+  padding: 20px;
+  color: light-dark(#b0484d, #daa4a7);
+  font-size: 12px;
+  white-space: pre-wrap;
+  user-select: text;
+}

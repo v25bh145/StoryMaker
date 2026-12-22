@@ -1,0 +1,7 @@
+{
+  "name": "@storymaker/plugin-story",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "内置：故事窗口（把 storyDB 的结构化中间层接进 StoryMaker）"
+}

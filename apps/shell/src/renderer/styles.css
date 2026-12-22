@@ -1,0 +1,733 @@
+:root {
+  font-size: var(--sm-ui-size, 13px);
+  color-scheme: light dark;
+  --accent: light-dark(#5b8cff, #6f96f1);
+  --accent-soft: rgba(91, 140, 255, 0.35);
+  --ink: light-dark(#1c2333, #ced5e4);
+  --muted: light-dark(#6b7488, #b6bcc9);
+  --frame: light-dark(#f6f7fa, #1f2638);
+  --chrome: light-dark(#eef1f6, #202a3c);
+  --line: light-dark(#d8dde8, #3a4763);
+  --desktop-dots: rgba(59,85,113,.13);
+  --desktop-gradient: radial-gradient(1200px 800px at 20% 10%, #eef3fa 0%, #dbe5f1 55%, #c9d8e9 100%);
+  font-family: var(--sm-font, -apple-system), BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  --desktop-dots: rgba(255,255,255,.07);
+  --desktop-gradient: radial-gradient(1200px 800px at 20% 10%, #222a3a 0%, #171e2a 55%, #111620 100%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    --desktop-dots: rgba(255,255,255,.07);
+    --desktop-gradient: radial-gradient(1200px 800px at 20% 10%, #222a3a 0%, #171e2a 55%, #111620 100%);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.desktop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(var(--desktop-dots) 1px, transparent 1px) 0 0 / 28px 28px, var(--desktop-gradient);
+}
+
+/* ---------------------------------- 窗口 --------------------------------- */
+
+/* 两个窗口贴合时的那条缝：1px 暗线，画在自己的边界内侧。 */
+.window-seam {
+  position: absolute;
+  background: rgba(15, 23, 42, 0.22);
+  pointer-events: none;
+}
+
+.window-seam-n {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+}
+
+.window-seam-e {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
+}
+
+.window-seam-s {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+}
+
+.window-seam-w {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+}
+
+.window-layer {
+  position: absolute;
+}
+
+/*
+ * 阴影单独一层：位置/尺寸与窗口一致，但会被 clip-path 按「贴边」裁掉，
+ * 所以两个窗口贴合时不会在接缝上叠出一道暗边。
+ */
+.window-shadow {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  pointer-events: none;
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.25),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.window-layer-focused .window-shadow {
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.55),
+    0 3px 10px rgba(0, 0, 0, 0.3),
+    0 0 0 1.5px var(--accent),
+    0 0 0 4px var(--accent-soft);
+}
+
+.window {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  background: var(--frame);
+  overflow: hidden;
+  min-width: 220px;
+  min-height: 140px;
+}
+
+.window-maximized {
+  border-radius: 8px;
+}
+
+.window-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  background: linear-gradient(180deg, light-dark(#f4f6fa, #1c273d) 0%, var(--chrome) 100%);
+  border-bottom: 1px solid var(--line);
+  cursor: grab;
+  flex: none;
+}
+
+.window-titlebar:active {
+  cursor: grabbing;
+}
+
+/* 拖动时指针停在其他组标题栏上：整条标题栏亮一下，配合标签条上的插入线。 */
+.window-titlebar-drop {
+  background: linear-gradient(180deg, light-dark(#e8f0ff, #1b283f) 0%, light-dark(#dce8fb, #1c2b42) 100%);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  border-radius: 6px 6px 0 0;
+}
+
+.window-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.window-title-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.window-title-text.dirty {
+  color: light-dark(#b4541b, #f0bb9b);
+}
+
+.window-controls {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.window-control {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: light-dark(#4b5468, #c1c6d2);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+}
+
+.window-control:hover {
+  background: rgba(28, 35, 51, 0.09);
+}
+
+.window-close:hover {
+  background: light-dark(#e5484d, #642b2d);
+  color: #fff;
+}
+
+/* --------------------------------- 标签条 --------------------------------- */
+/* 只在组里多于一个标签时出现；标题栏仍拖着整个组。 */
+.window-tabs {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 3px 4px 0;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: none;
+}
+
+.window-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.window-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: default;
+}
+
+.window-tab:hover {
+  background: rgba(28, 35, 51, 0.06);
+  color: var(--ink);
+}
+
+.window-tab-active {
+  background: light-dark(#fff, #202835);
+  border-color: var(--line);
+  color: var(--ink);
+  box-shadow: 0 -1px 0 var(--line) inset;
+}
+
+.window-tab-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.window-tab-dragging {
+  opacity: 0.55;
+}
+
+.window-tab-insert {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.window-tab-dirty {
+  color: light-dark(#b4541b, #f0bb9b);
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* 关闭按钮只在悬浮或当前标签上出现，平时不占视觉。 */
+.window-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  cursor: default;
+  opacity: 0;
+  flex: none;
+}
+
+.window-tab:hover .window-tab-close,
+.window-tab-active .window-tab-close {
+  opacity: 1;
+}
+
+.window-tab-close:hover {
+  background: rgba(28, 35, 51, 0.12);
+  color: var(--ink);
+}
+
+.window-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: light-dark(#fff, #202835);
+}
+
+.window-body iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: light-dark(#fff, #202835);
+}
+
+/* 非活跃标签仍挂在 DOM 里（保活），只是不显示。 */
+.window-body iframe[hidden] {
+  display: none;
+}
+
+/* -------------------------------- 缩放手柄 -------------------------------- */
+
+.resize-handle {
+  position: absolute;
+  z-index: 2;
+}
+
+.resize-n,
+.resize-s {
+  left: 8px;
+  right: 8px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.resize-n {
+  top: -3px;
+}
+
+.resize-s {
+  bottom: -3px;
+}
+
+.resize-e,
+.resize-w {
+  top: 8px;
+  bottom: 8px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resize-e {
+  right: -3px;
+}
+
+.resize-w {
+  left: -3px;
+}
+
+.resize-ne,
+.resize-nw,
+.resize-se,
+.resize-sw {
+  width: 12px;
+  height: 12px;
+}
+
+.resize-ne {
+  top: -4px;
+  right: -4px;
+  cursor: nesw-resize;
+}
+
+.resize-nw {
+  top: -4px;
+  left: -4px;
+  cursor: nwse-resize;
+}
+
+.resize-se {
+  bottom: -4px;
+  right: -4px;
+  cursor: nwse-resize;
+}
+
+.resize-sw {
+  bottom: -4px;
+  left: -4px;
+  cursor: nesw-resize;
+}
+
+/* ---------------------------------- 吸附线 -------------------------------- */
+
+.snap-guide {
+  position: absolute;
+  background: var(--accent);
+  box-shadow: 0 0 6px rgba(91, 140, 255, 0.9);
+  pointer-events: none;
+  z-index: 9000;
+}
+
+.snap-guide-x {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.snap-guide-y {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.drag-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 9500;
+  cursor: grabbing;
+}
+
+/* 拖动时跟着指针的那张小卡片：只描述「松手会发生什么」，不吃事件。 */
+.drag-ghost {
+  position: fixed;
+  z-index: 9600;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 260px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(20, 25, 36, 0.88);
+  color: #eef1f6;
+  font-size: 12px;
+  line-height: 16px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+  pointer-events: none;
+}
+
+.drag-ghost-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drag-ghost-hint {
+  color: #9ec1ff;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* 引用的文件已经不在原处：划掉，但窗口照旧开着。 */
+.window-title-missing,
+.window-tab-missing {
+  text-decoration: line-through;
+  opacity: 0.72;
+}
+
+/* ---------------------------------- 右键菜单 ------------------------------ */
+
+/* 菜单打开时的全屏遮罩：吃掉菜单外的第一次点击（包括落在插件 iframe 里的），
+   既保证「点哪儿都收起」，也避免点击穿透到下面的窗口。 */
+.context-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  cursor: default;
+}
+
+.context-menu {
+  position: fixed;
+  z-index: 10000;
+  min-width: 208px;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(252, 253, 255, 0.98);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(28, 35, 51, 0.12);
+  backdrop-filter: blur(12px);
+}
+
+.context-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: default;
+}
+
+.context-item.active:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+}
+
+.context-item:disabled {
+  color: light-dark(#a3aab8, #a4acbc);
+}
+
+.context-accelerator {
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+.context-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(28, 35, 51, 0.1);
+}
+
+/* ---------------------------------- 杂项 ---------------------------------- */
+
+.splash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100vw;
+  height: 100vh;
+  color: #e8ecf5;
+}
+
+.splash-mark {
+  font-size: 44px;
+  color: var(--accent);
+  text-shadow: 0 0 24px var(--accent-soft);
+}
+
+.splash-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.splash-hint {
+  font-size: 12px;
+  color: light-dark(#97a0b5, #a5adbf);
+}
+
+.fatal-detail {
+  max-width: 70vw;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: rgba(229, 72, 77, 0.12);
+  color: #ffb4b7;
+  font-size: 12px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 10001;
+  max-width: 70vw;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(20, 25, 36, 0.92);
+  color: #eef1f6;
+  font-size: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  cursor: default;
+}
+
+.toast-error {
+  background: rgba(190, 44, 52, 0.95);
+}
+
+.warning-strip {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  z-index: 9999;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 196, 0, 0.16);
+  color: light-dark(#ffd166, #f0c96c);
+  font-size: 11px;
+}
+
+/* 输入弹窗（重命名布局） */
+.prompt-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 10005;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 18, 32, 0.28);
+}
+
+.prompt-dialog {
+  width: 320px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--frame);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.prompt-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.prompt-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.prompt-input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  color: var(--ink);
+  background: light-dark(#fff, #202835);
+}
+
+.prompt-input:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.prompt-button {
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: light-dark(#fff, #202835);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.prompt-button:hover {
+  background: var(--chrome);
+}
+
+.prompt-button-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+
+.prompt-button-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: clamp(104px, 23%, 168px) minmax(0, 1fr);
+  height: 100%;
+}
+
+.settings-layout[hidden] { display: none; }
+
+.settings-sidebar {
+  padding: 14px 9px;
+  border-right: 1px solid light-dark(#dbe1e8, #394759);
+  background: light-dark(#eaf0f5, #202835);
+}
+
+.settings-sidebar button {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  padding: 8px 11px;
+  margin-bottom: 4px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.settings-sidebar button:hover,
+.settings-sidebar button[aria-current] {
+  background: light-dark(#d9e7f7, #344862);
+}
+
+.settings-sidebar button[aria-current] { font-weight: 650; }
+
+.settings-panels {
+  overflow: auto;
+  overflow-anchor: none;
+  background: light-dark(#f4f6f8, #181e28);
+}
+.context-menu { display:grid; grid-template-columns: 16px minmax(max-content, 1fr) auto; column-gap: 9px; padding-inline:14px }
+.context-menu > * { grid-column: 1 / -1 }
+.context-menu .context-item { display:grid; grid-template-columns:subgrid; gap:9px; height:30px; margin-inline:-10px; width:auto }
+.context-icon { font:16px system-ui; text-align:center }
+.context-accelerator { margin-left:12px; white-space:nowrap; text-align:left }
+.context-icon::before { content: attr(data-symbol) }

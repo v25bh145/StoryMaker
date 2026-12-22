@@ -1,0 +1,26 @@
+{
+  "id": "settings",
+  "name": "设置",
+  "version": "1.0.0",
+  "engines": {
+    "framework": "^0.1.0"
+  },
+  "windowTypes": [
+    {
+      "id": "settings",
+      "title": "设置",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "settingsPage": true,
+      "defaultSize": {
+        "width": 740,
+        "height": 710
+      },
+      "minSize": {
+        "width": 520,
+        "height": 480
+      },
+      "launchable": true
+    }
+  ]
+}

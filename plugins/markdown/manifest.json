@@ -1,0 +1,36 @@
+{
+  "id": "markdown",
+  "name": "Markdown",
+  "version": "1.0.0",
+  "description": "所见即所得的 Markdown 编辑器，只接受 .md / .markdown / .mkd 文件。",
+  "engines": {
+    "framework": "^0.1.0"
+  },
+  "main": "main.js",
+  "windowTypes": [
+    {
+      "id": "markdown",
+      "title": "Markdown",
+      "files": [
+        "filePath"
+      ],
+      "entry": "dist/index.html",
+      "defaultSize": {
+        "width": 900,
+        "height": 700
+      },
+      "minSize": {
+        "width": 420,
+        "height": 320
+      }
+    }
+  ],
+  "commands": [
+    {
+      "id": "markdown.save",
+      "title": "保存",
+      "target": "focused-ui",
+      "when": "focus.type == 'markdown'"
+    }
+  ]
+}

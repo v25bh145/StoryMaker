@@ -1,0 +1,81 @@
+# electron-builder 配置：把 python 运行时塞进 resources，签名与公证走 afterSign。
+#
+# 打包前先跑 `pnpm run prepare:python`（真下载要加 --download）。
+# 发布命令通过 npx 运行固定版本的 electron-builder。
+appId: dev.storymaker.app
+productName: StoryMaker
+copyright: Copyright © 2026 StoryMaker
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - LICENSE
+  - apps/shell/**/*
+  - packages/**/dist/**/*
+  - packages/**/package.json
+  - plugins/**/dist/**/*
+  - plugins/**/manifest.json
+  - plugins/**/package.json
+  - plugins/*/main.js
+  - plugins/*/lib/**/*
+  - package.json
+
+extraResources:
+  - from: build/storymaker-icon.png
+    to: storymaker-icon.png
+
+asar: true
+asarUnpack:
+  # 插件主模块要 require 到真实文件；python 运行时更不能进 asar。
+  - plugins/*/main.js
+  - plugins/*/lib/**
+
+toolsets:
+  nsis: '1.2.1'
+
+afterSign: scripts/sign-macos.mjs
+
+mac:
+  icon: build/storymaker-icon.icns
+  extraResources:
+    - from: resources/python
+      to: python
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+win:
+  icon: build/storymaker-icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  extraResources:
+    - from: resources/python-win-x64
+      to: python
+
+nsis:
+  artifactName: StoryMaker-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+
+dmg:
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+
+npmRebuild: false

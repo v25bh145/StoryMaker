@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "merge": {
+      "type": "boolean"
+    },
+    "title": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "merge"
+  ],
+  "additionalProperties": true
+}

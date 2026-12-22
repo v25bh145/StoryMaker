@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["beat", "nodes", "related"],
+  "properties": {
+    "reply": {"type": "string", "pattern": "\\S", "maxLength": 12000},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 12000},
+    "beat": {"$ref": "#/$defs/fields"},
+    "nodes": {
+      "type": "array", "maxItems": 36,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["type", "op", "reason"],
+        "properties": {
+          "type": {"type": "string"},
+          "op": {"enum": ["insert", "update", "delete"]},
+          "id": {"type": "integer", "minimum": 1},
+          "ref": {"type": "string", "pattern": "^@[A-Za-z][A-Za-z0-9_]{0,31}$"},
+          "row": {"$ref": "#/$defs/fields"},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 300}
+        }
+      }
+    },
+    "related": {
+      "type": "array", "maxItems": 60,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["table", "op", "reason"],
+        "properties": {
+          "table": {"type": "string"},
+          "op": {"enum": ["insert", "update", "delete"]},
+          "pk": {"$ref": "#/$defs/fields"},
+          "row": {"$ref": "#/$defs/fields"},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 300}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "fields": {
+      "type": "object",
+      "maxProperties": 32,
+      "additionalProperties": {"type": ["string", "integer", "number", "null"], "maxLength": 6000}
+    }
+  }
+}

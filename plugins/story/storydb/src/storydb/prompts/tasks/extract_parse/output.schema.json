@@ -1,0 +1,226 @@
+{
+  "type": "object",
+  "properties": {
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "importance": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "name",
+          "importance"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "aliases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "alias": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "alias",
+          "type"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "directed": {
+            "type": "boolean"
+          },
+          "strength": {
+            "type": "integer"
+          },
+          "publicity": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "from",
+          "to",
+          "kind",
+          "strength",
+          "description"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "sentence_start": {
+            "type": "integer"
+          },
+          "sentence_end": {
+            "type": "integer"
+          },
+          "function_tag": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "obstacle": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "value_from": {
+            "type": "string"
+          },
+          "value_to": {
+            "type": "string"
+          },
+          "story_time_text": {
+            "type": "string"
+          },
+          "emotion": {
+            "type": "integer"
+          },
+          "tension": {
+            "type": "integer"
+          },
+          "slugline": {
+            "type": "string"
+          },
+          "int_ext": {
+            "type": "string"
+          },
+          "time_of_day": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "pov": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "summary",
+          "sentence_start",
+          "sentence_end"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "beat_entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "beat": {
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "appearance": {
+            "type": "string"
+          },
+          "emotion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "beat",
+          "entity",
+          "role"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "entities",
+    "beats",
+    "beat_entities"
+  ],
+  "additionalProperties": true
+}

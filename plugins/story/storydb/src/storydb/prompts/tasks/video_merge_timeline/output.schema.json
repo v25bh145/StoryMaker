@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "required": ["layers", "notes"],
+  "properties": {
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["ordinal", "name", "members", "reason"],
+        "properties": {
+          "ordinal": {"type": "integer", "minimum": 0},
+          "name": {"type": "string"},
+          "members": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["side", "id"],
+              "properties": {
+                "side": {"type": "string", "enum": ["old", "new"]},
+                "id": {"type": "integer"}
+              },
+              "additionalProperties": false
+            }
+          },
+          "reason": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "notes": {"type": "string"}
+  },
+  "additionalProperties": false
+}

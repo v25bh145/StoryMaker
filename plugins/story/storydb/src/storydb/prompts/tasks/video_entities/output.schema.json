@@ -1,0 +1,78 @@
+{
+  "type": "object",
+  "required": [
+    "entities",
+    "relations",
+    "beat_entities"
+  ],
+  "properties": {
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "name"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "from",
+          "to"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "beat_entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "beat",
+          "entity",
+          "role",
+          "appearance",
+          "emotion"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "beat": {
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "actor",
+              "witness",
+              "mentioned",
+              "location"
+            ]
+          },
+          "appearance": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "emotion": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

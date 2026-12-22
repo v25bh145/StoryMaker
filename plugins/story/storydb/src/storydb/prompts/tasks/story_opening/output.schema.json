@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "required": ["title", "reply", "entities", "protagonists", "beats"],
+  "additionalProperties": false,
+  "properties": {
+    "title": {"$ref": "#/$defs/text"},
+    "reply": {"type": "string", "pattern": "\\S", "maxLength": 40000},
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "array", "minItems": 2, "items": false,
+        "prefixItems": [
+          {"enum": ["character", "location", "faction", "item", "concept", "organization", "creature", "event", "other"]},
+          {"$ref": "#/$defs/text"},
+          {"type": "string", "maxLength": 2000}
+        ]
+      }
+    },
+    "protagonists": {
+      "type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1}
+    },
+    "beats": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "array", "minItems": 3, "items": false,
+        "prefixItems": [
+          {"$ref": "#/$defs/text"},
+          {"$ref": "#/$defs/text"},
+          {"type": "array", "items": {"type": "integer", "minimum": 1}}
+        ]
+      }
+    },
+    "extra": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["table", "values"],
+        "additionalProperties": false,
+        "properties": {
+          "table": {"type": "string"},
+          "values": {"type": "object", "minProperties": 1},
+          "ref": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S", "maxLength": 2000}
+  }
+}

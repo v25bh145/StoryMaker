@@ -1,0 +1,49 @@
+{
+  "id": "folder",
+  "name": "文件夹",
+  "version": "1.0.0",
+  "description": "树形浏览文件夹，点击文本文件在编辑窗口中打开。全局唯一。",
+  "engines": { "framework": "^0.1.0" },
+  "main": "main.js",
+  "windowTypes": [
+    {
+      "id": "folder",
+      "title": "文件夹",
+      "entry": "dist/index.html",
+      "singleton": true,
+      "launchable": true,
+      "defaultSize": { "width": 380, "height": 640 },
+      "minSize": { "width": 260, "height": 300 }
+    }
+  ],
+  "commands": [
+    { "id": "folder.addRoot", "title": "添加文件夹…", "target": "plugin" },
+    { "id": "folder.refresh", "title": "刷新", "target": "focused-ui", "when": "focus.type == 'folder'" },
+    { "id": "folder.newFile", "title": "新建文件", "target": "focused-ui", "when": "focus.type == 'folder'" },
+    { "id": "folder.newFolder", "title": "新建文件夹", "target": "focused-ui", "when": "focus.type == 'folder'" },
+    { "id": "folder.rename", "title": "重命名…", "target": "focused-ui", "when": "focus.type == 'folder'" },
+    { "id": "folder.delete", "title": "移到废纸篓", "target": "focused-ui", "when": "focus.type == 'folder'" },
+    { "id": "folder.reveal", "title": "在 Finder 中显示", "target": "focused-ui", "when": "focus.type == 'folder'" },
+    { "id": "folder.copyPath", "title": "复制路径", "target": "focused-ui", "when": "focus.type == 'folder'" },
+    { "id": "folder.toggleHidden", "title": "显示隐藏文件", "target": "focused-ui", "when": "focus.type == 'folder'" }
+  ],
+  "menus": {
+    "top": [
+      { "menu": "file", "command": "folder.addRoot", "group": "open", "order": 10 },
+      { "menu": "view", "command": "folder.toggleHidden", "group": "folder", "order": 10 }
+    ],
+    "context": [
+      { "scope": "desktop", "command": "folder.addRoot", "label": "添加文件夹…", "group": "folder", "order": 10 },
+      { "scope": "folder.tree", "command": "folder.newFile", "label": "新建文件", "group": "create", "order": 10 },
+      { "scope": "folder.tree", "command": "folder.newFolder", "label": "新建文件夹", "group": "create", "order": 20 },
+      { "scope": "folder.tree", "command": "folder.rename", "label": "重命名…", "group": "edit", "order": 10 },
+      { "scope": "folder.tree", "command": "folder.delete", "label": "移到废纸篓", "group": "edit", "order": 20 },
+      { "scope": "folder.tree", "command": "folder.reveal", "label": "在 Finder 中显示", "group": "path", "order": 10 },
+      { "scope": "folder.tree", "command": "folder.copyPath", "label": "复制路径", "group": "path", "order": 20 }
+    ]
+  },
+  "keybindings": [
+    { "command": "folder.addRoot", "accelerator": "CmdOrCtrl+O", "when": "focus.type == 'folder'" },
+    { "command": "folder.toggleHidden", "accelerator": "CmdOrCtrl+Shift+H", "when": "focus.type == 'folder'" }
+  ]
+}

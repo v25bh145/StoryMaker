@@ -1,0 +1,7 @@
+{
+  "name": "@storymaker/plugin-markdown",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "内置：Markdown 所见即所得编辑器"
+}
